@@ -24,3 +24,4 @@ dev/config/
 *.swp
 *.swo
 *~
+__pycache__/
