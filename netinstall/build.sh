@@ -5,7 +5,10 @@
 # drivers and tools as the OS it installs.
 #
 #   netinstall/build.sh --rootfs <dir> --arch x86_64|arm64 --out <dir> \
-#       [--version 1.0.39] [--ipxe /usr/lib/ipxe/snponly.efi] [--pubkey test.pub]
+#       [--version 1.0.39] [--ipxe prebuilt-ipxe.efi] [--pubkey test.pub]
+#
+# x86_64 builds ipxe.efi with its built-in script (netinstall/ipxe/build.sh)
+# unless --ipxe names one already built.
 #
 # <dir> is the image's mounted rootfs (read only is fine). Output:
 #   x86_64: <out>/netinstall-x86_64.tar
@@ -17,7 +20,7 @@
 set -euo pipefail
 
 HERE="$(cd "$(dirname "$0")" && pwd)"
-ROOTFS="" ARCH="" OUT="" VERSION="" IPXE="/usr/lib/ipxe/snponly.efi" PUBKEY="$HERE/minisign.pub"
+ROOTFS="" ARCH="" OUT="" VERSION="" IPXE="" PUBKEY="$HERE/minisign.pub"
 while [ $# -gt 0 ]; do
     case "$1" in
         --rootfs) ROOTFS="$2"; shift 2 ;;
@@ -209,12 +212,17 @@ case "$ARCH" in
     x86_64)
         cp "$ROOTFS/boot/vmlinuz-$KVER" "$PKG/vmlinuz"
         cp "$WORK/initramfs.img" "$PKG/initramfs.img"
-        [ -f "$IPXE" ] || { echo "iPXE EFI binary not found at $IPXE (apt install ipxe)" >&2; exit 1; }
-        cp "$IPXE" "$PKG/ipxe.efi"
+        if [ -n "$IPXE" ]; then
+            [ -f "$IPXE" ] || { echo "iPXE EFI binary not found at $IPXE" >&2; exit 1; }
+            cp "$IPXE" "$PKG/ipxe.efi"
+        else
+            bash "$HERE/ipxe/build.sh" "$PKG/ipxe.efi"
+        fi
         install -m 0644 "$HERE/boot.ipxe" "$PKG/boot.ipxe"
         # The last console= is /dev/console, where the installer talks: the screen.
         CMDLINE="console=ttyS0,115200 console=tty0 quiet"
         FILES='{"kernel":"vmlinuz","initramfs":"initramfs.img","bootloader":"ipxe.efi","script":"boot.ipxe"}'
+        EMBEDDED=true   # ipxe.efi chains tftp://<server>/airwaves/<mac>.ipxe itself
         ;;
     arm64)
         T="$PKG/tftp"; mkdir -p "$T/overlays"
@@ -232,12 +240,13 @@ case "$ARCH" in
         install -m 0644 "$HERE/rpi/config.txt" "$T/config.txt"
         install -m 0644 "$HERE/rpi/cmdline.txt" "$T/cmdline.txt"
         CMDLINE="console=serial0,115200 console=tty1 quiet"
+        EMBEDDED=false
         FILES='{"kernel":"tftp/kernel8.img","initramfs":"tftp/initramfs.img","tftp_root":"tftp","cmdline":"tftp/cmdline.txt"}'
         ;;
 esac
 jq -n --arg arch "$ARCH" --arg board "$BOARD" --arg version "$VERSION" --arg kernel "$KVER" \
-      --arg cmdline "$CMDLINE" --argjson files "$FILES" \
-      '{schema:1, arch:$arch, board:$board, version:$version, kernel:$kernel, protocol:1, files:$files, cmdline:$cmdline}' \
+      --arg cmdline "$CMDLINE" --argjson files "$FILES" --argjson embedded "$EMBEDDED" \
+      '{schema:1, arch:$arch, board:$board, version:$version, kernel:$kernel, protocol:1, files:$files, cmdline:$cmdline, embedded_script:$embedded}' \
       > "$PKG/manifest.json"
 mkdir -p "$OUT"
 tar -C "$WORK" --owner=0 --group=0 --numeric-owner -cf "$OUT/$NAME.tar" "$NAME"

@@ -39,7 +39,7 @@ Each release carries, next to the OS images:
 
 | Asset | Contents |
 |---|---|
-| `netinstall-x86_64.tar` | `netinstall-x86_64/`: `vmlinuz`, `initramfs.img`, `ipxe.efi` (iPXE `snponly.efi`), `boot.ipxe` (template), `manifest.json` |
+| `netinstall-x86_64.tar` | `netinstall-x86_64/`: `vmlinuz`, `initramfs.img`, `ipxe.efi` (iPXE `snponly.efi` built from source with a built-in script, [below](#x86_64-uefi-pxe)), `boot.ipxe` (template), `manifest.json` |
 | `netinstall-rpi-arm64.tar` | `netinstall-rpi-arm64/`: `tftp/` (the whole Pi TFTP root: `start4.elf`, `fixup4.dat`, `bcm2711-*.dtb`, `overlays/`, `config.txt`, `cmdline.txt` (template), `kernel8.img`, `initramfs.img`), `manifest.json` |
 | `SHA256SUMS` | SHA-256 of every asset in the release (images, netinstall tars, container tars) |
 | `SHA256SUMS.minisig` | minisign (Ed25519) signature of `SHA256SUMS` ([Signatures](#signatures)) |
@@ -55,12 +55,16 @@ Each release carries, next to the OS images:
   "kernel": "6.18.35-current-x86",
   "protocol": 1,
   "files": { "kernel": "vmlinuz", "initramfs": "initramfs.img", "bootloader": "ipxe.efi" },
-  "cmdline": "console=ttyS0,115200 console=tty0 quiet"
+  "cmdline": "console=ttyS0,115200 console=tty0 quiet",
+  "embedded_script": true
 }
 ```
 
 `protocol` is the version of the HTTP API below. Desktop must refuse an
-installer whose `protocol` it does not know.
+installer whose `protocol` it does not know. `embedded_script: true` (x86_64,
+from 1.0.43) means `ipxe.efi` finds its boot script itself over TFTP
+([below](#x86_64-uefi-pxe)); without it Desktop must answer iPXE's own DHCP
+with the boot script, as before.
 
 ## Boot chain
 
@@ -77,17 +81,39 @@ link and uses the first one that reaches `awnet.url`.
 
 ### x86_64 (UEFI PXE)
 
-1. Firmware PXE request (option 93 = 7 or 9). Desktop's proxyDHCP answers
-   with the boot file `ipxe.efi` over TFTP.
-2. iPXE runs DHCP again. Its request carries user class `iPXE` (option 77).
-   Desktop answers it with an HTTP boot file instead:
-   `http://<desktop>:<port>/netboot/v1/boot.ipxe?token=<token>`, so iPXE does
-   not loop back into itself.
+The boot is static: every device gets the same `ipxe.efi`, and every file it
+needs is on Desktop's TFTP server (HTTP is tried first where it is faster).
+A router's own Network Boot (UniFi, OPNsense, ...) can point at Desktop with
+boot file `ipxe.efi`, or Desktop answers as proxyDHCP.
+
+1. Firmware PXE request (option 93 = 7 or 9). The router (next-server =
+   Desktop, boot file `ipxe.efi`) or Desktop's proxyDHCP sends the firmware to
+   `ipxe.efi` over TFTP.
+2. `ipxe.efi` runs its built-in script (`netinstall/ipxe/embed.ipxe`, built in
+   by `netinstall/ipxe/build.sh` from a pinned iPXE commit):
+   - `dhcp`, retried with backoff (1, 2, 4, 8, 16, then 30 s; restarts after 20 tries)
+   - boot server = proxyDHCP next-server, else DHCP next-server, else the
+     proxyDHCP server
+   - `chain tftp://<server>/airwaves/<mac>.ipxe`, else
+     `chain http://<server>:47811/netboot/v1/boot/<mac>.ipxe`, retried with the
+     same backoff; after 12 tries it runs DHCP again. It never reboots
+     quickly. `<mac>` is `${net0/mac:hexhyp}`, e.g. `7c-83-34-b3-c5-ba`.
+   Desktop answers both with the device's `boot.ipxe`, or for a device that is
+   not approved yet a short script that waits and chains again.
+   An older `ipxe.efi` without the script (`embedded_script` absent) instead
+   runs DHCP again with user class `iPXE` (option 77), and Desktop answers it
+   with `http://<desktop>:<port>/netboot/v1/boot.ipxe?token=<token>`.
 3. `boot.ipxe` is generated per device from the template in the tar
-   (`@URL@`, `@TOKEN@`, `@CMDLINE@` replaced). It fetches
-   `@URL@/files/vmlinuz?token=@TOKEN@` and `@URL@/files/initramfs.img?token=@TOKEN@`
+   (`@URL@`, `@TOKEN@`, `@SERVER@` = Desktop's IP address, `@CMDLINE@`
+   replaced). It loads the kernel from `@URL@/files/vmlinuz?token=@TOKEN@`,
+   else `tftp://@SERVER@/airwaves/vmlinuz`, and the same for `initramfs.img`
    (iPXE cannot easily send headers, so Desktop also takes the token as
-   `?token=`) and boots them with the parameters above.
+   `?token=`). Each file is tried 5 times with backoff (2, 4, 8, 16 s), HTTP
+   then TFTP each time; only then does it wait 30 s and reboot.
+
+Desktop's TFTP serves, to any client: `ipxe.efi` (also as
+`airwaves/ipxe.efi`), `airwaves/vmlinuz`, `airwaves/initramfs.img` and
+`airwaves/<mac>.ipxe`.
 
 ### Raspberry Pi 4 (EEPROM bootloader)
 
@@ -107,7 +133,11 @@ link and uses the first one that reaches `awnet.url`.
 Base URL is `awnet.url`. Every request carries `Authorization: Bearer <token>`
 and `User-Agent: airwaves-netinstall/<version>`. Bodies are JSON. A `401` or
 `403` stops the installer (shown on screen). Network errors and `5xx` are
-retried with backoff for up to 10 minutes.
+retried with backoff for up to 10 minutes. The image download (`/image/...`)
+resumes after a reset or stalled connection (no data for 60 s) with
+`Range: bytes=<n>-`, so Desktop must answer Range requests with `206` on
+`/image` and `/files`; a `200` to a Range request stops the install (the
+bytes would repeat). It gives up after 8 tries in a row that get no data.
 
 ### `POST /hello`
 
@@ -402,6 +432,19 @@ install; a target whose size does not match (refused, disk untouched); a plan
 checksum that differs from the signed one (refused, disk untouched); and an
 image whose bytes differ from the signed checksum (found while streaming,
 disk cleared). No KVM is needed; one case takes about two minutes under TCG.
+
+To test the real boot chain and recovery from dropped connections:
+
+```sh
+netinstall/test/qemu-x86.sh --tar out/netinstall-x86_64.tar --key /tmp/test.key \
+  --pxe --fail-files 1 --drop-image-at 8192
+```
+
+`--pxe` makes OVMF network-boot `ipxe.efi` from QEMU's TFTP server, so the
+built-in script, the TFTP chain to `airwaves/<mac>.ipxe` and `boot.ipxe` all
+run. `--fail-files 1` resets the first HTTP `/files/` request (iPXE falls back
+to TFTP), and `--drop-image-at` cuts the image download (the installer
+resumes it with `Range`).
 
 ## Releasing
 
