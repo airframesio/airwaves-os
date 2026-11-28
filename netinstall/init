@@ -104,7 +104,7 @@ load_drivers; sleep 2; load_drivers; sleep 1; load_drivers
 # ---- network -----------------------------------------------------------------
 say "Starting the network..."
 IFACE="" IP=""
-for _try in 1 2 3 4 5 6; do
+for _try in 1 2 3 4 5 6 7 8 9 10; do
     for d in /sys/class/net/*; do
         n="$(basename "$d")"
         case "$n" in lo|wl*|wwan*|docker*|veth*) continue ;; esac
@@ -221,6 +221,58 @@ api() {
 }
 abs_url() { case "$1" in http://*|https://*) echo "$1" ;; *) echo "$URL/${1#/}" ;; esac; }
 
+# backoff <n>: sleep 2, 4, 8, 16, then 30 s for the nth retry.
+backoff() {
+    case "$1" in 1) sleep 2 ;; 2) sleep 4 ;; 3) sleep 8 ;; 4) sleep 16 ;; *) sleep 30 ;; esac
+}
+
+# api_get <url> <out file>: GET with up to 6 tries when the connection fails
+# or Desktop answers 5xx (a reset connection, Desktop busy); prints the status.
+api_get() {
+    _n=0
+    while :; do
+        _c="$(api GET "$1" - "$2")"
+        case "$_c" in 000|5??) ;; *) echo "$_c"; return 0 ;; esac
+        _n=$((_n + 1))
+        [ "$_n" -ge 6 ] && { echo "$_c"; return 0; }
+        echo "$(date -u +%H:%M:%S) GET $1: HTTP ${_c}, retry ${_n}" >> "$LOG"
+        backoff "$_n"
+    done
+}
+
+# fetch_resume <url>: write the body to stdout. A dropped, reset or stalled
+# connection (no data for 60 s) is picked up where it stopped with an HTTP
+# Range request (Desktop supports Range on /image and /files), so a network
+# blip does not restart a long download. Gives up after 8 tries in a row that
+# get no data, or when the server ignores the Range (the bytes would repeat).
+fetch_resume() {
+    _got=0 _fails=0
+    while :; do
+        _rarg=""; [ "$_got" -gt 0 ] && _rarg="-r ${_got}-"
+        rm -f /tmp/dl.w
+        # shellcheck disable=SC2086
+        curl -sfS -m 7200 --connect-timeout 10 -Y 1024 -y 60 $_rarg \
+            -w '%output{/tmp/dl.w}%{http_code} %{size_download}\n' \
+            -H "Authorization: Bearer $TOKEN" -A "airwaves-netinstall/${version}" "$1" 2>>"$LOG"
+        _rc=$?
+        read -r _code _size 2>/dev/null < /tmp/dl.w || { _code=000; _size=0; }
+        _size="${_size%%.*}"; [ -n "$_size" ] || _size=0
+        if [ "$_got" -gt 0 ] && [ "$_size" -gt 0 ] && [ "$_code" != 206 ]; then
+            echo "$(date -u +%H:%M:%S) resume at ${_got}: HTTP ${_code}, Range not honored" >> "$LOG"
+            return 1
+        fi
+        _got=$((_got + _size))
+        [ "$_rc" -eq 0 ] && return 0
+        # 23: our side of the pipe closed (disk error); >128: killed. Not retryable.
+        [ "$_rc" -eq 23 ] || [ "$_rc" -gt 128 ] && return 1
+        case "$_code" in 4??) [ "$_code" != 408 ] && [ "$_code" != 429 ] && return 1 ;; esac
+        if [ "$_size" -gt 0 ]; then _fails=0; else _fails=$((_fails + 1)); fi
+        [ "$_fails" -ge 8 ] && return 1
+        echo "$(date -u +%H:%M:%S) download stopped at ${_got} bytes (curl ${_rc}, HTTP ${_code}); resuming" >> "$LOG"
+        backoff "$((_fails + 1))"
+    done
+}
+
 post_progress booted "" "Installer started on ${MODEL:-this device}"
 say ""
 say "  Device: ${MODEL:-unknown}"
@@ -293,7 +345,7 @@ fi
 post_progress verifying_manifest "" "Checking the release signature"
 say "Checking the release signature..."
 [ -s /usr/share/airwaves/minisign.pub ] || fail manifest_signature "This installer has no signing key built in."
-c1="$(api GET "$SUMS_URL" - /tmp/SHA256SUMS)"; c2="$(api GET "$SIG_URL" - /tmp/SHA256SUMS.minisig)"
+c1="$(api_get "$SUMS_URL" /tmp/SHA256SUMS)"; c2="$(api_get "$SIG_URL" /tmp/SHA256SUMS.minisig)"
 [ "$c1" = 200 ] && [ "$c2" = 200 ] || fail download "Could not fetch the release checksums from Desktop (HTTP ${c1}/${c2})."
 minisign-verify /usr/share/airwaves/minisign.pub /tmp/SHA256SUMS /tmp/SHA256SUMS.minisig >>"$LOG" 2>&1 \
     || fail manifest_signature "The release checksums are not signed by Airwaves OS. Nothing was erased."
@@ -350,7 +402,7 @@ HASH_PID=$!
 REP_PID=$!
 
 set -o pipefail
-curl -sfS --retry 3 -m 7200 -H "Authorization: Bearer $TOKEN" -A "airwaves-netinstall/${version}" "$IMG_URL" 2>>"$LOG" \
+fetch_resume "$IMG_URL" \
     | tee /tmp/hashpipe \
     | pv -n -b -i 1 2>/tmp/pv.out \
     | xz -dc 2>>"$LOG" \

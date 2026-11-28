@@ -5,6 +5,14 @@
 #
 #   netinstall/test/qemu-x86.sh --tar out/netinstall-x86_64.tar --key test.key \
 #       [--image Airwaves_OS_..._Uefi-x86_....img.xz] [--case ok|wrong-sha|wrong-target|tampered]
+#       [--pxe] [--drop-image-at BYTES] [--fail-files N]
+#
+# --pxe boots like a real PC instead of handing QEMU the kernel: OVMF network
+# boots ipxe.efi over TFTP, its built-in script chains
+# tftp://10.0.2.2/airwaves/<mac>.ipxe (boot.ipxe filled in as Desktop does),
+# which loads the kernel and initramfs over HTTP, falling back to TFTP.
+# --fail-files N resets the first N HTTP /files/ requests; --drop-image-at
+# cuts the first image download after that many bytes (it must resume).
 #
 # --key is the minisign secret key (no password) matching the minisign.pub the
 # installer was built with. Without --image a small stand-in image (GPT with
@@ -12,7 +20,7 @@
 # minisign, gdisk, dosfstools, mtools, python3.
 set -euo pipefail
 HERE="$(cd "$(dirname "$0")" && pwd)"
-TAR="" KEY="" IMAGE="" CASE=ok DISK_GB=8 MEM=2048
+TAR="" KEY="" IMAGE="" CASE=ok DISK_GB=8 MEM=2048 PXE=0 DROP=0 FAILF=0
 while [ $# -gt 0 ]; do
     case "$1" in
         --tar) TAR="$2"; shift 2 ;;
@@ -20,6 +28,9 @@ while [ $# -gt 0 ]; do
         --image) IMAGE="$2"; shift 2 ;;
         --case) CASE="$2"; shift 2 ;;
         --disk-gb) DISK_GB="$2"; shift 2 ;;
+        --pxe) PXE=1; shift ;;
+        --drop-image-at) DROP="$2"; shift 2 ;;
+        --fail-files) FAILF="$2"; shift 2 ;;
         *) echo "unknown argument $1" >&2; exit 2 ;;
     esac
 done
@@ -58,7 +69,22 @@ fi
 (cd "$S" && sha256sum "$NAME" vmlinuz initramfs.img > SHA256SUMS)
 minisign -S -s "$KEY" -m "$S/SHA256SUMS" -t "Airwaves OS test release" >/dev/null
 
-MOCKARGS=( --dir "$S" --image "$NAME" --log "$W/events.jsonl" --waits 1 )
+MOCKARGS=( --dir "$S" --image "$NAME" --log "$W/events.jsonl" --waits 1
+           --drop-image-at "$DROP" --fail-files "$FAILF" )
+MAC=52:54:00:12:34:56
+TOKEN=test-token-0123456789
+NBURL=http://10.0.2.2:47811/netboot/v1
+if [ "$PXE" = 1 ]; then
+    # The TFTP root Desktop serves, with this device's boot script filled in.
+    T="$W/tftp"; mkdir -p "$T/airwaves"
+    cp "$W/netinstall-x86_64/ipxe.efi" "$T/ipxe.efi"
+    cp "$W/netinstall-x86_64/vmlinuz" "$W/netinstall-x86_64/initramfs.img" "$T/airwaves/"
+    # Serial console only, so the installer's screen shows up in console.log.
+    CMD="console=ttyS0,115200 panic=5"
+    sed -e "s|@URL@|$NBURL|g" -e "s|@TOKEN@|$TOKEN|g" -e "s|@SERVER@|10.0.2.2|g" -e "s|@CMDLINE@|$CMD|g" \
+        "$W/netinstall-x86_64/boot.ipxe" > "$T/airwaves/$(echo "$MAC" | tr : -).ipxe"
+    MOCKARGS+=( --boot-script "$T/airwaves/$(echo "$MAC" | tr : -).ipxe" )
+fi
 [ "$CASE" = wrong-sha ] && MOCKARGS+=( --wrong-sha )
 [ "$CASE" = wrong-target ] && MOCKARGS+=( --wrong-target )
 if [ "$CASE" = tampered ]; then
@@ -79,14 +105,20 @@ sgdisk -o "$DISK" >/dev/null && sgdisk -n 1:0:+100M -c 1:olddata "$DISK" >/dev/n
 cp /usr/share/OVMF/OVMF_VARS_4M.fd "$W/vars.fd"
 ACCEL=tcg; [ -w /dev/kvm ] && ACCEL=kvm
 
-echo "booting the installer (case: $CASE, accel: $ACCEL)..."
+if [ "$PXE" = 1 ]; then
+    BOOTARGS=( -netdev "user,id=n0,tftp=$T,bootfile=ipxe.efi"
+               -device "virtio-net-pci,netdev=n0,mac=$MAC,bootindex=1" )
+else
+    BOOTARGS=( -kernel "$S/vmlinuz" -initrd "$S/initramfs.img"
+               -append "console=ttyS0,115200 panic=5 awnet.url=$NBURL awnet.token=$TOKEN"
+               -netdev user,id=n0 -device "virtio-net-pci,netdev=n0,mac=$MAC" )
+fi
+echo "booting the installer (case: $CASE, pxe: $PXE, accel: $ACCEL)..."
 timeout 3600 qemu-system-x86_64 -machine q35,accel=$ACCEL -m "$MEM" -smp 2 \
     -drive if=pflash,format=raw,readonly=on,file=/usr/share/OVMF/OVMF_CODE_4M.fd \
     -drive if=pflash,format=raw,file="$W/vars.fd" \
-    -kernel "$S/vmlinuz" -initrd "$S/initramfs.img" \
-    -append "console=ttyS0,115200 panic=5 awnet.url=http://10.0.2.2:47811/netboot/v1 awnet.token=test-token-0123456789" \
-    -drive file="$DISK",format=raw,if=none,id=d0 -device virtio-blk-pci,drive=d0,serial=QEMUDISK0001 \
-    -netdev user,id=n0 -device virtio-net-pci,netdev=n0 \
+    "${BOOTARGS[@]}" \
+    -drive file="$DISK",format=raw,if=none,id=d0 -device virtio-blk-pci,drive=d0,serial=QEMUDISK0001,bootindex=2 \
     -nographic -no-reboot -serial mon:stdio </dev/null | tee "$W/console.log" | sed 's/^/  | /'
 
 echo
@@ -127,6 +159,16 @@ else
     else
         check "disk untouched (old partition still there)" "sgdisk -p '$DISK' | grep -q olddata"
     fi
+fi
+if [ "$PXE" = 1 ]; then
+    check "ipxe.efi chained this device's script over TFTP" "grep -q 'Boot server 10.0.2.2' '$W/console.log'"
+fi
+if [ "$FAILF" -gt 0 ]; then
+    check "reset kernel/initramfs downloads were retried" "[ \$(jq -s '[.[] | select(.kind==\"reset\")] | length' '$W/events.jsonl') -eq $FAILF ]"
+fi
+if [ "$DROP" -gt 0 ]; then
+    check "the image download was cut" "jq -e 'select(.kind==\"dropped\")' '$W/events.jsonl' >/dev/null"
+    check "the installer resumed it with Range" "jq -e 'select(.kind==\"get\" and (.path|startswith(\"/netboot/v1/image/\")) and .range != null)' '$W/events.jsonl' >/dev/null"
 fi
 echo "logs in $W"
 exit $result

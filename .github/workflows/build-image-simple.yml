@@ -590,7 +590,8 @@ jobs:
           BOARD: ${{ inputs.board }}
         run: |
           set -euo pipefail
-          sudo apt-get install -y ipxe cpio kmod binutils jq xz-utils >/dev/null
+          # build-essential, liblzma-dev and git build ipxe.efi from source (netinstall/ipxe/build.sh).
+          sudo apt-get install -y build-essential liblzma-dev git cpio kmod binutils jq xz-utils >/dev/null
           cd .armbian-build/output/images
           shopt -s nullglob
           xzs=( Airwaves_OS_*.img.xz ); IMG=""

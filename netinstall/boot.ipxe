@@ -1,24 +1,53 @@
 #!ipxe
 # Airwaves OS network installer. Airframes Desktop generates this per device,
-# replacing @URL@ (its netboot API base), @TOKEN@ (the device token) and
-# @CMDLINE@ (manifest.json "cmdline"). See docs/NETBOOT.md.
+# replacing @URL@ (its netboot API base), @TOKEN@ (the device token),
+# @SERVER@ (Desktop's IP address, for TFTP) and @CMDLINE@ (manifest.json
+# "cmdline"). See docs/NETBOOT.md.
 #
-# A dropped download (a network blip) is retried here up to 3 times, 5 s
-# apart, before the machine reboots and starts over from DHCP.
-set tries:int32 0
-:load
-inc tries
+# Each file is fetched over HTTP first, then over TFTP from the same Desktop,
+# and each fetch is tried up to 5 times with backoff (2, 4, 8, 16 s), so a
+# reset connection or a busy network does not restart the boot. Only after
+# that does the machine wait 30 s and restart.
+# iPXE ends a script at a failed command, so lines that can fail end in ||.
+echo Airwaves OS network installer: loading from Airframes Desktop...
 imgfree ||
-echo Airwaves OS network installer: loading from Airframes Desktop (try ${tries} of 3)...
-kernel @URL@/files/vmlinuz?token=@TOKEN@ initrd=initramfs.img awnet.url=@URL@ awnet.token=@TOKEN@ @CMDLINE@ || goto retry
-initrd --name initramfs.img @URL@/files/initramfs.img?token=@TOKEN@ || goto retry
-boot || goto retry
-:retry
-iseq ${tries} 3 && goto failed ||
-echo Download failed. Trying again in 5 seconds.
-sleep 5
-goto load
+
+set aw_tries:int32 0
+:kernel
+inc aw_tries
+echo Loading the kernel (try ${aw_tries} of 5)...
+kernel --name vmlinuz @URL@/files/vmlinuz?token=@TOKEN@ initrd=initramfs.img awnet.url=@URL@ awnet.token=@TOKEN@ @CMDLINE@ && goto initrd ||
+kernel --name vmlinuz tftp://@SERVER@/airwaves/vmlinuz initrd=initramfs.img awnet.url=@URL@ awnet.token=@TOKEN@ @CMDLINE@ && goto initrd ||
+iseq ${aw_tries} 5 && goto failed ||
+set aw_next kernel
+goto backoff
+
+:initrd
+set aw_tries:int32 0
+:initrd_try
+inc aw_tries
+echo Loading the installer (try ${aw_tries} of 5)...
+initrd --name initramfs.img @URL@/files/initramfs.img?token=@TOKEN@ && goto boot ||
+initrd --name initramfs.img tftp://@SERVER@/airwaves/initramfs.img && goto boot ||
+iseq ${aw_tries} 5 && goto failed ||
+set aw_next initrd_try
+goto backoff
+
+:boot
+boot ||
+goto failed
+
+# Wait 2, 4, 8 or 16 s depending on ${aw_tries}, then go to ${aw_next}.
+:backoff
+set aw_delay 16
+iseq ${aw_tries} 1 && set aw_delay 2 ||
+iseq ${aw_tries} 2 && set aw_delay 4 ||
+iseq ${aw_tries} 3 && set aw_delay 8 ||
+echo Download failed. Trying again in ${aw_delay} seconds.
+sleep ${aw_delay}
+goto ${aw_next}
+
 :failed
-echo Could not load the installer from Airframes Desktop. Restarting in 10 seconds.
-sleep 10
+echo Could not load the installer from Airframes Desktop. Restarting in 30 seconds.
+sleep 30
 reboot

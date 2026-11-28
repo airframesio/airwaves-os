@@ -1,0 +1,75 @@
+#!ipxe
+# Built into ipxe.efi (netinstall/ipxe/build.sh), so every device gets the
+# same boot file and its own DHCP never loops back to ipxe.efi. It finds the
+# Airframes Desktop that served it and chains that device's boot script:
+#   tftp://<server>/airwaves/<mac>.ipxe, else
+#   http://<server>:47811/netboot/v1/boot/<mac>.ipxe
+# Every step retries with backoff (1, 2, 4, 8, 16, then 30 s) instead of
+# rebooting, so a dropped packet or a busy network does not restart the boot.
+# See docs/NETBOOT.md.
+
+echo Airwaves OS network boot (ipxe.efi with built-in script)
+
+:dhcp
+set aw_tries:int32 0
+:dhcp_try
+inc aw_tries
+echo Getting a network address (try ${aw_tries})...
+dhcp && goto server ||
+iseq ${aw_tries} 20 && goto dhcp_reboot ||
+set aw_wait_label dhcp_try
+goto backoff
+:dhcp_reboot
+echo No network address after 20 tries. Restarting in 30 seconds.
+sleep 30
+reboot
+
+:server
+# The boot server: the proxyDHCP next-server (Desktop answers as proxyDHCP
+# when the router does the DHCP), else the DHCP next-server (a router whose
+# Network Boot points at Desktop), else the proxyDHCP server itself.
+# iPXE ends a script at a failed command, so each line that can fail ends in
+# ||, and each choice is its own line (a skipped command keeps the previous
+# result, so "a || b && c" would run c after a succeeded).
+clear aw_srv ||
+isset ${proxydhcp/next-server} && set aw_srv ${proxydhcp/next-server} ||
+iseq ${aw_srv} 0.0.0.0 && clear aw_srv ||
+isset ${aw_srv} && goto chain ||
+isset ${next-server} && set aw_srv ${next-server} ||
+iseq ${aw_srv} 0.0.0.0 && clear aw_srv ||
+isset ${aw_srv} && goto chain ||
+isset ${proxydhcp/dhcp-server} && set aw_srv ${proxydhcp/dhcp-server} ||
+isset ${aw_srv} && goto chain ||
+echo No boot server address in the DHCP answer. Asking again.
+sleep 5
+goto dhcp
+
+:chain
+set aw_mac ${net0/mac:hexhyp}
+echo Boot server ${aw_srv}, this device ${aw_mac}
+set aw_tries:int32 0
+:chain_try
+inc aw_tries
+chain --replace --autofree tftp://${aw_srv}/airwaves/${aw_mac}.ipxe && goto chain_done ||
+chain --replace --autofree http://${aw_srv}:47811/netboot/v1/boot/${aw_mac}.ipxe && goto chain_done ||
+echo Could not load this device's boot script from ${aw_srv} (try ${aw_tries}).
+# After 12 tries (about 5 minutes) start over with DHCP: the lease or the
+# boot server may have changed.
+iseq ${aw_tries} 12 && goto dhcp ||
+set aw_wait_label chain_try
+goto backoff
+:chain_done
+# Only reached if the boot script returned; start over.
+goto dhcp
+
+# Wait 1, 2, 4, 8, 16, then 30 s depending on ${aw_tries}, then go to ${aw_wait_label}.
+:backoff
+set aw_delay 30
+iseq ${aw_tries} 1 && set aw_delay 1 ||
+iseq ${aw_tries} 2 && set aw_delay 2 ||
+iseq ${aw_tries} 3 && set aw_delay 4 ||
+iseq ${aw_tries} 4 && set aw_delay 8 ||
+iseq ${aw_tries} 5 && set aw_delay 16 ||
+echo Trying again in ${aw_delay} seconds.
+sleep ${aw_delay}
+goto ${aw_wait_label}
