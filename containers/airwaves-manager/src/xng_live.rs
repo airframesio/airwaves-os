@@ -25,7 +25,14 @@ use crate::domain::{DecodedMessage, ForwardingStats};
 use crate::handlers::tracking::Vehicle;
 use crate::ws::Event;
 
-const BASE_URL: &str = "http://airwaves-xng:8080";
+/// xng's HTTP output inside the Docker network; `AIRWAVES_XNG_URL`
+/// overrides it (development outside Docker).
+fn base_url() -> String {
+    std::env::var("AIRWAVES_XNG_URL")
+        .ok()
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| "http://airwaves-xng:8080".to_string())
+}
 const POLL: Duration = Duration::from_secs(5);
 const LEGACY_POLL: Duration = Duration::from_secs(15);
 const OFFLINE_POLL: Duration = Duration::from_secs(30);
@@ -99,7 +106,7 @@ pub fn spawn(
 
 async fn get_json(client: &reqwest::Client, path: &str) -> Result<Value, String> {
     let resp = client
-        .get(format!("{BASE_URL}{path}"))
+        .get(format!("{}{path}", base_url()))
         .send()
         .await
         .map_err(|e| e.to_string())?
