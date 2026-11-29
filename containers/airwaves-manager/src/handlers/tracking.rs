@@ -224,6 +224,33 @@ pub async fn get_vehicles(
         }
     }
 
+    // The xng app's aircraft and vessels (kept fresh by the xng follower).
+    match crate::xng_live::vehicles() {
+        Some(list) => {
+            sources.push(TrackingSource {
+                name: "xng".to_string(),
+                source_type: "multi".to_string(),
+                vehicle_count: list.len(),
+                available: true,
+            });
+            // readsb or AIS-catcher may hear the same aircraft or ship.
+            let known: std::collections::HashSet<(String, String)> = vehicles
+                .iter()
+                .map(|v| (v.vehicle_type.clone(), v.id.clone()))
+                .collect();
+            vehicles.extend(
+                list.into_iter()
+                    .filter(|v| !known.contains(&(v.vehicle_type.clone(), v.id.clone()))),
+            );
+        }
+        None => sources.push(TrackingSource {
+            name: "xng".to_string(),
+            source_type: "multi".to_string(),
+            vehicle_count: 0,
+            available: false,
+        }),
+    }
+
     Ok(Json(TrackingResponse {
         vehicles,
         station,

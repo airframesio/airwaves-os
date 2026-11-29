@@ -33,7 +33,7 @@ const DECODER_PREFIXES: &[(&str, &str)] = &[
 /// The device's hostname for tagging decoded messages. Prefers the host's
 /// /etc/hostname (the manager runs in a container, so `sysinfo` would return
 /// the container ID); falls back to the container hostname, then "airwaves".
-fn device_hostname() -> String {
+pub fn device_hostname() -> String {
     let host_root = std::env::var("HOST_ROOT").ok().filter(|s| !s.is_empty());
     if let Some(root) = host_root {
         if let Ok(name) = std::fs::read_to_string(format!("{root}/etc/hostname")) {
@@ -260,6 +260,9 @@ pub fn spawn_forwarding_service(
 
             // Store locally
             {
+                for msg in &messages {
+                    crate::message_stats::record(&msg.decoder, &msg.message_type, 1);
+                }
                 let mut buffer = message_buffer.lock().unwrap_or_else(|e| e.into_inner());
                 for msg in &messages {
                     buffer.push_back(msg.clone());
@@ -339,6 +342,7 @@ pub fn spawn_message_ingest(
                 let Some(msg) = parse_ingested_message(line, &hostname) else {
                     continue;
                 };
+                crate::message_stats::record(&msg.decoder, &msg.message_type, 1);
                 let _ = events_tx.send(Event::MessageReceived {
                     source_node: msg.source_node.clone(),
                     decoder: msg.decoder.clone(),
