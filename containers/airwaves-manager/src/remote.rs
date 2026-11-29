@@ -72,24 +72,28 @@ pub async fn load_settings() -> Settings {
 }
 
 /// Serializes saves, so two writers never share or truncate a temporary file.
-static SAVE: Mutex<()> = Mutex::const_new(());
+/// A plain mutex held inside one blocking task: cancelling the caller cannot
+/// release it while a write is still running.
+static SAVE: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
 async fn save_settings(s: &Settings) -> Result<(), AppError> {
-    let _guard = SAVE.lock().await;
+    let bytes = serde_json::to_vec_pretty(s)?;
     let path = settings_path();
-    if let Some(dir) = path.parent() {
-        tokio::fs::create_dir_all(dir)
-            .await
-            .map_err(|e| AppError::Internal(format!("create {}: {e}", dir.display())))?;
-    }
-    let tmp = path.with_extension(format!("json.{}.tmp", std::process::id()));
-    tokio::fs::write(&tmp, serde_json::to_vec_pretty(s)?)
-        .await
-        .map_err(|e| AppError::Internal(format!("write {}: {e}", tmp.display())))?;
-    tokio::fs::rename(&tmp, &path)
-        .await
-        .map_err(|e| AppError::Internal(format!("save {}: {e}", path.display())))?;
-    Ok(())
+    tokio::task::spawn_blocking(move || -> Result<(), AppError> {
+        let _guard = SAVE.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(dir) = path.parent() {
+            std::fs::create_dir_all(dir)
+                .map_err(|e| AppError::Internal(format!("create {}: {e}", dir.display())))?;
+        }
+        let tmp = path.with_extension(format!("json.{}.tmp", std::process::id()));
+        std::fs::write(&tmp, &bytes)
+            .map_err(|e| AppError::Internal(format!("write {}: {e}", tmp.display())))?;
+        std::fs::rename(&tmp, &path)
+            .map_err(|e| AppError::Internal(format!("save {}: {e}", path.display())))?;
+        Ok(())
+    })
+    .await
+    .map_err(|e| AppError::Internal(format!("save settings: {e}")))?
 }
 
 #[derive(Debug, Clone, Serialize)]
