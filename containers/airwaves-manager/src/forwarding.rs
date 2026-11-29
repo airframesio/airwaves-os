@@ -262,6 +262,7 @@ pub fn spawn_forwarding_service(
             {
                 for msg in &messages {
                     crate::message_stats::record(&msg.decoder, &msg.message_type, 1);
+                    crate::message_stats::record_signal(&msg.decoder, msg.signal_level);
                 }
                 let mut buffer = message_buffer.lock().unwrap_or_else(|e| e.into_inner());
                 for msg in &messages {
@@ -343,6 +344,7 @@ pub fn spawn_message_ingest(
                     continue;
                 };
                 crate::message_stats::record(&msg.decoder, &msg.message_type, 1);
+                crate::message_stats::record_signal(&msg.decoder, msg.signal_level);
                 let _ = events_tx.send(Event::MessageReceived {
                     source_node: msg.source_node.clone(),
                     decoder: msg.decoder.clone(),

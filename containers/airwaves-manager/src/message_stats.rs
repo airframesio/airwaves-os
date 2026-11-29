@@ -24,6 +24,8 @@ struct Bucket {
     total: u64,
     by_decoder: BTreeMap<String, u64>,
     by_type: BTreeMap<String, u64>,
+    /// Signal level (dB) by decoder: (sum, count).
+    signal: BTreeMap<String, (f64, u32)>,
 }
 
 #[derive(Default)]
@@ -50,6 +52,27 @@ pub fn record(decoder: &str, message_type: &str, count: u64) {
         .lock()
         .unwrap_or_else(|e| e.into_inner())
         .add(now, decoder, message_type, count);
+}
+
+/// Record the signal level (dB) of one message from `decoder`, now.
+pub fn record_signal(decoder: &str, level: Option<f64>) {
+    let Some(level) = level.filter(|l| l.is_finite() && (-200.0..=100.0).contains(l)) else {
+        return;
+    };
+    let now = chrono::Utc::now().timestamp();
+    STATS
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .add_signal(now, decoder, level);
+}
+
+/// Messages counted in the minutes `[from_minute, to_minute)` (Unix minutes),
+/// with the average signal level by decoder.
+pub fn counts_between(from_minute: i64, to_minute: i64) -> (Counts, BTreeMap<String, f64>) {
+    STATS
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .between(from_minute, to_minute)
 }
 
 /// The stats as served by the API: `minutes` of history in `bucket_minutes`
@@ -125,6 +148,50 @@ impl MessageStats {
         {
             self.buckets.pop_front();
         }
+    }
+
+    fn bucket_at(&mut self, now: i64) -> &mut Bucket {
+        let minute = now.div_euclid(60);
+        if self.buckets.back().map(|b| b.minute) != Some(minute) {
+            self.buckets.push_back(Bucket {
+                minute,
+                ..Bucket::default()
+            });
+        }
+        self.buckets.back_mut().expect("bucket just pushed")
+    }
+
+    fn add_signal(&mut self, now: i64, decoder: &str, level: f64) {
+        let e = self
+            .bucket_at(now)
+            .signal
+            .entry(decoder.to_string())
+            .or_default();
+        e.0 += level;
+        e.1 += 1;
+    }
+
+    fn between(&self, from_minute: i64, to_minute: i64) -> (Counts, BTreeMap<String, f64>) {
+        let mut c = Counts::default();
+        let mut signal: BTreeMap<String, (f64, u32)> = BTreeMap::new();
+        for b in self
+            .buckets
+            .iter()
+            .filter(|b| b.minute >= from_minute && b.minute < to_minute)
+        {
+            add_counts(&mut c, b);
+            for (k, (sum, n)) in &b.signal {
+                let e = signal.entry(k.clone()).or_default();
+                e.0 += sum;
+                e.1 += n;
+            }
+        }
+        let avg = signal
+            .into_iter()
+            .filter(|(_, (_, n))| *n > 0)
+            .map(|(k, (sum, n))| (k, (sum / f64::from(n) * 10.0).round() / 10.0))
+            .collect();
+        (c, avg)
     }
 
     fn response(&self, now: i64, minutes: i64, bucket_minutes: i64) -> StatsResponse {
@@ -263,6 +330,22 @@ mod tests {
         s.add(T0 + HISTORY_MINUTES * 60, "xng", "acars", 2);
         assert_eq!(s.buckets.len(), 1);
         assert_eq!(s.buckets[0].total, 2);
+    }
+
+    #[test]
+    fn counts_between_sums_whole_minutes_and_averages_signal() {
+        let mut s = stats();
+        s.add(T0, "acarsdec", "acars", 4);
+        s.add_signal(T0, "acarsdec", -10.0);
+        s.add_signal(T0 + 61, "acarsdec", -20.0);
+        s.add(T0 + 4 * 60, "dumpvdl2", "vdl2", 6);
+        s.add(T0 + 5 * 60, "dumpvdl2", "vdl2", 100);
+        let m = T0 / 60;
+        let (c, signal) = s.between(m, m + 5);
+        assert_eq!(c.total, 10);
+        assert_eq!(c.by_decoder["acarsdec"], 4);
+        assert_eq!(c.by_type["vdl2"], 6);
+        assert_eq!(signal["acarsdec"], -15.0);
     }
 
     #[test]

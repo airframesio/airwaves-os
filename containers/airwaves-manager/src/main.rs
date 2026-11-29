@@ -13,6 +13,7 @@ mod airframes;
 mod link;
 mod auto_update;
 mod backup;
+mod device_analytics;
 mod domain;
 mod error;
 mod forwarding;
@@ -116,6 +117,10 @@ fn api_router(state: AppState) -> Router {
         // Feed management endpoints
         .route("/api/v1/airframes/account", axum::routing::get(airframes::get_account).delete(airframes::sign_out))
         .route("/api/v1/airframes/device", axum::routing::get(link::get_device))
+        // Device analytics sent to Airframes on plans that include them (docs/AIRFRAMES.md)
+        .route("/api/v1/analytics/status", axum::routing::get(device_analytics::get_status))
+        .route("/api/v1/analytics/settings", axum::routing::put(device_analytics::put_settings))
+        .route("/api/v1/analytics/preview", axum::routing::get(device_analytics::get_preview))
         .route("/api/v1/airframes/signin/start", axum::routing::post(airframes::start_signin))
         .route("/api/v1/airframes/signin/poll", axum::routing::post(airframes::poll_signin))
         .route("/api/v1/airframes/atc/frequencies", axum::routing::get(airframes::atc_frequencies))
@@ -212,6 +217,7 @@ async fn main() -> anyhow::Result<()> {
     // First boot after a network install: enroll with Desktop, register the
     // station; then the device heartbeat (docs/NETBOOT.md).
     netinstall::spawn(state.clone());
+    device_analytics::spawn(state.clone());
     handlers::backups::spawn_scheduler(state.clone());
     // Remote control relay: only connects once the owner turns it on here.
     remote::spawn(state.clone());
