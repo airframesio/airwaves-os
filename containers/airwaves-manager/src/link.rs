@@ -74,8 +74,23 @@ pub(crate) fn link_body(
 /// sign-in: the outcome is only reported to the control app. A device that
 /// already has a device token (network install, or linked before) keeps it.
 pub(crate) async fn link_after_signin(state: &AppState, access_token: &str) -> Value {
-    if crate::netinstall::device_token().await.is_some() {
-        return json!({ "status": "linked" });
+    if let Some(token) = crate::netinstall::device_token().await {
+        // Keep a working link; replace one Airframes revoked (removed on the
+        // web or in Desktop), which the heartbeat no longer uses.
+        let check = crate::airframes::http()
+            .get(format!("{}/devices/self", crate::airframes::api_base()))
+            .bearer_auth(&token)
+            .send()
+            .await;
+        match check {
+            Ok(r) if matches!(r.status().as_u16(), 401 | 403) => {
+                *SELF_CACHE.lock().await = None;
+                if let Err(e) = crate::netinstall::clear_device_file().await {
+                    return json!({ "status": "failed", "reason": e.to_string() });
+                }
+            }
+            _ => return json!({ "status": "linked" }),
+        }
     }
     let info = state.system.get_info().ok();
     let hostname = match state.config.read_config().await {
@@ -133,10 +148,10 @@ pub(crate) async fn link_after_signin(state: &AppState, access_token: &str) -> V
 
 /// Unlinks on sign-out: tells Airframes (best effort) and forgets the
 /// device token, which stops the heartbeat.
-pub(crate) async fn unlink() -> bool {
+pub(crate) async fn unlink() -> Result<bool, AppError> {
     *SELF_CACHE.lock().await = None;
     let Some(token) = crate::netinstall::device_token().await else {
-        return false;
+        return Ok(false);
     };
     let resp = crate::airframes::http()
         .delete(format!("{}/devices/self", crate::airframes::api_base()))
@@ -148,10 +163,10 @@ pub(crate) async fn unlink() -> bool {
         Ok(r) => tracing::warn!("Airframes unlink answered {}", r.status()),
         Err(e) => tracing::warn!("Airframes unlink failed: {e}"),
     }
-    if let Err(e) = crate::netinstall::clear_device_file().await {
-        tracing::warn!("Could not remove the device link: {e}");
-    }
-    true
+    // The remote call is best effort; removing the token here is what stops
+    // the heartbeat, so its failure fails the sign-out.
+    crate::netinstall::clear_device_file().await?;
+    Ok(true)
 }
 
 /// GET /api/v1/airframes/device
@@ -175,7 +190,11 @@ pub async fn get_device(Query(q): Query<HashMap<String, String>>) -> Result<Json
         .await;
     let out = match resp {
         Ok(r) if r.status().is_success() => {
-            let v = r.json::<Value>().await.unwrap_or(Value::Null);
+            let v = match r.json::<Value>().await {
+                Ok(v) => v,
+                // Not cached: only a complete answer is.
+                Err(_) => return Ok(Json(json!({ "linked": true, "error": "Airframes sent an incomplete answer" }))),
+            };
             let mut out = json!({ "linked": true, "device_id": v.pointer("/device/id") });
             for k in ["device", "account", "entitlements", "stations"] {
                 if let Some(x) = v.get(k) {

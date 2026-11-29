@@ -538,8 +538,11 @@ pub async fn atc_frequency_report(
 /// Airframes stop. The feeder id stays, so feeds keep their identity if the
 /// owner signs in again.
 pub async fn sign_out() -> Result<Json<serde_json::Value>, AppError> {
-    *PENDING.lock().await = None;
-    let unlinked = crate::link::unlink().await;
+    // Held to the end: a sign-in poll or a new sign-in waits for this
+    // sign-out instead of having its credentials or link cleared by it.
+    let mut pending = PENDING.lock().await;
+    *pending = None;
+    let unlinked = crate::link::unlink().await?;
     let mut c = load().await;
     let was = c.refresh_token.take().is_some();
     c.username = None;
@@ -547,6 +550,7 @@ pub async fn sign_out() -> Result<Json<serde_json::Value>, AppError> {
     if was || c.feeder_id.is_some() {
         save(&c).await?;
     }
+    drop(pending);
     Ok(Json(serde_json::json!({ "signed_out": was, "unlinked": unlinked })))
 }
 
