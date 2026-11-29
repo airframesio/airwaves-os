@@ -24,6 +24,7 @@ pub async fn ingest_messages(
     // Broadcast received messages to local WebSocket clients
     for msg in &messages {
         crate::message_stats::record(&msg.decoder, &msg.message_type, 1);
+        crate::message_stats::record_signal(&msg.decoder, msg.signal_level);
         let _ = state.events_tx.send(Event::MessageReceived {
             source_node: msg.source_node.clone(),
             decoder: msg.decoder.clone(),
@@ -214,6 +215,7 @@ pub async fn simulate_messages(
 
     for msg in &messages {
         crate::message_stats::record(&msg.decoder, &msg.message_type, 1);
+        crate::message_stats::record_signal(&msg.decoder, msg.signal_level);
         let _ = state.events_tx.send(crate::ws::Event::MessageReceived {
             source_node: msg.source_node.clone(),
             decoder: msg.decoder.clone(),

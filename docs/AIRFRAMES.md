@@ -94,3 +94,29 @@ Manager routes, under `/api/v1/backups`:
 
 The gateway accepts uploads up to 1.1 GB on `/api/v1/backups/` and streams
 them to the manager.
+
+## Device analytics
+
+On a plan whose `entitlements.analytics.historyDays` is above 0 (Feeder Pro 30
+days, Pro 1 year, Business 2 years), a linked device sends 5-minute stats to
+`POST /devices/self/stats` (`src/device_analytics.rs`): decoded messages
+(total, by decoder app and by message type), average signal level by decoder,
+CPU, memory, load and temperature (average and peak), disk use, SDRs seen and
+apps running (the lowest in the 5 minutes) and app container exits. It never
+sends aircraft, vessels, positions, message text or other aggregators' feeds.
+The owner sees the history in the web app and Desktop/Mobile.
+
+The manager samples every 30 seconds and sends each bucket when it closes.
+Buckets it could not send wait in memory (two days at most) and go with the
+next send; Airframes skips buckets it already has. Nothing is sampled or kept
+when the device is not linked, the plan has no analytics (asked again every
+hour after a refusal) or the owner turned it off:
+
+| Route | What |
+| --- | --- |
+| `GET /api/v1/analytics/status` | `{ linked, available, history_days, upload, queued, last_sent_at, last_error, sent }` |
+| `PUT /api/v1/analytics/settings` `{ upload }` | On by default for linked devices on such plans; stored in `preferences.device_analytics` |
+| `GET /api/v1/analytics/preview` | The running bucket as it would be sent |
+
+The local 24-hour activity chart (`GET /api/v1/messages/stats`) works without
+an account, as before.
