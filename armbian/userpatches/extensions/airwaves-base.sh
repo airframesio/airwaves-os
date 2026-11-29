@@ -171,6 +171,12 @@ ISSUE
 	display_alert "Installing airwaves-preconfig service" "${EXTENSION}" "info"
 	run_host_command_logged cp "${SDCARD}"/opt/airwaves/config/templates/systemd-airwaves-preconfig.service "${SDCARD}"/etc/systemd/system/airwaves-preconfig.service
 	chroot_sdcard systemctl --no-reload enable airwaves-preconfig.service
+
+	# Every boot, hand any unmanaged wired/Wi-Fi port back to NetworkManager
+	# before the stack starts (see airwaves-networking.sh).
+	display_alert "Installing airwaves-network-heal service" "${EXTENSION}" "info"
+	run_host_command_logged cp "${SDCARD}"/opt/airwaves/config/templates/systemd-airwaves-network-heal.service "${SDCARD}"/etc/systemd/system/airwaves-network-heal.service
+	chroot_sdcard systemctl --no-reload enable airwaves-network-heal.service
 }
 
 # Overlay the pre-built container tarballs onto the FINAL image at assembly time,

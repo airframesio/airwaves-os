@@ -1,0 +1,46 @@
+#!/usr/bin/env bash
+# Airwaves OS: make sure NetworkManager manages the real network interfaces.
+#
+# NetworkManager is the only network backend (systemd-networkd is masked), so
+# an interface it leaves "unmanaged" never comes up. Armbian's netplan file
+# (renderer: networkd) or an /etc/network/interfaces stanza both make NM leave
+# the wired port alone; the image build removes them, and this runs on every
+# boot in case anything brings one back. Docker's own interfaces stay
+# unmanaged (10-airwaves-unmanaged.conf).
+set -uo pipefail
+
+log() {
+    echo "[airwaves-network-heal] $*"
+    logger -t airwaves-network-heal "$*" 2>/dev/null || true
+}
+
+command -v nmcli >/dev/null 2>&1 || exit 0
+
+# NetworkManager lists the devices a moment after it starts.
+for _ in $(seq 1 20); do
+    nmcli -t -f RUNNING general 2>/dev/null | grep -qx running && break
+    sleep 0.5
+done
+
+healed=0
+while IFS=: read -r dev type state; do
+    case "$type" in ethernet | wifi) ;; *) continue ;; esac
+    case "$dev" in docker* | veth* | br-* | vmnet* | p2p-dev-*) continue ;; esac
+    [ "$state" = "unmanaged" ] || continue
+    log "${dev} (${type}) was unmanaged; handing it to NetworkManager"
+    if nmcli device set "$dev" managed yes; then
+        healed=$((healed + 1))
+    else
+        log "WARNING: could not manage ${dev}"
+    fi
+done < <(nmcli -t -f DEVICE,TYPE,STATE device 2>/dev/null)
+
+if [ "$healed" -gt 0 ]; then
+    # Give DHCP a moment so the services after us start with a network.
+    for _ in $(seq 1 30); do
+        ip -4 route show default 2>/dev/null | grep -q . && break
+        sleep 1
+    done
+    log "default route: $(ip -4 route show default 2>/dev/null | head -1)"
+fi
+exit 0
