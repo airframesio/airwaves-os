@@ -130,7 +130,7 @@ pub async fn status(state: &AppState) -> Result<AutoUpdateStatus, AppError> {
 }
 
 /// The tag of an image reference ("latest" when none), ignoring a registry port.
-fn image_tag(image: &str) -> Option<String> {
+pub(crate) fn image_tag(image: &str) -> Option<String> {
     if image.contains('@') {
         return None;
     }

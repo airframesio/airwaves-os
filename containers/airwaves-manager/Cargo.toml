@@ -1,6 +1,6 @@
 [package]
 name = "airwaves-manager"
-version = "1.0.46"
+version = "1.0.47"
 edition = "2021"
 description = "Airwaves OS system management API"
 license = "MIT"
@@ -27,7 +27,7 @@ semver = "1"
 
 # Serialization
 serde = { version = "1.0", features = ["derive"] }
-serde_json = "1.0"
+serde_json = { version = "1.0", features = ["preserve_order"] }
 toml = "1"
 prost = "0.14"
 
