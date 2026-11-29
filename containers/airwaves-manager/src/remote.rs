@@ -231,6 +231,9 @@ pub async fn guard(
         if !load_settings().await.enabled {
             return refuse("Remote control is turned off at the device");
         }
+        if crate::netinstall::device_token().await.is_none() {
+            return refuse("This device is no longer linked to an Airframes account");
+        }
     }
     next.run(req).await
 }
@@ -641,6 +644,9 @@ mod tests {
         assert_eq!(call("GET", "/api/v1/system/stats", true).await, 403);
         assert_eq!(call("GET", "/api/v1/system/stats", false).await, 200);
         save_settings(&Settings { enabled: true }).await.unwrap();
+        // On but not linked: still refused.
+        assert_eq!(call("GET", "/api/v1/system/stats", true).await, 403);
+        std::fs::write(dir.join("device.json"), r#"{"device_token":"afd_test"}"#).unwrap();
         assert_eq!(call("GET", "/api/v1/system/stats", true).await, 200);
         // Never remote, even when on.
         assert_eq!(call("POST", "/api/v1/system/exec", true).await, 403);
