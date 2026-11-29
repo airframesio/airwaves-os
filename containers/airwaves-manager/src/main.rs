@@ -12,6 +12,7 @@ mod adapters;
 mod airframes;
 mod link;
 mod auto_update;
+mod backup;
 mod domain;
 mod error;
 mod forwarding;
@@ -115,6 +116,20 @@ fn api_router(state: AppState) -> Router {
         .route("/api/v1/airframes/signin/poll", axum::routing::post(airframes::poll_signin))
         .route("/api/v1/airframes/atc/frequencies", axum::routing::get(airframes::atc_frequencies))
         .route("/api/v1/airframes/atc/frequency-reports", axum::routing::post(airframes::atc_frequency_report))
+        // Backups (docs/AIRFRAMES.md)
+        .route("/api/v1/backups", axum::routing::get(handlers::backups::get_backups))
+        .route("/api/v1/backups/settings", axum::routing::put(handlers::backups::put_settings))
+        .route("/api/v1/backups/cloud", axum::routing::post(handlers::backups::start_cloud))
+        .route("/api/v1/backups/cloud/{id}", axum::routing::delete(handlers::backups::delete_cloud))
+        .route("/api/v1/backups/local", axum::routing::post(handlers::backups::download_local))
+        .route(
+            "/api/v1/backups/restore/local",
+            axum::routing::post(handlers::backups::restore_local)
+                .layer(axum::extract::DefaultBodyLimit::max(handlers::backups::MAX_UPLOAD)),
+        )
+        .route("/api/v1/backups/restore/cloud/{id}", axum::routing::post(handlers::backups::restore_cloud))
+        .route("/api/v1/backups/restore/apply", axum::routing::post(handlers::backups::apply_restore))
+        .route("/api/v1/backups/restore", axum::routing::delete(handlers::backups::discard_restore))
         .route("/api/v1/feeds", axum::routing::get(handlers::feeds::list_feeds))
         .route("/api/v1/feeds", axum::routing::post(handlers::feeds::upsert_feed))
         .route("/api/v1/feeds/{id}", axum::routing::delete(handlers::feeds::delete_feed))
@@ -180,6 +195,7 @@ async fn main() -> anyhow::Result<()> {
     // First boot after a network install: enroll with Desktop, register the
     // station; then the device heartbeat (docs/NETBOOT.md).
     netinstall::spawn(state.clone());
+    handlers::backups::spawn_scheduler(state.clone());
 
     // Spawn message forwarding service
     forwarding::spawn_forwarding_service(

@@ -788,3 +788,37 @@ mod tests {
         assert!(!env.contains_key("GAIN"));
     }
 }
+
+impl DockerAdapter {
+    /// A container's logs since `since` (Unix seconds), at most `max_bytes`
+    /// (the newest part is kept). For backups.
+    pub async fn logs_since(&self, id: &str, since: i64, max_bytes: usize) -> String {
+        let opts = LogsOptions {
+            stdout: true,
+            stderr: true,
+            timestamps: true,
+            since: since as _,
+            ..Default::default()
+        };
+        let mut stream = self.client.logs(id, Some(opts));
+        let mut output: Vec<u8> = Vec::new();
+        while let Some(msg) = stream.next().await {
+            match msg {
+                Ok(LogOutput::StdOut { message }) | Ok(LogOutput::StdErr { message }) => {
+                    output.extend_from_slice(&message);
+                    if output.len() > max_bytes * 2 {
+                        let cut = output.len() - max_bytes;
+                        output.drain(..cut);
+                    }
+                }
+                Err(_) => break,
+                _ => {}
+            }
+        }
+        if output.len() > max_bytes {
+            let cut = output.len() - max_bytes;
+            output.drain(..cut);
+        }
+        String::from_utf8_lossy(&output).into_owned()
+    }
+}

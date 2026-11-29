@@ -98,6 +98,41 @@ impl HostAdapter {
         .flatten()
     }
 
+    /// The host journal since `since` (UTC), for backups. None if journalctl
+    /// is not available.
+    pub async fn journal_since(&self, since: chrono::DateTime<chrono::Utc>) -> Option<String> {
+        self.run_capture(vec![
+            "journalctl".into(),
+            "--no-pager".into(),
+            "-o".into(),
+            "short-iso".into(),
+            "--since".into(),
+            since.format("%Y-%m-%d %H:%M:%S UTC").to_string(),
+        ])
+        .await
+    }
+
+    /// Writes a file on the host (a backup restore). Only paths a backup
+    /// carries are accepted; the content travels base64 in argv, so files
+    /// must be small (Wi-Fi connections, SSH keys).
+    pub async fn restore_host_file(&self, path: &str, content: &[u8], mode: u32) -> Result<(), AppError> {
+        if !crate::backup::host_path_allowed(path) || content.len() > 64 * 1024 {
+            return Err(AppError::BadRequest(format!("Not a host file a backup restores: {path}")));
+        }
+        use base64::Engine;
+        let b64 = base64::engine::general_purpose::STANDARD.encode(content);
+        self.run(vec![
+            "sh".into(),
+            "-c".into(),
+            "umask 077 && mkdir -p \"$(dirname \"$2\")\" && printf %s \"$1\" | base64 -d > \"$2.tmp\" && chmod \"$3\" \"$2.tmp\" && mv \"$2.tmp\" \"$2\"".into(),
+            "sh".into(),
+            b64,
+            path.to_string(),
+            format!("{mode:o}"),
+        ])
+        .await
+    }
+
     /// Run an `nmcli` subcommand on the host and capture stdout (None on
     /// failure). argv[0] is hard-coded to "nmcli", so callers only supply
     /// subargs and this can never be coerced into running another binary.

@@ -505,7 +505,7 @@ pub(crate) async fn primary_mac() -> Option<String> {
 fn heartbeat_body(state: &AppState) -> serde_json::Value {
     let mut body = serde_json::json!({
         "agent_version": env!("CARGO_PKG_VERSION"),
-        "capabilities": ["link", "feeds"],
+        "capabilities": ["link", "feeds", "backup"],
     });
     if let Ok(info) = state.system.get_info() {
         body["os_version"] = serde_json::json!(info.airwaves_version);

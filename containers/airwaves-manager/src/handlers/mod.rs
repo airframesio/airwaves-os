@@ -1,5 +1,6 @@
 pub mod apps;
 pub mod auto_update;
+pub mod backups;
 pub mod config;
 pub mod containers;
 pub mod exec;
