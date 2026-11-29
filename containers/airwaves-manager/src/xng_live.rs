@@ -1,6 +1,7 @@
 //! Follows the running xng app, so the default decoder shows up everywhere in
 //! the control app: its decoded messages go to Live Messages and the message
-//! stats, and its aircraft and vessels go to the map.
+//! stats, and its aircraft, vessels, radiosondes, beacons, mesh nodes and
+//! Iridium fixes go to the map.
 //!
 //! xng serves its own dashboard on port 8080 inside the Docker network
 //! (`outputs.http` in the station file the manager writes). The manager reads:
@@ -46,6 +47,10 @@ struct Entities {
     at: Instant,
     aircraft: Vec<Value>,
     vessels: Vec<Value>,
+    /// Radiosondes, ADS-L, COSPAS-SARSAT and DSC positions.
+    beacons: Vec<Value>,
+    mesh_nodes: Vec<Value>,
+    iridium_devices: Vec<Value>,
 }
 
 static LATEST: LazyLock<Mutex<Option<Entities>>> = LazyLock::new(|| Mutex::new(None));
@@ -57,6 +62,14 @@ pub fn vehicles() -> Option<Vec<Vehicle>> {
     let e = latest.as_ref().filter(|e| e.at.elapsed() < STALE_AFTER)?;
     let mut out: Vec<Vehicle> = e.aircraft.iter().filter_map(aircraft_vehicle).collect();
     out.extend(e.vessels.iter().filter_map(vessel_vehicle));
+    let now = now_s();
+    out.extend(e.beacons.iter().filter_map(|b| beacon_vehicle(b, now)));
+    out.extend(e.mesh_nodes.iter().filter_map(|m| mesh_vehicle(m, now)));
+    out.extend(
+        e.iridium_devices
+            .iter()
+            .filter_map(|i| iridium_vehicle(i, now)),
+    );
     Some(out)
 }
 
@@ -145,6 +158,12 @@ async fn poll(
         at: Instant::now(),
         aircraft: state["aircraft"].as_array().cloned().unwrap_or_default(),
         vessels: state["vessels"].as_array().cloned().unwrap_or_default(),
+        beacons: state["beacons"].as_array().cloned().unwrap_or_default(),
+        mesh_nodes: state["mesh_nodes"].as_array().cloned().unwrap_or_default(),
+        iridium_devices: state["iridium_devices"]
+            .as_array()
+            .cloned()
+            .unwrap_or_default(),
     });
 
     // Counts: the growth of xng's per-mode totals since the last poll.
@@ -308,7 +327,11 @@ fn aircraft_vehicle(a: &Value) -> Option<Vehicle> {
         ship_type: None,
         category: text(&a["category"]),
         aircraft_type: text(&a["actype"]),
-        length: None,
+        registration: text(&a["reg"]),
+        squawk: text(&a["squawk"]).or_else(|| a["squawk"].as_u64().map(|n| format!("{n:04}"))),
+        seen: age(&a["seen"], now_s()),
+        trail: trail(&a["trail"]),
+        ..Default::default()
     })
 }
 
@@ -335,6 +358,117 @@ fn vessel_vehicle(v: &Value) -> Option<Vehicle> {
         category: None,
         aircraft_type: None,
         length: num(&v["length"]).filter(|l| *l > 0.0 && *l < 1000.0),
+        seen: age(&v["seen"], now_s()),
+        trail: trail(&v["trail"]),
+        ..Default::default()
+    })
+}
+
+fn now_s() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0)
+}
+
+/// Seconds since xng's `seen` (a Unix time in seconds).
+fn age(seen: &Value, now: u64) -> Option<f64> {
+    seen.as_u64().map(|s| now.saturating_sub(s) as f64)
+}
+
+/// xng's `trail`: `[[lat, lon], ...]`, oldest first.
+fn trail(v: &Value) -> Option<Vec<[f64; 2]>> {
+    let points: Vec<[f64; 2]> = v
+        .as_array()?
+        .iter()
+        .filter_map(|p| Some([p.get(0)?.as_f64()?, p.get(1)?.as_f64()?]))
+        .collect();
+    (points.len() > 1).then_some(points)
+}
+
+const FEET_PER_METER: f64 = 3.28084;
+
+/// Copies the named fields that are present into a details map.
+fn details_of(v: &Value, keys: &[&str]) -> Option<serde_json::Map<String, Value>> {
+    let map: serde_json::Map<String, Value> = keys
+        .iter()
+        .filter_map(|k| {
+            v.get(*k)
+                .filter(|x| !x.is_null())
+                .map(|x| (k.to_string(), x.clone()))
+        })
+        .collect();
+    (!map.is_empty()).then_some(map)
+}
+
+/// One of xng's position beacons: a radiosonde, an ADS-L aircraft, or a
+/// COSPAS-SARSAT or DSC distress position. Their altitudes are in meters.
+fn beacon_vehicle(b: &Value, now: u64) -> Option<Vehicle> {
+    let lat = num(&b["lat"])?;
+    let lon = num(&b["lon"])?;
+    let mode = text(&b["mode"])?.to_ascii_lowercase();
+    let id = text(&b["id"]).filter(|i| i != "?")?;
+    let vehicle_type = match mode.as_str() {
+        "sonde" => "sonde",
+        "ads-l" => "aircraft",
+        _ => "beacon",
+    };
+    Some(Vehicle {
+        id: format!("{mode}-{id}"),
+        callsign: id.clone(),
+        vehicle_type: vehicle_type.to_string(),
+        lat,
+        lng: lon,
+        altitude: num(&b["alt"]).map(|m| m * FEET_PER_METER).unwrap_or(0.0),
+        source: "xng".to_string(),
+        subtype: Some(mode),
+        seen: age(&b["seen"], now),
+        trail: trail(&b["trail"]),
+        details: details_of(b, &["msgs"]),
+        ..Default::default()
+    })
+}
+
+/// A Meshtastic or MeshCore node that has sent its position.
+fn mesh_vehicle(m: &Value, now: u64) -> Option<Vehicle> {
+    let lat = num(&m["lat"])?;
+    let lon = num(&m["lon"])?;
+    let id = text(&m["id"])?;
+    let proto = text(&m["proto"]).unwrap_or_else(|| "mesh".to_string());
+    Some(Vehicle {
+        id: format!("{proto}-{id}"),
+        callsign: text(&m["name"])
+            .or_else(|| text(&m["short"]))
+            .unwrap_or_else(|| id.clone()),
+        vehicle_type: "mesh".to_string(),
+        lat,
+        lng: lon,
+        altitude: num(&m["alt"]).map(|a| a * FEET_PER_METER).unwrap_or(0.0),
+        source: "xng".to_string(),
+        subtype: Some(proto),
+        seen: age(&m["seen"], now),
+        details: details_of(m, &["short", "hw", "hops", "channel", "msgs"]),
+        ..Default::default()
+    })
+}
+
+/// An Iridium terminal's position fix (xng keys them by position, rounded).
+fn iridium_vehicle(i: &Value, now: u64) -> Option<Vehicle> {
+    let lat = num(&i["lat"])?;
+    let lon = num(&i["lon"])?;
+    Some(Vehicle {
+        id: format!("iridium-{lat:.2},{lon:.2}"),
+        callsign: "Iridium terminal".to_string(),
+        vehicle_type: "iridium".to_string(),
+        lat,
+        lng: lon,
+        altitude: num(&i["alt_km"])
+            .map(|km| km * 1000.0 * FEET_PER_METER)
+            .unwrap_or(0.0),
+        source: "xng".to_string(),
+        subtype: text(&i["msg_type"]).or_else(|| i["msg_type"].as_u64().map(|n| n.to_string())),
+        seen: age(&i["seen"], now),
+        ..Default::default()
     })
 }
 
@@ -380,6 +514,44 @@ mod tests {
         assert_eq!(v.heading, 0.0);
         assert_eq!(v.ship_type, Some(70));
         assert_eq!(v.length, Some(180.0));
+    }
+
+    #[test]
+    fn maps_beacons_mesh_and_iridium() {
+        let now = 1_000;
+        let sonde = json!({ "mode": "sonde", "id": "V1234567", "lat": 38.1, "lon": -121.9, "alt": 10000.0, "seen": 990, "msgs": 4, "trail": [[38.0, -121.9], [38.1, -121.9]] });
+        let v = beacon_vehicle(&sonde, now).unwrap();
+        assert_eq!(v.vehicle_type, "sonde");
+        assert_eq!(v.id, "sonde-V1234567");
+        assert!((v.altitude - 32808.4).abs() < 0.1);
+        assert_eq!(v.seen, Some(10.0));
+        assert_eq!(v.trail.as_ref().map(Vec::len), Some(2));
+        let adsl = json!({ "mode": "ads-l", "id": "3F1234", "lat": 47.0, "lon": 8.0 });
+        assert_eq!(beacon_vehicle(&adsl, now).unwrap().vehicle_type, "aircraft");
+        let epirb =
+            json!({ "mode": "sarsat", "id": "ADCD0228C500401", "lat": 36.0, "lon": -122.5 });
+        let v = beacon_vehicle(&epirb, now).unwrap();
+        assert_eq!(v.vehicle_type, "beacon");
+        assert_eq!(v.subtype.as_deref(), Some("sarsat"));
+        // No id, no marker.
+        assert!(beacon_vehicle(
+            &json!({ "mode": "dsc", "id": "?", "lat": 1.0, "lon": 2.0 }),
+            now
+        )
+        .is_none());
+
+        let node = json!({ "proto": "meshtastic", "id": "!a1b2c3d4", "name": "Ridge Repeater", "short": "RDG", "hw": "RAK4631", "hops": 2, "lat": 37.9, "lon": -122.1 });
+        let v = mesh_vehicle(&node, now).unwrap();
+        assert_eq!(v.vehicle_type, "mesh");
+        assert_eq!(v.callsign, "Ridge Repeater");
+        assert_eq!(v.details.as_ref().unwrap()["hw"], "RAK4631");
+        // Nodes without a position stay off the map.
+        assert!(mesh_vehicle(&json!({ "proto": "meshcore", "id": "abcd" }), now).is_none());
+
+        let fix = json!({ "lat": 40.123, "lon": -70.456, "alt_km": 0, "msg_type": 3 });
+        let v = iridium_vehicle(&fix, now).unwrap();
+        assert_eq!(v.id, "iridium-40.12,-70.46");
+        assert_eq!(v.subtype.as_deref(), Some("3"));
     }
 
     #[test]

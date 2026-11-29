@@ -88,7 +88,12 @@ struct ReadsbAircraftMeta {
 }
 
 /// Vehicle unified format for the frontend map
-#[derive(Debug, Serialize)]
+///
+/// `vehicle_type` is "aircraft", "ship", "sonde" (radiosondes and other
+/// balloons), "beacon" (COSPAS-SARSAT and DSC distress positions), "mesh"
+/// (Meshtastic and MeshCore nodes) or "iridium" (Iridium terminal fixes).
+/// Altitudes are in feet.
+#[derive(Debug, Serialize, Default)]
 pub struct Vehicle {
     pub id: String,
     pub callsign: String,
@@ -116,6 +121,29 @@ pub struct Vehicle {
     /// Ships: length in meters (AIS dimension to bow plus to stern), when known.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub length: Option<f64>,
+    /// What kind within `vehicle_type`: the beacon mode ("sarsat", "dsc"),
+    /// "ads-l" for ADS-L aircraft, the mesh protocol ("meshtastic",
+    /// "meshcore") or the Iridium message type.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub subtype: Option<String>,
+    /// Aircraft: registration, when known.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub registration: Option<String>,
+    /// Aircraft: transponder code, when sent.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub squawk: Option<String>,
+    /// Signal strength in dBFS, when the decoder reports it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub rssi: Option<f64>,
+    /// Seconds since the last message, when the decoder reports it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub seen: Option<f64>,
+    /// Recent positions as `[lat, lng]`, oldest first, when the decoder keeps them.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub trail: Option<Vec<[f64; 2]>>,
+    /// Other fields worth showing (mesh hardware and hops, message counts, ...).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub details: Option<serde_json::Map<String, serde_json::Value>>,
 }
 
 #[derive(Debug, Serialize)]
@@ -181,7 +209,10 @@ pub async fn get_vehicles(
                         ship_type: None,
                         category: ac.category.filter(|c| !c.is_empty()),
                         aircraft_type: ac.t.filter(|t| !t.is_empty()),
-                        length: None,
+                        squawk: ac.squawk.filter(|s| !s.is_empty()),
+                        rssi: ac.rssi.filter(|r| r.is_finite()),
+                        seen: ac.seen,
+                        ..Default::default()
                     });
                 }
             }
@@ -413,6 +444,7 @@ fn ships_from_json(data: &serde_json::Value) -> Vec<Vehicle> {
                 ship["to_bow"].as_f64().unwrap_or(0.0) + ship["to_stern"].as_f64().unwrap_or(0.0),
             )
             .filter(|l| *l > 0.0 && *l < 1000.0),
+            ..Default::default()
         });
     }
     ships
