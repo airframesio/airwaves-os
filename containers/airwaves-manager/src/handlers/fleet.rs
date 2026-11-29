@@ -17,6 +17,17 @@ pub struct FleetNode {
     #[serde(default)]
     pub forwarding_target: Option<String>,
     pub last_seen: String,
+    /// Live health from the node's `/api/v1/system/overview` (info, stats,
+    /// containers, hardware). Not stored with the peer list.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub overview: Option<serde_json::Value>,
+    /// Decoded messages per minute (last few minutes), from
+    /// `/api/v1/messages/stats`; None when the node doesn't report it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub messages_per_minute: Option<f64>,
+    /// Messages per 5 minutes over the last hour, oldest first.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub message_series: Option<Vec<u64>>,
 }
 
 #[derive(Debug, Serialize)]
@@ -35,7 +46,14 @@ pub async fn get_fleet(
         state.system.get_info()?
     };
 
-    // Build local node info
+    // This device: the same overview and message rate a peer would report.
+    let overview = crate::handlers::system::get_overview(State(state.clone()))
+        .await
+        .ok()
+        .and_then(|Json(o)| serde_json::to_value(o).ok());
+    let (rate, series) = message_activity(
+        serde_json::to_value(crate::message_stats::snapshot(60, 5)).unwrap_or_default(),
+    );
     let local_node = FleetNode {
         id: config.device.id.clone(),
         name: config.device.name.clone(),
@@ -46,6 +64,9 @@ pub async fn get_fleet(
         mode: "standalone".to_string(),
         forwarding_target: None,
         last_seen: chrono::Utc::now().format("%Y-%m-%d %H:%M:%S UTC").to_string(),
+        overview,
+        messages_per_minute: rate,
+        message_series: series,
     };
 
     // Read configured peers from config
@@ -55,22 +76,8 @@ pub async fn get_fleet(
         .and_then(|v| serde_json::from_value(v.clone()).ok())
         .unwrap_or_default();
 
-    // Probe each peer for liveness
-    let mut live_peers = Vec::new();
-    for mut peer in peers {
-        let reachable = probe_peer(&peer.ip).await;
-        peer.status = if reachable {
-            "online".to_string()
-        } else {
-            "offline".to_string()
-        };
-        peer.last_seen = if reachable {
-            chrono::Utc::now().format("%Y-%m-%d %H:%M:%S UTC").to_string()
-        } else {
-            peer.last_seen.clone()
-        };
-        live_peers.push(peer);
-    }
+    // Ask every peer at once, so one slow device doesn't hold up the page.
+    let live_peers = futures::future::join_all(peers.into_iter().map(refresh_peer)).await;
 
     Ok(Json(FleetStatus {
         local_node,
@@ -111,6 +118,9 @@ pub async fn pair_node(
         mode: "standalone".to_string(),
         forwarding_target: None,
         last_seen: chrono::Utc::now().format("%Y-%m-%d %H:%M:%S UTC").to_string(),
+        overview: None,
+        messages_per_minute: None,
+        message_series: None,
     };
 
     // Save to config
@@ -242,6 +252,58 @@ fn get_primary_ip() -> String {
     "unknown".to_string()
 }
 
+/// Fills a peer's live status, health and message rate.
+async fn refresh_peer(mut peer: FleetNode) -> FleetNode {
+    let client = match reqwest::Client::builder()
+        .timeout(std::time::Duration::from_secs(3))
+        .build()
+    {
+        Ok(c) => c,
+        Err(_) => return peer,
+    };
+    let base = format!("http://{}:8080/api/v1", peer.ip);
+    let get_json = |path: &'static str| {
+        let client = client.clone();
+        let url = format!("{base}{path}");
+        async move {
+            let resp = client.get(&url).send().await.ok()?;
+            if !resp.status().is_success() {
+                return None;
+            }
+            resp.json::<serde_json::Value>().await.ok()
+        }
+    };
+    let (overview, stats) = futures::join!(
+        get_json("/system/overview"),
+        get_json("/messages/stats?minutes=60&bucket=5"),
+    );
+    // Older managers may lack an endpoint; /health still says it's up.
+    let reachable = overview.is_some() || stats.is_some() || probe_peer(&peer.ip).await;
+    peer.status = if reachable { "online" } else { "offline" }.to_string();
+    if reachable {
+        peer.last_seen = chrono::Utc::now().format("%Y-%m-%d %H:%M:%S UTC").to_string();
+    }
+    peer.overview = overview;
+    if let Some(stats) = stats {
+        let (rate, series) = message_activity(stats);
+        peer.messages_per_minute = rate;
+        peer.message_series = series;
+    }
+    peer
+}
+
+/// Messages per minute and the per-bucket totals from a `/messages/stats` body.
+fn message_activity(stats: serde_json::Value) -> (Option<f64>, Option<Vec<u64>>) {
+    let rate = stats.pointer("/per_minute/total").and_then(|v| v.as_f64());
+    let series = stats["series"].as_array().map(|points| {
+        points
+            .iter()
+            .map(|p| p["total"].as_u64().unwrap_or(0))
+            .collect()
+    });
+    (rate, series)
+}
+
 async fn probe_peer(ip: &str) -> bool {
     let url = format!("http://{}:8080/health", ip);
     let client = reqwest::Client::builder()
@@ -285,4 +347,32 @@ async fn fetch_remote_info(ip: &str) -> Result<RemoteInfo, AppError> {
         hostname,
         device_id,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn message_activity_reads_rate_and_series() {
+        let stats = serde_json::json!({
+            "per_minute": {"total": 12.5},
+            "series": [{"t": "a", "total": 3}, {"t": "b", "total": 0}, {"t": "c", "total": 9}],
+        });
+        assert_eq!(message_activity(stats), (Some(12.5), Some(vec![3, 0, 9])));
+        assert_eq!(message_activity(serde_json::json!({})), (None, None));
+    }
+
+    #[test]
+    fn stored_peers_without_live_fields_still_load() {
+        let peer: FleetNode = serde_json::from_value(serde_json::json!({
+            "id": "x", "name": "Attic", "hostname": "attic", "ip": "10.0.0.2",
+            "status": "online", "role": "secondary", "mode": "standalone",
+            "last_seen": "2026-11-29 00:00:00 UTC",
+        }))
+        .unwrap();
+        assert!(peer.overview.is_none());
+        // Live fields are left out when absent, so saved peer lists stay small.
+        assert!(serde_json::to_value(&peer).unwrap().get("overview").is_none());
+    }
 }
