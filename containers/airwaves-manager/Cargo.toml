@@ -1,6 +1,6 @@
 [package]
 name = "airwaves-manager"
-version = "1.0.48"
+version = "1.0.49"
 edition = "2021"
 description = "Airwaves OS system management API"
 license = "MIT"
