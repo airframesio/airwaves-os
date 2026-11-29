@@ -95,6 +95,38 @@ Manager routes, under `/api/v1/backups`:
 The gateway accepts uploads up to 1.1 GB on `/api/v1/backups/` and streams
 them to the manager.
 
+## Remote control
+
+Optional, off by default, and only for a linked device whose owner's plan
+includes it (Pro and Business). Turn it on in the control app under Account,
+"Allow remote control from my Airframes account". The manager then keeps one
+outbound WebSocket to `$AIRFRAMES_API/devices/connect`, signed in with the
+device token, and the owner can use the device from app.airframes.io,
+Desktop and Mobile: status, apps, feeds, settings, restarting an app,
+rebooting, updates and backups. Nothing listens for inbound connections, so
+no port forwarding is needed.
+
+- The switch is stored in `/etc/airwaves/remote.json`, changes only at the
+  device (never through the relay) and is left out of backups, so a restore
+  never turns it on.
+- The relay never runs: this switch, the web terminal, turning SSH on,
+  sign-in and sign-out, pairing fleet nodes, install to disk
+  (`src/remote.rs` `blocked`). Airframes refuses the same list.
+- Relayed requests carry `x-airwaves-remote`. A middleware in front of every
+  route (`remote::guard`) refuses them when the switch is off or the path is
+  on that list, so a request already on its way when the switch is turned off
+  never runs.
+- While a remote session is active (a request in the last 2 minutes) the
+  control app shows a banner with who is connected and from which app, and
+  the Account page lists the last 20 remote changes. Airframes keeps a full
+  audit log the owner can read.
+- Turning it off, signing out or unlinking the device hangs up at once.
+
+Routes: `GET /api/v1/remote` (`enabled`, `linked`, `connected`, `error`
+(`plan`, `unauthorized`, `unreachable`), `session`, `recent`) and
+`PUT /api/v1/remote { enabled }`. The WebSocket event `RemoteSession` fires on
+each relayed request. Protocol: api-server `src/devices/remote/remote-protocol.ts`.
+
 ## Device analytics
 
 On a plan whose `entitlements.analytics.historyDays` is above 0 (Feeder Pro 30

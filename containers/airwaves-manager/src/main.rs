@@ -20,6 +20,7 @@ mod forwarding;
 mod handlers;
 mod message_stats;
 mod netinstall;
+mod remote;
 mod ports;
 mod profiling;
 mod sdr;
@@ -138,6 +139,8 @@ fn api_router(state: AppState) -> Router {
         .route("/api/v1/backups/restore/cloud/{id}", axum::routing::post(handlers::backups::restore_cloud))
         .route("/api/v1/backups/restore/apply", axum::routing::post(handlers::backups::apply_restore))
         .route("/api/v1/backups/restore", axum::routing::delete(handlers::backups::discard_restore))
+        // Remote control from the owner's Airframes account (remote.rs)
+        .route("/api/v1/remote", axum::routing::get(remote::get_remote).put(remote::put_remote))
         // Opt-in hardware profiling (docs/PROFILING.md)
         .route(
             "/api/v1/profiling",
@@ -165,6 +168,8 @@ fn api_router(state: AppState) -> Router {
         // Health
         .route("/health", axum::routing::get(handlers::health))
         .layer(axum::extract::DefaultBodyLimit::max(1024 * 1024)) // 1MB max request body
+        // Relayed requests stop here once remote control is off.
+        .layer(axum::middleware::from_fn(remote::guard))
         .layer(CorsLayer::permissive())
         .layer(TraceLayer::new_for_http())
         .with_state(state)
@@ -214,6 +219,8 @@ async fn main() -> anyhow::Result<()> {
     netinstall::spawn(state.clone());
     device_analytics::spawn(state.clone());
     handlers::backups::spawn_scheduler(state.clone());
+    // Remote control relay: only connects once the owner turns it on here.
+    remote::spawn(state.clone());
     // Opt-in hardware profiling: does nothing until the owner turns it on.
     profiling::spawn(state.clone());
 

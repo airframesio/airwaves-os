@@ -57,6 +57,9 @@ age = "0.11"
 sha2 = "0.10"
 base64 = "0.22"
 
+# Remote control relay (outbound WebSocket to Airframes)
+tokio-tungstenite = { version = "0.29", default-features = false, features = ["connect", "rustls-tls-webpki-roots"] }
+
 [profile.release]
 opt-level = "s"
 lto = true

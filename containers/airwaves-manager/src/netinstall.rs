@@ -153,16 +153,20 @@ pub(crate) async fn save_device_file(file: &DeviceFile) -> Result<(), AppError> 
     tokio::fs::create_dir_all(&dir)
         .await
         .map_err(|e| AppError::Internal(format!("create {}: {e}", dir.display())))?;
-    write_private(&device_path(), file).await
+    write_private(&device_path(), file).await?;
+    crate::remote::wake();
+    Ok(())
 }
 
 /// Forgets the device link (sign-out).
 pub(crate) async fn clear_device_file() -> Result<(), AppError> {
-    match tokio::fs::remove_file(device_path()).await {
+    let out = match tokio::fs::remove_file(device_path()).await {
         Ok(()) => Ok(()),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
         Err(e) => Err(AppError::Internal(format!("remove device link: {e}"))),
-    }
+    };
+    crate::remote::wake();
+    out
 }
 
 static HEARTBEAT_WAKE: tokio::sync::Notify = tokio::sync::Notify::const_new();
@@ -515,7 +519,7 @@ pub(crate) async fn primary_mac() -> Option<String> {
 fn heartbeat_body(state: &AppState) -> serde_json::Value {
     let mut body = serde_json::json!({
         "agent_version": env!("CARGO_PKG_VERSION"),
-        "capabilities": ["link", "feeds", "backup", "analytics"],
+        "capabilities": ["link", "feeds", "backup", "remote", "analytics"],
     });
     if let Ok(info) = state.system.get_info() {
         body["os_version"] = serde_json::json!(info.airwaves_version);
