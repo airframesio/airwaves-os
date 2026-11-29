@@ -204,6 +204,33 @@ pub async fn get_remote() -> Result<Json<Value>, AppError> {
     Ok(Json(status_json().await))
 }
 
+/// Runs before every manager route. A request the relay forwarded (it carries
+/// `REMOTE_HEADER`) is refused here if remote control is off by the time it
+/// arrives, or if its path is one only the device may change. This closes the
+/// gap between the relay loop's checks and the local call.
+pub async fn guard(
+    req: axum::extract::Request,
+    next: axum::middleware::Next,
+) -> axum::response::Response {
+    use axum::response::IntoResponse;
+    if req.headers().contains_key(REMOTE_HEADER) {
+        let refuse = |message: &str| {
+            (
+                axum::http::StatusCode::FORBIDDEN,
+                Json(json!({ "error": message })),
+            )
+                .into_response()
+        };
+        if blocked(req.method().as_str(), req.uri().path()) {
+            return refuse("This can only be changed at the device");
+        }
+        if !load_settings().await.enabled {
+            return refuse("Remote control is turned off at the device");
+        }
+    }
+    next.run(req).await
+}
+
 #[derive(Deserialize)]
 pub struct PutRemote {
     enabled: bool,
@@ -579,6 +606,43 @@ async fn handle(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The manager itself refuses relayed requests once remote control is off.
+    #[tokio::test]
+    async fn guard_refuses_relayed_requests_when_off() {
+        use tower::ServiceExt;
+        let dir = std::env::temp_dir().join(format!("aw-remote-guard-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::env::set_var("AIRWAVES_CONFIG_DIR", &dir);
+        let app = axum::Router::new()
+            .route(
+                "/api/v1/system/stats",
+                axum::routing::get(|| async { "ok" }),
+            )
+            .route(
+                "/api/v1/system/exec",
+                axum::routing::post(|| async { "ran" }),
+            )
+            .layer(axum::middleware::from_fn(guard));
+        let call = |method: &str, path: &str, relayed: bool| {
+            let mut b = axum::http::Request::builder().method(method).uri(path);
+            if relayed {
+                b = b.header(REMOTE_HEADER, "1");
+            }
+            let req = b.body(axum::body::Body::empty()).unwrap();
+            let app = app.clone();
+            async move { app.oneshot(req).await.unwrap().status().as_u16() }
+        };
+        // Off (no settings file): relayed calls stop, local ones run.
+        assert_eq!(call("GET", "/api/v1/system/stats", true).await, 403);
+        assert_eq!(call("GET", "/api/v1/system/stats", false).await, 200);
+        save_settings(&Settings { enabled: true }).await.unwrap();
+        assert_eq!(call("GET", "/api/v1/system/stats", true).await, 200);
+        // Never remote, even when on.
+        assert_eq!(call("POST", "/api/v1/system/exec", true).await, 403);
+        assert_eq!(call("POST", "/api/v1/system/exec", false).await, 200);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 
     /// An answer too large to relay is refused, but the change is still logged.
     #[tokio::test]

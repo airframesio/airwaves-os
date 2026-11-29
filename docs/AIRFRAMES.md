@@ -112,6 +112,10 @@ no port forwarding is needed.
 - The relay never runs: this switch, the web terminal, turning SSH on,
   sign-in and sign-out, pairing fleet nodes, install to disk
   (`src/remote.rs` `blocked`). Airframes refuses the same list.
+- Relayed requests carry `x-airwaves-remote`. A middleware in front of every
+  route (`remote::guard`) refuses them when the switch is off or the path is
+  on that list, so a request already on its way when the switch is turned off
+  never runs.
 - While a remote session is active (a request in the last 2 minutes) the
   control app shows a banner with who is connected and from which app, and
   the Account page lists the last 20 remote changes. Airframes keeps a full

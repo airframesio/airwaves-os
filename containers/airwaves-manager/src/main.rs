@@ -154,6 +154,8 @@ fn api_router(state: AppState) -> Router {
         // Health
         .route("/health", axum::routing::get(handlers::health))
         .layer(axum::extract::DefaultBodyLimit::max(1024 * 1024)) // 1MB max request body
+        // Relayed requests stop here once remote control is off.
+        .layer(axum::middleware::from_fn(remote::guard))
         .layer(CorsLayer::permissive())
         .layer(TraceLayer::new_for_http())
         .with_state(state)
