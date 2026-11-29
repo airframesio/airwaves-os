@@ -477,6 +477,7 @@ async fn start_xng(state: &AppState, station: &Station) -> Result<String, AppErr
     let req = crate::handlers::apps::InstallRequest {
         app_id: crate::xng::APP_ID.to_string(),
         env: xng_env(station),
+        reclaim: Vec::new(),
         image_tag: None,
     };
     let _ =

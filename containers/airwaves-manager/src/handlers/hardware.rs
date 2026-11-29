@@ -40,7 +40,7 @@ fn sdr_device_overrides(
         .unwrap_or_default()
 }
 
-fn apply_sdr_overrides(devices: &mut [SdrDevice], config: &AirwavesConfig) {
+pub(crate) fn apply_sdr_overrides(devices: &mut [SdrDevice], config: &AirwavesConfig) {
     let overrides = sdr_device_overrides(config);
     for device in devices {
         if let Some(override_config) = overrides.get(&device.id) {

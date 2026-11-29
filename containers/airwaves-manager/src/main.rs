@@ -26,6 +26,7 @@ mod profiling;
 mod sdr;
 mod xng;
 mod xng_live;
+mod xng_radios;
 mod ws;
 
 pub use error::AppError;
@@ -98,6 +99,7 @@ fn api_router(state: AppState) -> Router {
         // App catalog endpoints
         .route("/api/v1/apps/catalog", axum::routing::get(handlers::apps::list_catalog))
         .route("/api/v1/apps/install", axum::routing::post(handlers::apps::install_app))
+        .route("/api/v1/apps/xng/radios", axum::routing::get(xng_radios::get_radios))
         .route(
             "/api/v1/apps/{id}/config",
             axum::routing::put(handlers::apps::update_app_config),
@@ -353,6 +355,10 @@ fn spawn_app_reconciler(state: AppState) {
         for id in recorded {
             let cname = format!("airwaves-{id}");
             if existing.contains(&cname) {
+                continue;
+            }
+            if let Some(why) = xng_radios::start_blocked(&config, &id) {
+                tracing::info!("Reconcile: not re-creating {}: {}", cname, why);
                 continue;
             }
             match catalog.iter().find(|a| a.id == id) {

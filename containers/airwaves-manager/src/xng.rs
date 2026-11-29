@@ -9,6 +9,9 @@
 //! - `XNG_MODES`: optional per-SDR overrides, `<serial|id>=<mode>[@<gain>]`
 //!   separated by commas or newlines. `off` leaves an SDR alone. SDRs not
 //!   listed get a mode suited to their hardware (see [`default_mode`]).
+//! - `XNG_CHANNELS`: optional per-SDR channel lists for plan modes,
+//!   `<serial|id>=<mhz>/<mhz>/...`. They must sit in the mode's band and
+//!   within one capture ([`max_span_mhz`]). SDRs not listed use xng's plan.
 //! - `XNG_FEED_AIRFRAMES`: `true` (default) or `false`.
 //! - Airband voice: set one SDR to `airband` in `XNG_MODES` and list the
 //!   channels in `XNG_AIRBAND_CHANNELS` (`120.500=SFO Tower, 121.800`). When
@@ -16,6 +19,10 @@
 //!   manager's device sign-in) and `XNG_ATC_FEED` isn't `false`, the channels
 //!   are fed to the Airframes ATC network. `XNG_TRANSCRIBE=true` adds
 //!   on-device transcripts (amd64/arm64 images only).
+//!
+//! The SDRs xng opens are recorded as `XNG_SDR_<n>` so they show as used by
+//! xng. The setup flow's radio list (with radios other apps could give up)
+//! is in `xng_radios.rs`.
 //!
 //! The station position comes from the device settings (config.json
 //! `station.latitude/longitude`) when set.
@@ -35,6 +42,14 @@ pub const AIRBAND_CHANNELS_KEY: &str = "XNG_AIRBAND_CHANNELS";
 pub const ATC_FEED_KEY: &str = "XNG_ATC_FEED";
 pub const ATC_NAME_KEY: &str = "XNG_ATC_STATION_NAME";
 pub const TRANSCRIBE_KEY: &str = "XNG_TRANSCRIBE";
+/// Optional per-SDR channel lists for plan modes,
+/// `<serial|id>=<mhz>/<mhz>/...` separated by commas or newlines. SDRs not
+/// listed use the mode's built-in plan (xng picks the busiest window).
+pub const CHANNELS_KEY: &str = "XNG_CHANNELS";
+/// Prefix of the keys that record which SDRs xng opened
+/// (`XNG_SDR_1=driver=rtlsdr,serial=...`), so other apps and the radio list
+/// see them as taken by xng. Written by [`prepare`]; never set by hand.
+pub const SDR_RECORD_PREFIX: &str = "XNG_SDR_";
 /// ATC credentials inside the container (the app dir is mounted at /etc/xng).
 pub const CONTAINER_ATC_CREDENTIALS: &str = "/etc/xng/atc.json";
 
@@ -64,11 +79,80 @@ pub fn host_apps_dir() -> PathBuf {
         .unwrap_or_else(apps_dir)
 }
 
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Default)]
 pub struct Session {
     pub sdr: String,
     pub mode: String,
     pub gain: Option<f64>,
+    /// Channels in MHz (`131.550`); empty = the mode's plan.
+    pub channels: Vec<String>,
+    /// The manager's id of the SDR (`usb-...`), to record the assignment.
+    pub device_id: String,
+}
+
+/// Frequency range (MHz) a radio type can tune, roughly; used to offer only
+/// the modes a radio can actually receive.
+fn tuning_range_mhz(device_type: &SdrType) -> &'static [(f64, f64)] {
+    match device_type {
+        // R820T/R828D tuners; HF only on HF-capable models (V4, direct
+        // sampling), which the USB ids don't reveal, so HF is allowed.
+        SdrType::RtlSdr => &[(0.5, 1766.0)],
+        SdrType::Airspy => &[(24.0, 1800.0)],
+        SdrType::AirspyHf => &[(0.0005, 31.0), (60.0, 260.0)],
+        SdrType::HackRf => &[(1.0, 6000.0)],
+        SdrType::SdrPlay => &[(0.001, 2000.0)],
+        SdrType::FuncubeDongle | SdrType::Unknown => &[],
+    }
+}
+
+/// The band (MHz) each mode needs; a radio supports the mode when it can
+/// tune the whole band.
+pub fn mode_band_mhz(mode: &str) -> Option<(f64, f64)> {
+    Some(match mode {
+        "airband" => (118.0, 137.0),
+        "acars" => (129.0, 132.0),
+        "vdl2" => (136.6, 137.0),
+        "hfdl" => (2.9, 22.0),
+        "adsb" => (1090.0, 1090.0),
+        "uat" => (978.0, 978.0),
+        "ais" => (161.9, 162.1),
+        "iridium" => (1616.0, 1627.0),
+        "std-c" => (1537.0, 1542.0),
+        "sonde" => (400.0, 406.0),
+        _ => return None,
+    })
+}
+
+/// Modes this kind of radio can run, in [`MODES`] order.
+pub fn supported_modes(device_type: &SdrType) -> Vec<&'static str> {
+    let ranges = tuning_range_mhz(device_type);
+    if driver(device_type).is_none() {
+        return Vec::new();
+    }
+    MODES
+        .iter()
+        .copied()
+        .filter(|m| {
+            mode_band_mhz(m).is_some_and(|(lo, hi)| {
+                ranges.iter().any(|(a, b)| *a <= lo && hi <= *b)
+            })
+        })
+        .collect()
+}
+
+/// Widest spread of channels one capture holds for a plan mode, in MHz:
+/// 80% of the usual sample rate (2.4 MS/s; 768 kS/s for HFDL).
+pub fn max_span_mhz(mode: &str) -> f64 {
+    match mode {
+        "hfdl" => 0.6,
+        _ => 1.9,
+    }
+}
+
+/// Modes that decode the whole capture at one frequency; they take no
+/// channel list.
+pub fn is_wideband(mode: &str) -> bool {
+    matches!(mode, "adsb" | "uat")
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -133,12 +217,85 @@ fn parse_overrides(raw: &str) -> Result<HashMap<String, Override>, String> {
     Ok(out)
 }
 
+/// Parse `XNG_CHANNELS`: `<serial|id>=<mhz>/<mhz>/...` per SDR.
+pub fn parse_channel_lists(raw: &str) -> Result<HashMap<String, Vec<String>>, String> {
+    let mut out = HashMap::new();
+    for item in raw
+        .split([',', '\n'])
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        let (key, value) = item
+            .split_once('=')
+            .ok_or_else(|| format!("'{item}' should look like <serial>=131.550/131.725"))?;
+        let mut list: Vec<String> = Vec::new();
+        for f in value.split('/').map(str::trim).filter(|s| !s.is_empty()) {
+            let mhz: f64 = f
+                .parse()
+                .map_err(|_| format!("'{item}': '{f}' should be a frequency in MHz"))?;
+            if !(0.5..=2000.0).contains(&mhz) {
+                return Err(format!("'{item}': {f} MHz is out of range"));
+            }
+            let f = format!("{mhz:.3}");
+            if !list.contains(&f) {
+                list.push(f);
+            }
+        }
+        if list.len() > 32 {
+            return Err(format!("'{key}': at most 32 channels per radio"));
+        }
+        out.insert(key.trim().to_string(), list);
+    }
+    Ok(out)
+}
+
+/// Check a radio's channel list against its mode: inside the mode's band
+/// and within one capture.
+pub fn check_channels(mode: &str, channels: &[String]) -> Result<(), String> {
+    if channels.is_empty() {
+        return Ok(());
+    }
+    if mode == "airband" {
+        return Err("airband channels are set in XNG_AIRBAND_CHANNELS".into());
+    }
+    if is_wideband(mode) {
+        return Err(format!("{mode} listens on one frequency and takes no channel list"));
+    }
+    let mhz: Vec<f64> = channels.iter().filter_map(|c| c.parse().ok()).collect();
+    if let Some((lo, hi)) = mode_band_mhz(mode) {
+        // A little slack around the band for channels at its edges.
+        if let Some(f) = mhz.iter().find(|f| **f < lo - 0.5 || **f > hi + 0.5) {
+            return Err(format!("{f:.3} MHz is outside the {mode} band ({lo} to {hi} MHz)"));
+        }
+    }
+    let lo = mhz.iter().copied().fold(f64::INFINITY, f64::min);
+    let hi = mhz.iter().copied().fold(f64::NEG_INFINITY, f64::max);
+    let span = max_span_mhz(mode);
+    if hi - lo > span + 1e-9 {
+        return Err(format!(
+            "the {mode} channels span {lo:.3} to {hi:.3} MHz; one radio hears channels within {span} MHz of each other"
+        ));
+    }
+    Ok(())
+}
+
 /// One session per usable SDR, in device order.
+#[cfg(test)]
 pub fn sessions<'a>(
     devices: impl IntoIterator<Item = &'a SdrDevice>,
     modes: &str,
 ) -> Result<Vec<Session>, String> {
+    sessions_with_channels(devices, modes, "")
+}
+
+/// [`sessions`] with per-SDR channel lists (`XNG_CHANNELS`).
+pub fn sessions_with_channels<'a>(
+    devices: impl IntoIterator<Item = &'a SdrDevice>,
+    modes: &str,
+    channel_lists: &str,
+) -> Result<Vec<Session>, String> {
     let overrides = parse_overrides(modes)?;
+    let lists = parse_channel_lists(channel_lists)?;
     let mut rtl_index = 0;
     let mut out = Vec::new();
     for d in devices {
@@ -165,11 +322,30 @@ pub fn sessions<'a>(
         if mode == "off" {
             continue;
         }
+        let name = d.configured_name.as_deref().unwrap_or(&d.name);
+        if chosen.is_some() && !supported_modes(&d.device_type).contains(&mode.as_str()) {
+            let (lo, hi) = mode_band_mhz(&mode).unwrap_or_default();
+            return Err(format!(
+                "{name} can't tune {mode} ({lo} to {hi} MHz); pick another mode for it"
+            ));
+        }
+        let channels = serial
+            .and_then(|s| lists.get(s))
+            .or_else(|| lists.get(&d.id))
+            .cloned()
+            .unwrap_or_default();
+        check_channels(&mode, &channels).map_err(|e| format!("{name}: {e}"))?;
         let sdr = match serial {
             Some(s) => format!("driver={drv},serial={s}"),
             None => format!("driver={drv}"),
         };
-        out.push(Session { sdr, mode, gain });
+        out.push(Session {
+            sdr,
+            mode,
+            gain,
+            channels,
+            device_id: d.id.clone(),
+        });
     }
     Ok(out)
 }
@@ -207,6 +383,8 @@ struct SessionFile<'a> {
     mode: &'a str,
     #[serde(skip_serializing_if = "Option::is_none")]
     gain: Option<f64>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    channels: Vec<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     receiver_pos: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -350,6 +528,11 @@ pub fn render_station(
                 sdr: &s.sdr,
                 mode: &s.mode,
                 gain: s.gain,
+                channels: if s.mode == "airband" {
+                    Vec::new()
+                } else {
+                    s.channels.iter().map(|c| format!("{c}M")).collect()
+                },
                 receiver_pos: pos.clone(),
                 airband: (s.mode == "airband").then(|| SessionAirbandFile {
                     channel: airband
@@ -389,6 +572,34 @@ pub fn normalize_station_id(raw: &str) -> Result<String, String> {
         ));
     }
     Ok(id)
+}
+
+/// True for the keys [`record_sessions`] writes.
+pub fn is_session_record_key(key: &str) -> bool {
+    key.starts_with(SDR_RECORD_PREFIX)
+        || key
+            .strip_prefix(crate::sdr::SDR_ID_ENV_PREFIX)
+            .is_some_and(|k| k.starts_with(SDR_RECORD_PREFIX))
+}
+
+/// Drop the recorded sessions (before validation, so xng's own old record
+/// never conflicts with the new plan).
+pub fn clear_session_records(env: &mut HashMap<String, String>) {
+    env.retain(|k, _| !is_session_record_key(k));
+}
+
+/// Record the SDRs xng opens as `XNG_SDR_<n>` (plus the exact device id), so
+/// the radio list shows them as used by xng and other apps can't take them.
+pub fn record_sessions(env: &mut HashMap<String, String>, sessions: &[Session]) {
+    clear_session_records(env);
+    for (i, s) in sessions.iter().enumerate() {
+        let key = format!("{SDR_RECORD_PREFIX}{}", i + 1);
+        env.insert(
+            crate::sdr::sdr_id_env_key(&key),
+            s.device_id.clone(),
+        );
+        env.insert(key, s.sdr.clone());
+    }
 }
 
 pub(crate) fn receiver_pos(config: &AirwavesConfig) -> Option<(f64, f64)> {
@@ -440,8 +651,12 @@ pub async fn prepare(
             })
         })
         .collect();
-    let sessions = sessions(free, env.get(MODES_KEY).map(String::as_str).unwrap_or(""))
-        .map_err(AppError::BadRequest)?;
+    let sessions = sessions_with_channels(
+        free,
+        env.get(MODES_KEY).map(String::as_str).unwrap_or(""),
+        env.get(CHANNELS_KEY).map(String::as_str).unwrap_or(""),
+    )
+    .map_err(AppError::BadRequest)?;
     if sessions.is_empty() {
         return Err(AppError::BadRequest(
             "xng found no free SDR. Plug one in, free one from another app, or check XNG_MODES for SDRs set to off."
@@ -500,6 +715,7 @@ pub async fn prepare(
         .map_err(|e| AppError::Internal(format!("write {}: {e}", path.display())))?;
 
     app.env.insert(STATION_ID_KEY.to_string(), station_id);
+    record_sessions(&mut app.env, &sessions);
     app.env.insert(
         crate::sdr::SDR_USB_ACCESS_ENV_KEY.to_string(),
         "full-bus".to_string(),
@@ -570,12 +786,16 @@ mod tests {
                 Session {
                     sdr: "driver=rtlsdr,serial=00000001".into(),
                     mode: "adsb".into(),
-                    gain: Some(42.1)
+                    gain: Some(42.1),
+                    device_id: "a".into(),
+                    ..Default::default()
                 },
                 Session {
                     sdr: "driver=rtlsdr".into(),
                     mode: "ais".into(),
-                    gain: None
+                    gain: None,
+                    device_id: "usb-1-3".into(),
+                    ..Default::default()
                 },
             ]
         );
@@ -597,6 +817,7 @@ mod tests {
             sdr: "driver=rtlsdr,serial=1".into(),
             mode: "acars".into(),
             gain: Some(40.0),
+            ..Default::default()
         }];
         let out = render_station(
             "XX-KSEA",
@@ -658,11 +879,13 @@ mod tests {
                 sdr: "driver=rtlsdr,serial=1".into(),
                 mode: "acars".into(),
                 gain: None,
+                ..Default::default()
             },
             Session {
                 sdr: "driver=rtlsdr,serial=2".into(),
                 mode: "airband".into(),
                 gain: None,
+                ..Default::default()
             },
         ];
         let ab = Airband {
@@ -692,6 +915,7 @@ mod tests {
             sdr: "driver=rtlsdr".into(),
             mode: "acars".into(),
             gain: None,
+            ..Default::default()
         }];
         let ab = Airband {
             atc: Some("x".into()),
@@ -699,5 +923,94 @@ mod tests {
         };
         let v: toml::Value = toml::from_str(&render_station("XX", true, None, &s, &ab)).unwrap();
         assert!(v["outputs"].get("airband").is_none());
+    }
+
+    #[test]
+    fn modes_follow_what_the_radio_can_tune() {
+        let hf = supported_modes(&SdrType::AirspyHf);
+        assert!(hf.contains(&"hfdl") && hf.contains(&"acars") && hf.contains(&"ais"));
+        assert!(!hf.contains(&"adsb") && !hf.contains(&"sonde"));
+        let airspy = supported_modes(&SdrType::Airspy);
+        assert!(airspy.contains(&"adsb") && !airspy.contains(&"hfdl"));
+        assert_eq!(supported_modes(&SdrType::RtlSdr).len(), MODES.len());
+        assert!(supported_modes(&SdrType::FuncubeDongle).is_empty());
+    }
+
+    #[test]
+    fn channel_lists_are_checked_against_the_mode() {
+        let devices = vec![
+            dev("a", SdrType::RtlSdr, Some("1")),
+            dev("b", SdrType::AirspyHf, Some("2")),
+        ];
+        let s = sessions_with_channels(
+            &devices,
+            "1=acars, 2=hfdl",
+            "1=131.550/131.725/130.025, 2=8.927/8.936",
+        )
+        .unwrap();
+        assert_eq!(s[0].channels, vec!["131.550", "131.725", "130.025"]);
+        assert_eq!(s[1].channels, vec!["8.927", "8.936"]);
+        let toml = render_station("XX", true, None, &s, &Airband::default());
+        let v: toml::Value = toml::from_str(&toml).unwrap();
+        assert_eq!(v["session"][0]["channels"][0].as_str(), Some("131.550M"));
+        // Too wide for one capture.
+        assert!(sessions_with_channels(&devices, "1=acars", "1=129.125/131.850")
+            .unwrap_err()
+            .contains("within 1.9 MHz"));
+        assert!(sessions_with_channels(&devices, "2=hfdl", "2=8.927/10.027")
+            .unwrap_err()
+            .contains("within 0.6 MHz"));
+        // Outside the band.
+        assert!(sessions_with_channels(&devices, "1=vdl2", "1=131.550")
+            .unwrap_err()
+            .contains("outside the vdl2 band"));
+        // ADS-B takes no list.
+        assert!(sessions_with_channels(&devices, "1=adsb", "1=1090")
+            .unwrap_err()
+            .contains("no channel list"));
+        // A mode the radio can't tune.
+        assert!(sessions_with_channels(&devices, "2=adsb", "")
+            .unwrap_err()
+            .contains("can't tune adsb"));
+    }
+
+    #[test]
+    fn recorded_sessions_mark_the_radios_as_xng() {
+        let devices = vec![
+            dev("usb-1-bus001-dev004", SdrType::RtlSdr, Some("00000001")),
+            dev("usb-1-bus001-dev005", SdrType::RtlSdr, Some("00000002")),
+        ];
+        let s = sessions_with_channels(&devices, "00000002=off", "").unwrap();
+        let mut env = HashMap::from([("XNG_SDR_9".to_string(), "stale".to_string())]);
+        record_sessions(&mut env, &s);
+        assert!(!env.contains_key("XNG_SDR_9"));
+        assert_eq!(env["XNG_SDR_1"], "driver=rtlsdr,serial=00000001");
+        let config = AirwavesConfig {
+            version: 1,
+            device: crate::domain::DeviceConfig {
+                id: "d".into(),
+                name: "d".into(),
+                hostname: "d".into(),
+            },
+            station: crate::domain::StationConfig {
+                latitude: 0.0,
+                longitude: 0.0,
+                altitude_m: 0,
+                operator: String::new(),
+            },
+            network: crate::domain::NetworkConfig { mode: "dhcp".into() },
+            services: crate::domain::ServicesConfig {
+                gateway: crate::domain::ServiceState { enabled: true },
+                manager: crate::domain::ServiceState { enabled: true },
+            },
+            aggregators: serde_json::Value::Null,
+            apps: serde_json::json!([{ "id": "xng", "env": env }]),
+            hardware: serde_json::json!({}),
+            preferences: serde_json::json!({}),
+        };
+        let mut devices = devices;
+        crate::sdr::annotate_sdr_devices(&mut devices, &config);
+        assert_eq!(devices[0].assigned_to.as_deref(), Some("xng"));
+        assert_eq!(devices[1].assigned_to, None);
     }
 }

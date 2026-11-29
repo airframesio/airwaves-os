@@ -1,0 +1,617 @@
+//! The radio list behind the xng setup flow, and reclaiming radios from
+//! other apps.
+//!
+//! `GET /api/v1/apps/xng/radios` lists every SDR with what xng can do with
+//! it: the modes its hardware can tune, the mode xng would pick, the mode
+//! and channels xng uses now, and who else uses it:
+//!
+//! - `free`: no app has it.
+//! - `xng`: xng uses it.
+//! - `reclaimable`: another app has it but isn't using it: its container is
+//!   stopped or gone, or it has run for an hour without a single message
+//!   (only for apps whose messages the manager counts).
+//! - `in_use`: another app has it and is running.
+//! - `conflict` / `ambiguous`: two apps claim it, or two radios share its
+//!   serial; fix those on the Hardware page first.
+//! - `unsupported`: xng has no driver for it.
+//!
+//! Installing or reconfiguring xng with `reclaim: [device ids]` hands those
+//! radios to xng: the other app is stopped, its SDR setting is cleared, and
+//! its record notes where the radio went (`sdr_released`). It stays
+//! installed, and starts again once it has a radio (its settings) or the
+//! user gives the radio back. Only `reclaimable` radios can be taken; a
+//! running app has to be stopped by the user first.
+
+use axum::extract::State;
+use axum::Json;
+use serde::Serialize;
+use std::collections::HashMap;
+
+use crate::domain::{AirwavesConfig, CatalogApp, ContainerInfo, SdrDevice, SdrType};
+use crate::error::AppError;
+use crate::ports::{ConfigPort, DockerPort, HardwarePort};
+use crate::AppState;
+
+/// A running app counts as idle after this long without messages.
+const IDLE_MINUTES: i64 = 60;
+
+#[derive(Debug, Serialize, Clone, PartialEq)]
+pub struct Usage {
+    /// free | xng | reclaimable | in_use | conflict | ambiguous | unsupported
+    pub state: &'static str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub app_id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub app_name: Option<String>,
+    /// For reclaimable radios: stopped | missing | idle.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub reason: Option<&'static str>,
+}
+
+#[derive(Debug, Serialize, Clone)]
+pub struct Current {
+    pub mode: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub gain: Option<f64>,
+    pub channels: Vec<String>,
+}
+
+#[derive(Debug, Serialize, Clone)]
+pub struct Radio {
+    pub id: String,
+    pub name: String,
+    pub device_type: SdrType,
+    pub vendor_id: u16,
+    pub product_id: u16,
+    pub serial: Option<String>,
+    /// The key xng settings use for this radio (serial, else the id).
+    pub key: String,
+    /// USB bus/device, for telling identical radios apart.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub usb: Option<String>,
+    pub modes: Vec<&'static str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub suggested_mode: Option<&'static str>,
+    /// What xng runs on it now (from the saved settings), when xng has it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub current: Option<Current>,
+    pub usage: Usage,
+}
+
+#[derive(Debug, Serialize)]
+pub struct RadiosResponse {
+    pub radios: Vec<Radio>,
+    /// True when xng is installed (recorded).
+    pub installed: bool,
+    /// Minutes the manager has been counting messages; idle detection
+    /// needs an hour.
+    pub counting_minutes: i64,
+}
+
+fn usb_label(id: &str) -> Option<String> {
+    let rest = id.rsplit_once("-bus")?.1;
+    let (bus, dev) = rest.split_once("-dev")?;
+    Some(format!(
+        "USB {}/{}",
+        bus.trim_start_matches('0'),
+        dev.trim_start_matches('0')
+    ))
+}
+
+fn radio_key(d: &SdrDevice) -> String {
+    d.configured_serial
+        .as_deref()
+        .or(d.serial.as_deref())
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or(&d.id)
+        .to_string()
+}
+
+/// Has the container been up for an hour or more? Docker's status reads
+/// "Up 59 minutes", "Up About an hour", "Up 3 hours", "Up 2 days".
+fn up_an_hour(status: &str) -> bool {
+    let s = status.to_ascii_lowercase();
+    s.starts_with("up")
+        && ["hour", "day", "week", "month", "year"]
+            .iter()
+            .any(|u| s.contains(u))
+}
+
+/// Inputs to [`usage_for`], gathered once per request.
+pub struct Facts<'a> {
+    pub containers: &'a [ContainerInfo],
+    pub catalog: &'a [CatalogApp],
+    /// Messages per app over the last hour.
+    pub recent_messages: &'a HashMap<String, u64>,
+    pub counting_minutes: i64,
+}
+
+pub fn usage_for(d: &SdrDevice, facts: &Facts) -> Usage {
+    let mut u = Usage {
+        state: "free",
+        app_id: None,
+        app_name: None,
+        reason: None,
+    };
+    if crate::xng::driver(&d.device_type).is_none() {
+        u.state = "unsupported";
+        return u;
+    }
+    let owners: Vec<&str> = d
+        .assigned_to
+        .as_deref()
+        .unwrap_or("")
+        .split(',')
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .collect();
+    if d.status == "conflict" || owners.len() > 1 {
+        u.state = "conflict";
+        u.app_id = Some(owners.join(", "));
+        return u;
+    }
+    if d.status == "ambiguous" {
+        u.state = "ambiguous";
+        u.app_id = owners.first().map(|s| s.to_string());
+        return u;
+    }
+    let Some(owner) = owners.first().copied() else {
+        return u;
+    };
+    u.app_id = Some(owner.to_string());
+    let app = facts.catalog.iter().find(|a| a.id == owner);
+    u.app_name = app.map(|a| a.name.clone());
+    if owner == crate::xng::APP_ID {
+        u.state = "xng";
+        return u;
+    }
+    let container = facts
+        .containers
+        .iter()
+        .find(|c| c.name == format!("airwaves-{owner}"));
+    match container {
+        None => {
+            u.state = "reclaimable";
+            u.reason = Some("missing");
+        }
+        Some(c) if c.state != "running" => {
+            u.state = "reclaimable";
+            u.reason = Some("stopped");
+        }
+        Some(c) => {
+            let counted = app.is_some_and(|a| a.outputs.iter().any(|o| o.kind == "messages"));
+            let quiet = facts.recent_messages.get(owner).copied().unwrap_or(0) == 0;
+            if counted && quiet && facts.counting_minutes >= IDLE_MINUTES && up_an_hour(&c.status) {
+                u.state = "reclaimable";
+                u.reason = Some("idle");
+            } else {
+                u.state = "in_use";
+            }
+        }
+    }
+    u
+}
+
+/// xng's saved mode, gain and channels per radio key.
+fn current_settings(config: &AirwavesConfig) -> HashMap<String, Current> {
+    let env = crate::handlers::apps::recorded_app_env(config, crate::xng::APP_ID);
+    let lists = crate::xng::parse_channel_lists(
+        env.get(crate::xng::CHANNELS_KEY)
+            .map(String::as_str)
+            .unwrap_or(""),
+    )
+    .unwrap_or_default();
+    let mut out = HashMap::new();
+    for item in env
+        .get(crate::xng::MODES_KEY)
+        .map(String::as_str)
+        .unwrap_or("")
+        .split([',', '\n'])
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        let Some((key, value)) = item.split_once('=') else {
+            continue;
+        };
+        let (mode, gain) = match value.split_once('@') {
+            Some((m, g)) => (m, g.trim().parse().ok()),
+            None => (value, None),
+        };
+        let key = key.trim().to_string();
+        out.insert(
+            key.clone(),
+            Current {
+                mode: mode.trim().to_ascii_lowercase(),
+                gain,
+                channels: lists.get(&key).cloned().unwrap_or_default(),
+            },
+        );
+    }
+    out
+}
+
+/// Radios as the Hardware page shows them (labels and assignments applied).
+async fn devices(state: &AppState, config: &AirwavesConfig) -> Result<Vec<SdrDevice>, AppError> {
+    let mut devices = state.hardware.list_sdr_devices()?;
+    crate::sdr::annotate_sdr_devices(&mut devices, config);
+    crate::handlers::hardware::apply_sdr_overrides(&mut devices, config);
+    Ok(devices)
+}
+
+pub async fn list(state: &AppState) -> Result<RadiosResponse, AppError> {
+    let config = state.config.read_config().await?;
+    let devices = devices(state, &config).await?;
+    let containers = state.docker.list_containers().await.unwrap_or_default();
+    let catalog = crate::handlers::apps::load_catalog().await;
+    let stats = crate::message_stats::snapshot(IDLE_MINUTES, IDLE_MINUTES);
+    let counting_minutes = chrono::DateTime::parse_from_rfc3339(&stats.since)
+        .map(|t| (chrono::Utc::now() - t.with_timezone(&chrono::Utc)).num_minutes())
+        .unwrap_or(0);
+    let recent: HashMap<String, u64> = stats.window.by_decoder.into_iter().collect();
+    let facts = Facts {
+        containers: &containers,
+        catalog: &catalog,
+        recent_messages: &recent,
+        counting_minutes,
+    };
+    let saved = current_settings(&config);
+    let installed = crate::handlers::apps::recorded_app_ids(&config)
+        .iter()
+        .any(|id| id == crate::xng::APP_ID);
+
+    let mut rtl_index = 0;
+    let radios = devices
+        .iter()
+        .map(|d| {
+            let usage = usage_for(d, &facts);
+            let modes = crate::xng::supported_modes(&d.device_type);
+            let suggested =
+                (!modes.is_empty()).then(|| crate::xng::default_mode(&d.device_type, rtl_index));
+            if matches!(d.device_type, SdrType::RtlSdr) {
+                rtl_index += 1;
+            }
+            let key = radio_key(d);
+            let current = (usage.state == "xng")
+                .then(|| saved.get(&key).or_else(|| saved.get(&d.id)).cloned())
+                .flatten()
+                .or_else(|| {
+                    // xng runs it on the default mode.
+                    (usage.state == "xng").then(|| Current {
+                        mode: suggested.unwrap_or("off").to_string(),
+                        gain: None,
+                        channels: Vec::new(),
+                    })
+                });
+            Radio {
+                id: d.id.clone(),
+                name: d.configured_name.clone().unwrap_or_else(|| d.name.clone()),
+                device_type: d.device_type.clone(),
+                vendor_id: d.vendor_id,
+                product_id: d.product_id,
+                serial: d.serial.clone(),
+                key,
+                usb: usb_label(&d.id),
+                modes,
+                suggested_mode: suggested,
+                current,
+                usage,
+            }
+        })
+        .collect();
+    Ok(RadiosResponse {
+        radios,
+        installed,
+        counting_minutes,
+    })
+}
+
+/// GET /api/v1/apps/xng/radios
+pub async fn get_radios(State(state): State<AppState>) -> Result<Json<RadiosResponse>, AppError> {
+    Ok(Json(list(&state).await?))
+}
+
+/// Clear the fields of `env` that point at `device` and return what they
+/// held, so the record can say what was taken.
+fn release_from_env(
+    env: &mut HashMap<String, String>,
+    device: &SdrDevice,
+) -> serde_json::Map<String, serde_json::Value> {
+    let mut taken = serde_json::Map::new();
+    let serial = device.serial.as_deref().map(crate::sdr::serial_key);
+    for r in crate::sdr::references_from_env(env) {
+        let hit = r.device_id.as_deref() == Some(device.id.as_str())
+            || (r.device_id.is_none()
+                && r.serial.as_deref().map(crate::sdr::serial_key) == serial
+                && serial.is_some());
+        if !hit {
+            continue;
+        }
+        if let Some(old) = env.get(&r.field_key).cloned() {
+            if !old.is_empty() {
+                taken.insert(r.field_key.clone(), serde_json::Value::String(old));
+            }
+            env.insert(r.field_key.clone(), String::new());
+        }
+        env.remove(&crate::sdr::sdr_id_env_key(&r.field_key));
+    }
+    taken
+}
+
+/// Hand the radios in `device_ids` to xng. Each must be `reclaimable`.
+/// Returns the apps that gave up a radio.
+pub async fn reclaim(state: &AppState, device_ids: &[String]) -> Result<Vec<String>, AppError> {
+    if device_ids.is_empty() {
+        return Ok(Vec::new());
+    }
+    let listing = list(state).await?;
+    let mut by_app: HashMap<String, Vec<String>> = HashMap::new();
+    for id in device_ids {
+        let radio =
+            listing.radios.iter().find(|r| &r.id == id).ok_or_else(|| {
+                AppError::BadRequest(format!("Radio {id} isn't connected any more."))
+            })?;
+        match (radio.usage.state, radio.usage.app_id.as_deref()) {
+            ("reclaimable", Some(app)) => {
+                by_app.entry(app.to_string()).or_default().push(id.clone())
+            }
+            ("free" | "xng", _) => {}
+            (_, app) => {
+                return Err(AppError::BadRequest(format!(
+                    "{} is in use by {}. Stop that app first, then try again.",
+                    radio.name,
+                    app.unwrap_or("another app")
+                )))
+            }
+        }
+    }
+
+    let config = state.config.read_config().await?;
+    let devices = devices(state, &config).await?;
+    let mut released = Vec::new();
+    for (app_id, ids) in &by_app {
+        let cname = format!("airwaves-{app_id}");
+        let running = state
+            .docker
+            .list_containers()
+            .await
+            .unwrap_or_default()
+            .iter()
+            .any(|c| c.name == cname && c.state == "running");
+        if running {
+            state.docker.stop_container(&cname).await?;
+            tracing::info!("xng: stopped {app_id} to take its radio");
+        }
+        let mut config = state.config.read_config().await?;
+        if let serde_json::Value::Array(apps) = &mut config.apps {
+            if let Some(rec) = apps
+                .iter_mut()
+                .find(|a| a.get("id").and_then(|v| v.as_str()) == Some(app_id.as_str()))
+            {
+                let mut env: HashMap<String, String> = rec
+                    .get("env")
+                    .cloned()
+                    .and_then(|e| serde_json::from_value(e).ok())
+                    .unwrap_or_default();
+                let mut notes = rec
+                    .get("sdr_released")
+                    .and_then(|v| v.as_array())
+                    .cloned()
+                    .unwrap_or_default();
+                for id in ids {
+                    let Some(device) = devices.iter().find(|d| &d.id == id) else {
+                        continue;
+                    };
+                    let fields = release_from_env(&mut env, device);
+                    notes.push(serde_json::json!({
+                        "to": crate::xng::APP_ID,
+                        "device_id": id,
+                        "serial": device.serial,
+                        "fields": fields,
+                        "at": chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Secs, true),
+                    }));
+                }
+                rec["env"] = serde_json::to_value(&env).unwrap_or_default();
+                rec["sdr_released"] = serde_json::Value::Array(notes);
+            }
+        }
+        state.config.write_config(&config).await?;
+        released.push(app_id.clone());
+    }
+    Ok(released)
+}
+
+/// Why an app may not start: it gave its radio to xng and has no other.
+pub fn start_blocked(config: &AirwavesConfig, app_id: &str) -> Option<String> {
+    let rec = config
+        .apps
+        .as_array()?
+        .iter()
+        .find(|a| a.get("id").and_then(|v| v.as_str()) == Some(app_id))?;
+    let notes = rec.get("sdr_released")?.as_array()?;
+    if notes.is_empty() {
+        return None;
+    }
+    let env: HashMap<String, String> = rec
+        .get("env")
+        .cloned()
+        .and_then(|e| serde_json::from_value(e).ok())
+        .unwrap_or_default();
+    if !crate::sdr::references_from_env(&env).is_empty() {
+        return None;
+    }
+    let to = notes
+        .last()
+        .and_then(|n| n.get("to"))
+        .and_then(|v| v.as_str())
+        .unwrap_or("another app");
+    Some(format!(
+        "{app_id} gave its radio to {to}. Choose a radio for it in its settings, or give the radio back, before starting it."
+    ))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::domain::AppOutput;
+
+    fn dev(id: &str, t: SdrType, assigned: Option<&str>, status: &str) -> SdrDevice {
+        SdrDevice {
+            id: id.into(),
+            name: "RTL2838".into(),
+            device_type: t,
+            vendor_id: 0x0bda,
+            product_id: 0x2838,
+            serial: Some("00000001".into()),
+            status: status.into(),
+            assigned_to: assigned.map(str::to_string),
+            configured_name: None,
+            configured_serial: None,
+        }
+    }
+
+    fn container(name: &str, state: &str, status: &str) -> ContainerInfo {
+        ContainerInfo {
+            id: name.into(),
+            name: name.into(),
+            image: String::new(),
+            status: status.into(),
+            state: state.into(),
+            created: 0,
+            ports: Vec::new(),
+        }
+    }
+
+    fn app(id: &str, messages: bool) -> CatalogApp {
+        let mut a: CatalogApp = serde_json::from_value(serde_json::json!({
+            "id": id, "name": id, "version": "1", "category": "decoder",
+            "description": "", "image": "x", "ports": [], "requires_sdr": true,
+            "sdr_types": [], "env": {}
+        }))
+        .unwrap();
+        if messages {
+            a.outputs.push(AppOutput {
+                kind: "messages".into(),
+                label: "m".into(),
+                description: None,
+                protocol: None,
+                port: None,
+            });
+        }
+        a
+    }
+
+    fn facts<'a>(
+        containers: &'a [ContainerInfo],
+        catalog: &'a [CatalogApp],
+        recent: &'a HashMap<String, u64>,
+        minutes: i64,
+    ) -> Facts<'a> {
+        Facts {
+            containers,
+            catalog,
+            recent_messages: recent,
+            counting_minutes: minutes,
+        }
+    }
+
+    #[test]
+    fn free_xng_and_unsupported() {
+        let none = HashMap::new();
+        let f = facts(&[], &[], &none, 0);
+        assert_eq!(
+            usage_for(&dev("a", SdrType::RtlSdr, None, "available"), &f).state,
+            "free"
+        );
+        assert_eq!(
+            usage_for(&dev("a", SdrType::RtlSdr, Some("xng"), "assigned"), &f).state,
+            "xng"
+        );
+        assert_eq!(
+            usage_for(&dev("a", SdrType::FuncubeDongle, None, "available"), &f).state,
+            "unsupported"
+        );
+        assert_eq!(
+            usage_for(
+                &dev("a", SdrType::RtlSdr, Some("acarsdec, xng"), "conflict"),
+                &f
+            )
+            .state,
+            "conflict"
+        );
+    }
+
+    #[test]
+    fn stopped_or_missing_apps_give_their_radio_up() {
+        let none = HashMap::new();
+        let cat = vec![app("acarsdec", true)];
+        let cs = vec![container(
+            "airwaves-acarsdec",
+            "exited",
+            "Exited (0) 2 hours ago",
+        )];
+        let d = dev("a", SdrType::RtlSdr, Some("acarsdec"), "assigned");
+        let u = usage_for(&d, &facts(&cs, &cat, &none, 0));
+        assert_eq!((u.state, u.reason), ("reclaimable", Some("stopped")));
+        let u = usage_for(&d, &facts(&[], &cat, &none, 0));
+        assert_eq!((u.state, u.reason), ("reclaimable", Some("missing")));
+    }
+
+    #[test]
+    fn running_apps_are_idle_only_after_a_quiet_hour() {
+        let cat = vec![app("acarsdec", true), app("readsb", false)];
+        let cs = vec![
+            container("airwaves-acarsdec", "running", "Up 3 hours"),
+            container("airwaves-readsb", "running", "Up 3 hours"),
+        ];
+        let quiet = HashMap::new();
+        let busy = HashMap::from([("acarsdec".to_string(), 12u64)]);
+        let d = dev("a", SdrType::RtlSdr, Some("acarsdec"), "assigned");
+        assert_eq!(
+            usage_for(&d, &facts(&cs, &cat, &quiet, 90)).reason,
+            Some("idle")
+        );
+        assert_eq!(usage_for(&d, &facts(&cs, &cat, &busy, 90)).state, "in_use");
+        // Manager just started: can't tell yet.
+        assert_eq!(usage_for(&d, &facts(&cs, &cat, &quiet, 10)).state, "in_use");
+        // Apps whose messages the manager doesn't count are never idle.
+        let r = dev("a", SdrType::RtlSdr, Some("readsb"), "assigned");
+        assert_eq!(usage_for(&r, &facts(&cs, &cat, &quiet, 90)).state, "in_use");
+        // Recently started container.
+        let fresh = vec![container("airwaves-acarsdec", "running", "Up 12 minutes")];
+        assert_eq!(
+            usage_for(&d, &facts(&fresh, &cat, &quiet, 90)).state,
+            "in_use"
+        );
+    }
+
+    #[test]
+    fn release_clears_the_matching_fields_only() {
+        let d = dev("usb-1-bus001-dev004", SdrType::RtlSdr, None, "available");
+        let mut env = HashMap::from([
+            (
+                "SOAPYSDR".to_string(),
+                "driver=rtlsdr,serial=00000001".to_string(),
+            ),
+            (
+                crate::sdr::sdr_id_env_key("SOAPYSDR"),
+                "usb-1-bus001-dev004".to_string(),
+            ),
+            ("FREQUENCIES".to_string(), "131.550".to_string()),
+        ]);
+        let taken = release_from_env(&mut env, &d);
+        assert_eq!(taken["SOAPYSDR"], "driver=rtlsdr,serial=00000001");
+        assert_eq!(env["SOAPYSDR"], "");
+        assert!(!env.contains_key(&crate::sdr::sdr_id_env_key("SOAPYSDR")));
+        assert_eq!(env["FREQUENCIES"], "131.550");
+    }
+
+    #[test]
+    fn usb_labels() {
+        assert_eq!(usb_label("usb-1-bus001-dev004").as_deref(), Some("USB 1/4"));
+        assert_eq!(usb_label("serial-x"), None);
+        assert!(up_an_hour("Up About an hour"));
+        assert!(!up_an_hour("Up 59 minutes"));
+        assert!(!up_an_hour("Exited (1) 3 hours ago"));
+    }
+}
