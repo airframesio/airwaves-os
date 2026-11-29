@@ -614,7 +614,7 @@ pub async fn restore_cloud(
                 .to_string(),
         )
     };
-    let bytes = reqwest::Client::builder()
+    let mut resp = reqwest::Client::builder()
         .timeout(Duration::from_secs(15 * 60))
         .build()
         .map_err(|e| AppError::Internal(e.to_string()))?
@@ -623,14 +623,25 @@ pub async fn restore_cloud(
         .await
         .map_err(|e| AppError::Internal(format!("Download failed: {e}")))?
         .error_for_status()
-        .map_err(|e| AppError::Internal(format!("Download failed: {e}")))?
-        .bytes()
-        .await
         .map_err(|e| AppError::Internal(format!("Download failed: {e}")))?;
     let dir = backup::work_dir();
     tokio::fs::create_dir_all(&dir).await?;
     let input = dir.join(format!("download-{id}.awb"));
-    tokio::fs::write(&input, &bytes).await?;
+    // Written as it arrives, not held in memory.
+    let mut file = tokio::fs::File::create(&input).await?;
+    loop {
+        match resp.chunk().await {
+            Ok(Some(chunk)) => file.write_all(&chunk).await?,
+            Ok(None) => break,
+            Err(e) => {
+                drop(file);
+                let _ = tokio::fs::remove_file(&input).await;
+                return Err(AppError::Internal(format!("Download failed: {e}")));
+            }
+        }
+    }
+    file.flush().await?;
+    drop(file);
     Ok(Json(stage(input, dec).await?))
 }
 
