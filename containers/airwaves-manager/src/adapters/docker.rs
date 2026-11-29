@@ -755,40 +755,6 @@ impl DockerPort for DockerAdapter {
     }
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn acarsdec_with_gain(gain: &str) -> CatalogApp {
-        let mut app = CatalogApp {
-            id: "acarsdec".to_string(),
-            ..Default::default()
-        };
-        app.env.insert("GAIN".to_string(), gain.to_string());
-        app
-    }
-
-    #[test]
-    fn acarsdec_runtime_env_converts_auto_gain_aliases_to_agc_value() {
-        for alias in ["auto", "autogain", "AGC"] {
-            let env = runtime_env_for_app(&acarsdec_with_gain(alias));
-            assert_eq!(env.get("GAIN").map(String::as_str), Some("-10"));
-        }
-    }
-
-    #[test]
-    fn acarsdec_runtime_env_preserves_numeric_gain() {
-        let env = runtime_env_for_app(&acarsdec_with_gain("48"));
-        assert_eq!(env.get("GAIN").map(String::as_str), Some("48"));
-    }
-
-    #[test]
-    fn acarsdec_runtime_env_drops_blank_gain() {
-        let env = runtime_env_for_app(&acarsdec_with_gain("  "));
-        assert!(!env.contains_key("GAIN"));
-    }
-}
-
 impl DockerAdapter {
     /// A container's logs since `since` (Unix seconds), at most `max_bytes`
     /// (the newest part is kept). For backups.
@@ -820,5 +786,39 @@ impl DockerAdapter {
             output.drain(..cut);
         }
         String::from_utf8_lossy(&output).into_owned()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn acarsdec_with_gain(gain: &str) -> CatalogApp {
+        let mut app = CatalogApp {
+            id: "acarsdec".to_string(),
+            ..Default::default()
+        };
+        app.env.insert("GAIN".to_string(), gain.to_string());
+        app
+    }
+
+    #[test]
+    fn acarsdec_runtime_env_converts_auto_gain_aliases_to_agc_value() {
+        for alias in ["auto", "autogain", "AGC"] {
+            let env = runtime_env_for_app(&acarsdec_with_gain(alias));
+            assert_eq!(env.get("GAIN").map(String::as_str), Some("-10"));
+        }
+    }
+
+    #[test]
+    fn acarsdec_runtime_env_preserves_numeric_gain() {
+        let env = runtime_env_for_app(&acarsdec_with_gain("48"));
+        assert_eq!(env.get("GAIN").map(String::as_str), Some("48"));
+    }
+
+    #[test]
+    fn acarsdec_runtime_env_drops_blank_gain() {
+        let env = runtime_env_for_app(&acarsdec_with_gain("  "));
+        assert!(!env.contains_key("GAIN"));
     }
 }
