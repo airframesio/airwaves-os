@@ -187,9 +187,17 @@ over `:latest`.
 
 ### Publishing per channel
 
+Every change flows dev -> beta -> stable, and the channels always stay in
+order: stable <= beta <= dev (see `AGENTS.md`). `scripts/channels.py check`
+verifies it (the Channel Order workflow runs it on pull requests), and
+`scripts/channels.py sync` moves beta and dev forward to stable wherever they
+are behind.
+
 - **dev**: merge to `main`. CI builds, publishes `<version>-dev.<run#>`, and the
   `pin-manifest` job auto-updates `releases/dev.json` to that concrete tag — no
-  manual manifest edit. The unique `<run#>` makes each dev build a distinct
+  manual manifest edit. It only pins a step forward (`scripts/channels.py
+  can-pin`): a run that finishes after a newer one, or a dev build of a version
+  stable has already released, leaves dev as it is. The unique `<run#>` makes each dev build a distinct
   concrete tag, so dev devices detect and pull the exact new image.
 - **beta**: push the `beta` branch. Same flow → `<version>-beta.<run#>`, manifest
   pinned automatically.
@@ -198,7 +206,9 @@ over `:latest`.
   `scripts/pin-manifest.py stable v<version> --os-version <version> --image-tag <version> --summary "..." --archive`.
   It points every compose, catalog and host file URL at the tag, recomputes
   each `sha256` from the tagged content and bumps the compose/catalog `version`
-  when that file changed. (Stable is human-maintained, not auto-pinned.)
+  when that file changed, then runs `scripts/channels.py sync` so beta and dev
+  are never behind the new stable release; commit all three manifests
+  together. (Stable is human-maintained, not auto-pinned.)
   `pin-manifest` in CI only updates dev/beta image tags, so run
   `scripts/pin-manifest.py dev <main sha>` when host files or the catalog change.
 

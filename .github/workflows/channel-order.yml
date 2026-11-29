@@ -1,0 +1,25 @@
+name: Channel Order
+
+# Every change flows dev -> beta -> stable. Fails when beta or dev is behind
+# stable, or dev is behind beta (see AGENTS.md). Fix with scripts/channels.py sync.
+
+on:
+  pull_request:
+    paths:
+      - "releases/**"
+      - "scripts/channels.py"
+      - "scripts/pin-manifest.py"
+      - ".github/workflows/channel-order.yml"
+  push:
+    branches: [main]
+    paths:
+      - "releases/**"
+  workflow_dispatch:
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: stable <= beta <= dev
+        run: python3 scripts/channels.py check
