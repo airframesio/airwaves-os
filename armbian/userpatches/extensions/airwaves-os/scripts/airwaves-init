@@ -172,6 +172,14 @@ load_prebaked_containers() {
     # No tarballs - pull from GHCR registry for this device's release channel.
     log "No pre-baked images found, pulling from registry..."
     local registry="ghcr.io/airframesio"
+    # The network can still be coming up (DHCP after a cold boot): wait a
+    # little for the registry's name to resolve instead of failing at once.
+    local i
+    for i in $(seq 1 45); do
+        getent hosts ghcr.io >/dev/null 2>&1 && break
+        [ "$i" = 1 ] && log "Waiting for the network..."
+        sleep 2
+    done
     log "Release channel image tag: :${alias}"
 
     for image in airwaves-gateway airwaves-manager; do
