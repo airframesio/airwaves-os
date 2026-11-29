@@ -174,16 +174,21 @@ impl Series {
         self.count += 1;
         self.sum += v as f64;
         self.max = Some(self.max.map_or(v, |m| m.max(v)));
-        let stride = self.stride.max(1);
-        if self.skip > 0 {
-            self.skip = (self.skip + 1) % stride;
-            return;
+        self.keep(v, 1);
+    }
+
+    /// Feed `weight` samples of value `v` to the kept values, one kept every
+    /// `stride` samples. Count, sum and peak are tracked by the caller.
+    fn keep(&mut self, v: f32, weight: u32) {
+        for _ in 0..weight {
+            if self.skip == 0 {
+                if self.kept.len() >= MAX_SAMPLES {
+                    self.thin();
+                }
+                self.kept.push(v);
+            }
+            self.skip = (self.skip + 1) % self.stride.max(1);
         }
-        if self.kept.len() >= MAX_SAMPLES {
-            self.thin();
-        }
-        self.kept.push(v);
-        self.skip = 1 % self.stride.max(1);
     }
 
     /// Keep every other value and double the stride, so the kept values
@@ -201,20 +206,11 @@ impl Series {
             (Some(a), Some(b)) => Some(a.max(b)),
             (a, b) => a.or(b),
         };
-        // Bring both to the same stride before joining them.
-        let mut newer_kept = newer.kept;
-        let mut newer_stride = newer.stride.max(1);
-        while self.stride.max(1) > newer_stride {
-            newer_kept = newer_kept.into_iter().step_by(2).collect();
-            newer_stride *= 2;
-        }
-        while newer_stride > self.stride.max(1) {
-            self.thin();
-        }
-        self.kept.extend(newer_kept);
-        self.skip = newer.skip;
-        while self.kept.len() > MAX_SAMPLES {
-            self.thin();
+        // Each newer kept value stands for `stride` samples; feed them in
+        // with that weight so merged windows keep an even sample.
+        let weight = newer.stride.max(1);
+        for v in newer.kept {
+            self.keep(v, weight);
         }
     }
 
@@ -649,13 +645,18 @@ fn report_url() -> String {
     format!("{}{REPORT_PATH}", crate::airframes::api_base())
 }
 
-async fn send(state: &AppState, settings: ProfilingSettings) -> LastResult {
-    // Take the window being reported; samples taken during the send start a
-    // new one.
-    let (window, generation) = {
-        let mut rt = runtime();
-        (std::mem::take(&mut rt.window), rt.generation)
-    };
+/// Take the window being reported, but only if profiling has not been
+/// turned off or reset since `expected` was read with the settings; samples
+/// taken during the send start a new window.
+fn take_window(expected: u64) -> Option<Window> {
+    let mut rt = runtime();
+    (rt.generation == expected).then(|| std::mem::take(&mut rt.window))
+}
+
+/// Send one report. `None` when profiling was turned off or reset after
+/// `generation` and `settings` were read, so nothing is sent.
+async fn send(state: &AppState, generation: u64, settings: ProfilingSettings) -> Option<LastResult> {
+    let window = take_window(generation)?;
     let body = build_report(&settings, &window, &facts(state).await, now());
     let mut req = crate::airframes::http().post(report_url()).json(&body);
     if settings.attach_device {
@@ -737,7 +738,7 @@ async fn send(state: &AppState, settings: ProfilingSettings) -> LastResult {
     } else {
         tracing::warn!("Profiling: report not sent: {:?}", result.error);
     }
-    result
+    Some(result)
 }
 
 /// When the next report is due (Unix seconds).
@@ -783,7 +784,7 @@ pub fn spawn(state: AppState) {
             };
             let due = next_due(&settings).is_some_and(|d| t >= d);
             if due && samples >= MIN_SAMPLES && retry_at.is_none_or(|r| t >= r) {
-                send(&state, settings).await;
+                send(&state, generation, settings).await;
             }
         }
     });
@@ -901,7 +902,9 @@ pub async fn send_now(State(state): State<AppState>) -> Result<Json<Value>, AppE
         let sample = collect(&state).await;
         add_sample(generation, &sample);
     }
-    let result = send(&state, settings).await;
+    let Some(result) = send(&state, generation, settings).await else {
+        return Err(AppError::BadRequest("Hardware profiling was turned off".into()));
+    };
     Ok(Json(json!({ "result": result, "status": status_of(&state).await? })))
 }
 
@@ -1085,6 +1088,22 @@ mod tests {
     }
 
     #[test]
+    fn merging_many_small_windows_keeps_the_percentile_even() {
+        let mut s = Series::default();
+        for _ in 0..(MAX_SAMPLES + 1) {
+            s.push(0.0);
+        }
+        for _ in 0..40 {
+            let mut newer = Series::default();
+            newer.push(100.0);
+            s.extend(newer);
+        }
+        assert_eq!(s.count, (MAX_SAMPLES + 41) as u64);
+        assert_eq!(s.stat().unwrap().p95, 0.0);
+        assert_eq!(s.stat().unwrap().max, 100.0);
+    }
+
+    #[test]
     fn a_failed_window_goes_back_before_newer_samples() {
         let mut old = Window::default();
         old.add(&sample(1_800_000_000, 10.0));
@@ -1109,6 +1128,17 @@ mod tests {
         let generation = runtime().generation;
         add_sample(generation, &sample(1_800_000_000, 10.0));
         assert_eq!(runtime().window.samples, 1);
+
+        // Turned off during collection: a send read under the old generation
+        // takes nothing and sends nothing.
+        let before_off = runtime().generation;
+        runtime().reset();
+        let after_off = runtime().generation;
+        add_sample(after_off, &sample(1_800_000_060, 10.0));
+        assert!(take_window(before_off).is_none());
+        assert_eq!(runtime().window.samples, 1, "the current window is left alone");
+        let current = runtime().generation;
+        assert_eq!(take_window(current).map(|w| w.samples), Some(1));
         runtime().reset();
     }
 
