@@ -40,6 +40,22 @@ function post_family_tweaks__airwaves_networking_setup() {
 	# can't reapply them behind NM's back.
 	run_host_command_logged rm -f "${SDCARD}"/etc/systemd/network/*.network 2>/dev/null || true
 
+	# Armbian configures the wired port through netplan (renderer: networkd).
+	# netplan then writes /run/NetworkManager/conf.d/netplan.conf marking those
+	# interfaces unmanaged for NM, and with networkd masked nothing brings eth0
+	# up (seen on an x86 network install of 1.0.43). Drop the netplan files and
+	# any ifupdown stanza so NM's default "Wired connection" takes the port.
+	run_host_command_logged rm -f "${SDCARD}"/etc/netplan/*.yaml "${SDCARD}"/etc/netplan/*.yml 2>/dev/null || true
+	if [ -f "${SDCARD}/etc/network/interfaces" ]; then
+		cat > "${SDCARD}/etc/network/interfaces" << 'IFACES'
+# Airwaves OS: NetworkManager manages every interface. Keep only loopback here;
+# an interface listed in this file is left unmanaged by NetworkManager.
+auto lo
+iface lo inet loopback
+IFACES
+		run_host_command_logged rm -f "${SDCARD}"/etc/network/interfaces.d/* 2>/dev/null || true
+	fi
+
 	# Keep NM's hands off docker's interfaces (docker0, veth*, br-* compose
 	# bridges) so container networking is never disrupted by NM.
 	run_host_command_logged mkdir -p "${SDCARD}/etc/NetworkManager/conf.d"

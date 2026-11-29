@@ -1,0 +1,18 @@
+[Unit]
+Description=Airwaves OS network check (NetworkManager manages the wired port)
+Documentation=https://airwavesos.com
+# Every boot: an interface NetworkManager leaves "unmanaged" never comes up, and
+# without a network the containers can't be fetched and the manager never starts.
+After=NetworkManager.service
+Wants=NetworkManager.service
+Before=airwaves-preconfig.service airwaves-init.service airwaves-containers.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/opt/airwaves/scripts/airwaves-network-heal
+TimeoutStartSec=60
+StandardOutput=journal+console
+
+[Install]
+WantedBy=multi-user.target

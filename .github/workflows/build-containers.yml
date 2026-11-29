@@ -416,19 +416,37 @@ jobs:
             echo "Build outputs missing/unknown (mgr='${MGR_TAG}' gw='${GW_TAG}'); not pinning."
             exit 0
           fi
-          # Keep the advertised base version in lockstep with the built images,
-          # and pin both image tags to the exact tags just pushed.
-          tmp="$(mktemp)"
-          jq --arg m "$MGR_TAG" --arg g "$GW_TAG" \
-             --arg mv "$MGR_VER" --arg gv "$GW_VER" \
-            '.components.manager.tag=$m | .components.gateway.tag=$g
-             | .components.manager.version=$mv | .components.gateway.version=$gv
-             | .components.gateway.control_app_version=$gv' "$f" > "$tmp"
-          mv "$tmp" "$f"
-          echo "Pinned ${CHANNEL}: manager -> ${MGR_TAG}, gateway -> ${GW_TAG}"
-          if git diff --quiet -- "$f"; then echo "No change"; exit 0; fi
           git config user.name "airwaves-ci"
           git config user.email "ci@airframes.io"
-          git add "$f"
-          git commit -m "ci: pin ${CHANNEL} channel to concrete tags [skip ci]"
-          git push origin main
+          # Runs finish out of order (an older, slower run can end after a
+          # newer one; dev went back from 1.0.46-dev.138 to 1.0.45-dev.136 on
+          # 2026-11-29), and a channel must never fall behind stable or beta.
+          # So re-read main before each attempt and pin only a step forward.
+          for attempt in 1 2 3 4; do
+            git fetch -q origin main && git reset -q --hard origin/main
+            if ! python3 scripts/channels.py can-pin "${CHANNEL}" "${MGR_TAG}"; then
+              echo "Leaving ${CHANNEL} as it is."; exit 0
+            fi
+            # Keep the advertised base version in lockstep with the built
+            # images, and pin both image tags to the exact tags just pushed.
+            tmp="$(mktemp)"
+            jq --arg m "$MGR_TAG" --arg g "$GW_TAG" \
+               --arg mv "$MGR_VER" --arg gv "$GW_VER" \
+              '.components.manager.tag=$m | .components.gateway.tag=$g
+               | .components.manager.version=$mv | .components.gateway.version=$gv
+               | .components.gateway.control_app_version=$gv' "$f" > "$tmp"
+            mv "$tmp" "$f"
+            # A beta pin also moves dev forward when dev is behind it.
+            python3 scripts/channels.py sync
+            if git diff --quiet -- releases; then echo "No change"; exit 0; fi
+            git add releases
+            git commit -q -m "ci: pin ${CHANNEL} channel to concrete tags [skip ci]"
+            if git push origin HEAD:main; then
+              echo "Pinned ${CHANNEL}: manager -> ${MGR_TAG}, gateway -> ${GW_TAG}"
+              exit 0
+            fi
+            echo "Push rejected (attempt ${attempt}); retrying on the new main."
+            sleep $((attempt * 5))
+          done
+          echo "::error::Could not push the ${CHANNEL} pin to main."
+          exit 1
