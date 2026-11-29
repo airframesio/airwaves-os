@@ -595,6 +595,12 @@ pub struct UpdateRequest {
     /// any image tags. Used by "Force refresh".
     #[serde(default)]
     pub recreate: bool,
+    /// The release's OS version (manifest `os_version`). After a successful
+    /// container update the host updater writes it to /etc/airwaves-release
+    /// when it is newer, so the installed version follows OTA updates instead
+    /// of keeping the version stamped into the image.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub os_version: Option<String>,
 }
 
 /// Progress written by the host updater (status.json).

@@ -24,6 +24,7 @@ STATUS="${UPDATE_DIR}/status.json"
 BACKUP_DIR="${UPDATE_DIR}/backup"
 BACKUPS_DIR="${UPDATE_DIR}/backups"
 LOGFILE="/var/log/airwaves-update.log"
+RELEASE_FILE="${AIRWAVES_RELEASE_FILE:-/etc/airwaves-release}"
 HEALTH_TIMEOUT="${AIRWAVES_HEALTH_TIMEOUT:-120}"
 IMAGE_PULL_TIMEOUT="${AIRWAVES_IMAGE_PULL_TIMEOUT:-1500}"
 HEARTBEAT_LOG_INTERVAL="${AIRWAVES_HEARTBEAT_LOG_INTERVAL:-30}"
@@ -430,6 +431,11 @@ main() {
             log "Low disk (${avail_img} MB); reclaiming space before pull"
             run docker image prune -f
             run apt-get clean
+            # A root filesystem that never grew to fill the disk (older images
+            # kept the AWCFG partition behind root) — grow it now.
+            if [ -x /opt/airwaves/scripts/airwaves-growfs ]; then
+                run /opt/airwaves/scripts/airwaves-growfs
+            fi
             avail_img="$(free_mb)"
         fi
         if [ "${avail_img:-0}" -lt 1000 ]; then
@@ -575,6 +581,14 @@ main() {
         fi
     fi
 
+    # The installed OS version follows the release once its containers are
+    # in: images stamp /etc/airwaves-release at build time and nothing else
+    # rewrote it, so a box installed from an older image kept that version
+    # forever. Only move it forward.
+    if [ "${DRYRUN}" != "1" ] && { want manager || want gateway; }; then
+        stamp_os_version "$(jq -r '.os_version // empty' "${REQUEST}")"
+    fi
+
     STATE="success"
     phase "done" 100
     write_status "$(date -u +%Y-%m-%dT%H:%M:%SZ)"
@@ -595,6 +609,21 @@ rollback_full() {
     rollback_config
     log "Re-applying previous stack"
     run compose up -d --remove-orphans || true
+}
+
+stamp_os_version() {
+    # stamp_os_version <x.y.z>: set AIRWAVES_VERSION when <x.y.z> is newer.
+    local to="$1" cur
+    case "${to}" in
+        ''|*[!0-9.]*) return 0 ;;
+    esac
+    [ -f "${RELEASE_FILE}" ] || return 0
+    cur="$(sed -nE 's/^AIRWAVES_VERSION="?([^"]*)"?$/\1/p' "${RELEASE_FILE}" | head -1)"
+    [ "${cur}" = "${to}" ] && return 0
+    if [ -z "${cur}" ] || [ "$(printf '%s\n%s\n' "${cur}" "${to}" | sort -V | tail -1)" = "${to}" ]; then
+        sed -i -E "s/^AIRWAVES_VERSION=.*/AIRWAVES_VERSION=${to}/" "${RELEASE_FILE}" \
+            && log "Airwaves OS version: ${cur:-unknown} -> ${to}"
+    fi
 }
 
 update_version_marker() {
