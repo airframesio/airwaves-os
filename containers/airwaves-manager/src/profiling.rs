@@ -369,6 +369,22 @@ impl Runtime {
 /// Serializes every change to the stored profiling settings.
 static SETTINGS_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
+/// Held for the whole of a send. Turning profiling off, changing it and
+/// deleting sent reports wait for an in-flight send to finish, so a report
+/// taken before the change is never sent after it (or after its profile was
+/// deleted). Always taken before `SETTINGS_LOCK`.
+static SEND_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
+/// Lock for changing the settings: waits for an in-flight send first.
+async fn lock_for_change() -> (
+    tokio::sync::MutexGuard<'static, ()>,
+    tokio::sync::MutexGuard<'static, ()>,
+) {
+    let send = SEND_LOCK.lock().await;
+    let settings = SETTINGS_LOCK.lock().await;
+    (send, settings)
+}
+
 /// Add a sample unless profiling was turned off or reset while it was taken.
 fn add_sample(generation: u64, sample: &Sample) {
     let mut rt = runtime();
@@ -656,6 +672,9 @@ fn take_window(expected: u64) -> Option<Window> {
 /// Send one report. `None` when profiling was turned off or reset after
 /// `generation` and `settings` were read, so nothing is sent.
 async fn send(state: &AppState, generation: u64, settings: ProfilingSettings) -> Option<LastResult> {
+    let _sending = SEND_LOCK.lock().await;
+    // Checked again under the send lock: a change that finished while this
+    // send waited has bumped the generation.
     let window = take_window(generation)?;
     let body = build_report(&settings, &window, &facts(state).await, now());
     let mut req = crate::airframes::http().post(report_url()).json(&body);
@@ -843,7 +862,7 @@ pub async fn put_settings(
     State(state): State<AppState>,
     Json(req): Json<UpdateRequest>,
 ) -> Result<Json<ProfilingStatus>, AppError> {
-    let guard = SETTINGS_LOCK.lock().await;
+    let guard = lock_for_change().await;
     let mut s = load_settings(&state).await?;
     if let Some(h) = req.interval_hours {
         if !INTERVALS.contains(&h) {
@@ -910,7 +929,7 @@ pub async fn send_now(State(state): State<AppState>) -> Result<Json<Value>, AppE
 
 /// Delete the reports sent with this profile id and start a new one.
 pub async fn forget(State(state): State<AppState>) -> Result<Json<Value>, AppError> {
-    let guard = SETTINGS_LOCK.lock().await;
+    let guard = lock_for_change().await;
     let mut s = load_settings(&state).await?;
     let mut deleted: Option<u64> = None;
     if let Some(id) = &s.profile_id {
@@ -949,6 +968,25 @@ pub async fn forget(State(state): State<AppState>) -> Result<Json<Value>, AppErr
 mod tests {
     use super::*;
     use crate::domain::{SdrDevice, SdrType, SystemInfo};
+
+    #[tokio::test]
+    async fn turning_off_or_forgetting_waits_for_an_in_flight_send() {
+        // A send in progress holds the send lock until its request is done.
+        let sending = SEND_LOCK.lock().await;
+        let change = tokio::spawn(async {
+            let _guards = lock_for_change().await;
+        });
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        assert!(!change.is_finished(), "a change must wait for the send");
+        // The settings lock stays free meanwhile, so the scheduler and
+        // send_now can still read the settings.
+        drop(SETTINGS_LOCK.try_lock().expect("settings lock free during a send"));
+        drop(sending);
+        tokio::time::timeout(std::time::Duration::from_secs(1), change)
+            .await
+            .expect("the change goes ahead once the send is done")
+            .unwrap();
+    }
 
     fn info() -> SystemInfo {
         SystemInfo {
