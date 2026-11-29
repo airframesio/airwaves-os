@@ -57,6 +57,14 @@ Rust project with hexagonal architecture:
 - **Armbian build tag**: pinned in `armbian/build.sh` (currently v26.2.1)
 - **All user software runs in containers** - host OS is minimal
 
+## Release channels
+
+Every change flows dev -> beta -> stable: stable is never ahead of beta or dev,
+and anything that reaches stable also goes into beta and dev. Keep
+stable <= beta <= dev (`scripts/channels.py check`; `scripts/channels.py sync`
+fixes it; `scripts/pin-manifest.py stable ...` runs the sync). Details and the
+release steps are in [AGENTS.md](AGENTS.md); keep the two files in sync.
+
 ## Development
 
 ```bash

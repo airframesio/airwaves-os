@@ -14,7 +14,7 @@ log() {
 }
 
 # Resolve the block device backing "/".
-root_src="$(findmnt -n -o SOURCE / 2>/dev/null || true)"
+root_src="${AIRWAVES_GROWFS_ROOT:-$(findmnt -n -o SOURCE / 2>/dev/null || true)}"
 part="$(readlink -f "${root_src}" 2>/dev/null || true)"
 case "${part}" in
     /dev/*) ;;
@@ -33,6 +33,73 @@ fi
 
 log "Root ${part} on disk ${disk} (partition ${partnum})"
 
+# The image ends with the small AWCFG settings partition, right behind root,
+# so growpart alone finds no room. Move AWCFG (contents and all) to the end of
+# the disk first; root then grows into the space between them.
+relocate_awcfg() {
+    command -v sfdisk >/dev/null 2>&1 || { log "sfdisk not available; cannot move AWCFG."; return 0; }
+    local dump last last_part last_start last_size root_start root_size label
+    dump="$(sfdisk -d "${disk}" 2>/dev/null)" || return 0
+    # Partition lines: "<dev> : start= S, size= Z, type=..., name=..."
+    last="$(echo "${dump}" | grep '^/dev/' | sed -E 's/^([^ ]+) *: *start= *([0-9]+), *size= *([0-9]+).*/\1 \2 \3/' | sort -k2,2n | tail -n1)"
+    [ -n "${last}" ] || return 0
+    read -r last_part last_start last_size <<<"${last}"
+    [ "${last_part}" != "${part}" ] || return 0          # root is already last
+    label="$(blkid -p -o value -s LABEL "${last_part}" 2>/dev/null || true)"
+    [ "${label}" = "AWCFG" ] || { log "Root is not the last partition (${last_part} follows); leaving the layout alone."; return 0; }
+    read -r root_start root_size <<<"$(echo "${dump}" | grep "^${part} " | sed -E 's/.*start= *([0-9]+), *size= *([0-9]+).*/\1 \2/')"
+    [ -n "${root_start}" ] && [ "$((root_start + root_size))" -le "${last_start}" ] || return 0
+    # Only AWCFG may sit between root and the end of the disk.
+    local after
+    after="$(echo "${dump}" | grep '^/dev/' | sed -E 's/^[^ ]+ *: *start= *([0-9]+).*/\1/' | awk -v r="${root_start}" '$1>r' | wc -l)"
+    [ "${after}" = 1 ] || { log "More than one partition follows root; leaving the layout alone."; return 0; }
+    if findmnt -rn -S "${last_part}" >/dev/null 2>&1; then
+        log "AWCFG (${last_part}) is mounted; will move it on a later boot."
+        return 0
+    fi
+
+    local sector_bytes disk_sectors usable_end new_start lastnum
+    sector_bytes="$(blockdev --getss "${disk}")"
+    disk_sectors="$(( $(blockdev --getsize64 "${disk}") / sector_bytes ))"
+    # GPT keeps 33 sectors for the backup table at the end; MBR needs none.
+    usable_end="${disk_sectors}"
+    echo "${dump}" | grep -q '^label: gpt' && usable_end="$((disk_sectors - 34))"
+    new_start="$(( (usable_end - last_size) / 2048 * 2048 ))"
+    # Not worth it for less than 256 MiB of free space.
+    if [ "$(( (new_start - last_start) * sector_bytes ))" -lt 268435456 ]; then
+        return 0
+    fi
+    lastnum="$(echo "${last_part}" | grep -o '[0-9]*$')"
+
+    local save=/var/lib/airwaves/awcfg-move
+    mkdir -p "${save}"
+    echo "${dump}" > "${save}/table-before.sfdisk"
+    if ! dd if="${last_part}" of="${save}/awcfg.img" bs=1M conv=fsync status=none; then
+        log "Could not copy AWCFG; leaving the layout alone."
+        return 0
+    fi
+    log "Moving AWCFG (${last_part}) from sector ${last_start} to ${new_start}"
+    # Same partition, new start: sfdisk keeps the number, type, name and UUID.
+    local moved
+    moved="$(echo "${dump}" | sed -E "s#^(${last_part} *: *start= *)[0-9]+#\1${new_start}#")"
+    if ! echo "${moved}" | grep -v '^last-lba:' | sfdisk --no-reread --no-tell-kernel -q "${disk}" >/dev/null 2>&1; then
+        log "sfdisk could not write the new layout; restoring the old one."
+        sfdisk --no-reread --no-tell-kernel -q "${disk}" < "${save}/table-before.sfdisk" >/dev/null 2>&1
+        return 0
+    fi
+    # Tell the kernel about the moved partition (root stays in use).
+    partx -d --nr "${lastnum}" "${disk}" 2>/dev/null || true
+    partx -a --nr "${lastnum}" "${disk}" 2>/dev/null || partx -u --nr "${lastnum}" "${disk}" 2>/dev/null || true
+    udevadm settle --timeout=10 2>/dev/null || true
+    if [ -b "${last_part}" ] && dd if="${save}/awcfg.img" of="${last_part}" bs=1M conv=fsync status=none; then
+        log "AWCFG moved to the end of the disk."
+        rm -f "${save}/awcfg.img"
+    else
+        log "WARNING: could not write AWCFG back; its copy is in ${save}/awcfg.img"
+    fi
+}
+relocate_awcfg
+
 # Grow the partition to fill any unallocated space at the end of the disk.
 if command -v growpart >/dev/null 2>&1; then
     if out="$(growpart "${disk}" "${partnum}" 2>&1)"; then
@@ -48,10 +115,10 @@ fi
 
 # Online-grow the ext filesystem (no-op if already at maximum size).
 if command -v resize2fs >/dev/null 2>&1; then
-    if resize2fs "${part}" >/dev/null 2>&1; then
+    if out="$(resize2fs "${part}" 2>&1)"; then
         log "Filesystem resized to fill the partition."
     else
-        log "resize2fs: nothing to do or unsupported filesystem."
+        log "resize2fs: $(echo "${out}" | tail -n 2 | tr '\n' ' ')"
     fi
 fi
 

@@ -21,6 +21,7 @@ mod message_stats;
 mod netinstall;
 mod remote;
 mod ports;
+mod profiling;
 mod sdr;
 mod xng;
 mod xng_live;
@@ -135,6 +136,14 @@ fn api_router(state: AppState) -> Router {
         .route("/api/v1/backups/restore", axum::routing::delete(handlers::backups::discard_restore))
         // Remote control from the owner's Airframes account (remote.rs)
         .route("/api/v1/remote", axum::routing::get(remote::get_remote).put(remote::put_remote))
+        // Opt-in hardware profiling (docs/PROFILING.md)
+        .route(
+            "/api/v1/profiling",
+            axum::routing::get(profiling::get_status).put(profiling::put_settings),
+        )
+        .route("/api/v1/profiling/preview", axum::routing::get(profiling::get_preview))
+        .route("/api/v1/profiling/send", axum::routing::post(profiling::send_now))
+        .route("/api/v1/profiling/forget", axum::routing::post(profiling::forget))
         .route("/api/v1/feeds", axum::routing::get(handlers::feeds::list_feeds))
         .route("/api/v1/feeds", axum::routing::post(handlers::feeds::upsert_feed))
         .route("/api/v1/feeds/{id}", axum::routing::delete(handlers::feeds::delete_feed))
@@ -206,6 +215,8 @@ async fn main() -> anyhow::Result<()> {
     handlers::backups::spawn_scheduler(state.clone());
     // Remote control relay: only connects once the owner turns it on here.
     remote::spawn(state.clone());
+    // Opt-in hardware profiling: does nothing until the owner turns it on.
+    profiling::spawn(state.clone());
 
     // Spawn message forwarding service
     forwarding::spawn_forwarding_service(
