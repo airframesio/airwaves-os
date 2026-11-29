@@ -1,0 +1,965 @@
+//! Opt-in hardware profiling (docs/PROFILING.md).
+//!
+//! Off by default. When the owner turns it on, the manager samples the
+//! device's load in the background and, once per chosen interval (hourly to
+//! weekly, daily by default), sends one anonymous summary: the hardware
+//! (board, CPU, memory, disk size), CPU, memory, load and temperature
+//! (average, 95th percentile and peak), power or heat throttling, the SDR
+//! models and which app uses each, and every app's CPU, memory and message
+//! rate. The summaries let the project say which hardware handles which
+//! decoders and radios.
+//!
+//! Never sent: the hostname, station name or location, SDR serials, user
+//! labels, network addresses, feed targets or keys, messages, or anything
+//! from an account. Only catalog app ids are named. The report goes to
+//! `{AIRFRAMES_API}/hardware-profiles/report` with a random profile id that
+//! the owner can reset (which also deletes the reports sent with it). It
+//! needs no sign-in; on a linked device the owner may choose to attach it.
+//!
+//! Routes (under /api/v1/profiling):
+//! - GET    /          -> status (settings, what has been collected, last send)
+//! - PUT    /          -> { enabled?, interval_hours?, attach_device? }
+//! - GET    /preview   -> the exact JSON the next report would send
+//! - POST   /send      -> send a report now (only when enabled)
+//! - POST   /forget    -> delete the sent reports and start a new profile id
+
+use std::collections::BTreeMap;
+use std::sync::{LazyLock, Mutex};
+use std::time::Duration;
+
+use axum::extract::State;
+use axum::Json;
+use serde::{Deserialize, Serialize};
+use serde_json::{json, Value};
+
+use crate::ports::{ConfigPort, DockerPort, HardwarePort, SystemPort};
+use crate::{AppError, AppState};
+
+/// Report intervals the owner can pick, in hours.
+pub const INTERVALS: [u32; 5] = [1, 6, 12, 24, 168];
+pub const DEFAULT_INTERVAL_HOURS: u32 = 24;
+const PREF_KEY: &str = "hardware_profiling";
+const REPORT_PATH: &str = "/hardware-profiles/report";
+const SCHEMA: u32 = 1;
+/// Samples kept per series; older ones are thinned out beyond this.
+const MAX_SAMPLES: usize = 1100;
+/// Reports need at least this many samples.
+const MIN_SAMPLES: u32 = 3;
+/// The first report waits at most this long after turning profiling on.
+const FIRST_REPORT_SECS: i64 = 3600;
+const RETRY_SECS: i64 = 30 * 60;
+const TICK: Duration = Duration::from_secs(60);
+/// Containers that are part of the OS rather than catalog apps.
+const SYSTEM_APPS: [&str; 2] = ["manager", "gateway"];
+
+// ── Settings ───────────────────────────────────────────────────────────────
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct ProfilingSettings {
+    #[serde(default)]
+    pub enabled: bool,
+    #[serde(default = "default_interval")]
+    pub interval_hours: u32,
+    /// Send the device token so the reports are tied to the linked device.
+    #[serde(default)]
+    pub attach_device: bool,
+    /// Random id sent with every report (not the device id).
+    #[serde(default)]
+    pub profile_id: Option<String>,
+    /// RFC 3339 UTC.
+    #[serde(default)]
+    pub enabled_at: Option<String>,
+    #[serde(default)]
+    pub last_sent_at: Option<String>,
+}
+
+fn default_interval() -> u32 {
+    DEFAULT_INTERVAL_HOURS
+}
+
+impl Default for ProfilingSettings {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            interval_hours: DEFAULT_INTERVAL_HOURS,
+            attach_device: false,
+            profile_id: None,
+            enabled_at: None,
+            last_sent_at: None,
+        }
+    }
+}
+
+pub fn settings_from_config(config: &crate::domain::AirwavesConfig) -> ProfilingSettings {
+    let mut s = config
+        .preferences
+        .get(PREF_KEY)
+        .and_then(|v| serde_json::from_value::<ProfilingSettings>(v.clone()).ok())
+        .unwrap_or_default();
+    if !INTERVALS.contains(&s.interval_hours) {
+        s.interval_hours = DEFAULT_INTERVAL_HOURS;
+    }
+    s
+}
+
+async fn save_settings(state: &AppState, settings: &ProfilingSettings) -> Result<(), AppError> {
+    let mut config = state.config.read_config().await?;
+    if !config.preferences.is_object() {
+        config.preferences = json!({});
+    }
+    config.preferences[PREF_KEY] = serde_json::to_value(settings)?;
+    state.config.write_config(&config).await
+}
+
+async fn load_settings(state: &AppState) -> Result<ProfilingSettings, AppError> {
+    Ok(settings_from_config(&state.config.read_config().await?))
+}
+
+/// Seconds between samples: about 720 per interval, between 1 and 10 minutes.
+pub fn sample_seconds(interval_hours: u32) -> i64 {
+    (interval_hours as i64 * 3600 / 720).clamp(60, 600)
+}
+
+fn now() -> i64 {
+    chrono::Utc::now().timestamp()
+}
+
+fn rfc3339(secs: i64) -> String {
+    chrono::DateTime::from_timestamp(secs, 0)
+        .unwrap_or_default()
+        .to_rfc3339_opts(chrono::SecondsFormat::Secs, true)
+}
+
+fn parse_time(s: &Option<String>) -> Option<i64> {
+    s.as_deref()
+        .and_then(|t| chrono::DateTime::parse_from_rfc3339(t).ok())
+        .map(|t| t.timestamp())
+}
+
+// ── Collected samples ──────────────────────────────────────────────────────
+
+#[derive(Debug, Default, Clone)]
+struct Series(Vec<f32>);
+
+#[derive(Debug, Serialize, PartialEq, Clone, Copy)]
+pub struct Stat {
+    pub avg: f64,
+    pub p95: f64,
+    pub max: f64,
+}
+
+/// One decimal, computed in f64 so the JSON shows 9.8 rather than 9.800000190734863.
+fn round1(v: f32) -> f64 {
+    (v as f64 * 10.0).round() / 10.0
+}
+
+impl Series {
+    fn push(&mut self, v: f32) {
+        if !v.is_finite() {
+            return;
+        }
+        if self.0.len() >= MAX_SAMPLES {
+            // Keep every other sample: the series still covers the whole window.
+            self.0 = self.0.iter().copied().step_by(2).collect();
+        }
+        self.0.push(v);
+    }
+
+    fn stat(&self) -> Option<Stat> {
+        if self.0.is_empty() {
+            return None;
+        }
+        let mut v = self.0.clone();
+        v.sort_by(|a, b| a.total_cmp(b));
+        let avg = (v.iter().map(|x| *x as f64).sum::<f64>() / v.len() as f64) as f32;
+        let idx = ((v.len() as f32 * 0.95).ceil() as usize).clamp(1, v.len()) - 1;
+        Some(Stat {
+            avg: round1(avg),
+            p95: round1(v[idx]),
+            max: round1(*v.last().unwrap_or(&0.0)),
+        })
+    }
+}
+
+/// One point in time.
+#[derive(Debug, Default, Clone)]
+pub struct Sample {
+    pub at: i64,
+    pub cpu_percent: f32,
+    pub memory_percent: f32,
+    pub load_1m: f32,
+    pub temperature_c: Option<f32>,
+    pub disk_percent: f32,
+    /// (app id, CPU percent of the whole host, memory MB)
+    pub apps: Vec<(String, f32, f32)>,
+    pub messages_per_minute: f64,
+    pub messages_by_decoder: BTreeMap<String, f64>,
+    pub messages_by_type: BTreeMap<String, f64>,
+}
+
+#[derive(Debug, Default, Clone)]
+struct AppSeries {
+    cpu: Series,
+    memory_mb: Series,
+    seen: u32,
+}
+
+/// Everything sampled since the last report.
+#[derive(Debug, Default, Clone)]
+pub struct Window {
+    started: Option<i64>,
+    last_sample: i64,
+    samples: u32,
+    cpu: Series,
+    memory: Series,
+    load: Series,
+    temperature: Series,
+    disk_percent: f32,
+    apps: BTreeMap<String, AppSeries>,
+    messages: Series,
+    by_decoder: BTreeMap<String, f64>,
+    by_type: BTreeMap<String, f64>,
+}
+
+impl Window {
+    pub fn add(&mut self, s: &Sample) {
+        self.started.get_or_insert(s.at);
+        self.last_sample = s.at;
+        self.samples += 1;
+        self.cpu.push(s.cpu_percent);
+        self.memory.push(s.memory_percent);
+        self.load.push(s.load_1m);
+        if let Some(t) = s.temperature_c {
+            self.temperature.push(t);
+        }
+        self.disk_percent = s.disk_percent;
+        for (id, cpu, mem) in &s.apps {
+            let a = self.apps.entry(id.clone()).or_default();
+            a.cpu.push(*cpu);
+            a.memory_mb.push(*mem);
+            a.seen += 1;
+        }
+        self.messages.push(s.messages_per_minute as f32);
+        for (k, v) in &s.messages_by_decoder {
+            *self.by_decoder.entry(k.clone()).or_default() += v;
+        }
+        for (k, v) in &s.messages_by_type {
+            *self.by_type.entry(k.clone()).or_default() += v;
+        }
+    }
+
+    fn avg_rate(&self, sum: f64) -> f64 {
+        if self.samples == 0 {
+            return 0.0;
+        }
+        (sum / self.samples as f64 * 10.0).round() / 10.0
+    }
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct LastResult {
+    pub at: String,
+    pub ok: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub status: Option<u16>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub error: Option<String>,
+}
+
+#[derive(Default)]
+struct Runtime {
+    window: Window,
+    last_result: Option<LastResult>,
+    retry_at: Option<i64>,
+}
+
+static RUNTIME: LazyLock<Mutex<Runtime>> = LazyLock::new(|| Mutex::new(Runtime::default()));
+
+fn runtime() -> std::sync::MutexGuard<'static, Runtime> {
+    RUNTIME.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// App ids that may be named in a report: catalog apps and the OS's own.
+async fn known_app_ids() -> Vec<String> {
+    let mut ids: Vec<String> = crate::handlers::apps::load_catalog()
+        .await
+        .into_iter()
+        .map(|a| a.id)
+        .collect();
+    ids.extend(SYSTEM_APPS.iter().map(|s| s.to_string()));
+    ids
+}
+
+/// Take one sample of the device.
+async fn collect(state: &AppState) -> Sample {
+    let mut s = Sample {
+        at: now(),
+        ..Default::default()
+    };
+    if let Ok(stats) = state.system.get_stats() {
+        s.cpu_percent = stats.cpu_usage;
+        s.memory_percent = stats.memory_percent;
+        s.load_1m = stats.load_average[0] as f32;
+        s.temperature_c = stats.temperature;
+        s.disk_percent = stats.disk_percent;
+    }
+    let known = known_app_ids().await;
+    if let Ok(containers) = state.docker.container_stats().await {
+        for c in containers {
+            let Some(id) = c.name.trim_start_matches('/').strip_prefix("airwaves-") else {
+                continue;
+            };
+            if !known.iter().any(|k| k == id) {
+                continue;
+            }
+            s.apps.push((
+                id.to_string(),
+                c.cpu_percent as f32,
+                (c.memory_used as f64 / 1_048_576.0) as f32,
+            ));
+        }
+    }
+    let rate = crate::message_stats::snapshot(5, 5).per_minute;
+    s.messages_per_minute = rate.total;
+    s.messages_by_decoder = rate
+        .by_decoder
+        .into_iter()
+        .filter(|(k, _)| known.iter().any(|id| id == k))
+        .collect();
+    s.messages_by_type = rate
+        .by_type
+        .into_iter()
+        .filter(|(k, _)| is_word(k, 24))
+        .collect();
+    s
+}
+
+fn is_word(s: &str, max: usize) -> bool {
+    !s.is_empty()
+        && s.len() <= max
+        && s.chars()
+            .all(|c| c.is_ascii_alphanumeric() || "._+-".contains(c))
+}
+
+// ── The report ─────────────────────────────────────────────────────────────
+
+/// Read a host file (HOST_ROOT prefix when running in a container).
+fn host_file(path: &str) -> Option<String> {
+    let root = std::env::var("HOST_ROOT").unwrap_or_default();
+    std::fs::read_to_string(format!("{root}{path}"))
+        .or_else(|_| std::fs::read_to_string(path))
+        .ok()
+}
+
+fn cpu_max_mhz() -> Option<u32> {
+    host_file("/sys/devices/system/cpu/cpu0/cpufreq/cpuinfo_max_freq")
+        .and_then(|s| s.trim().parse::<u64>().ok())
+        .map(|khz| (khz / 1000) as u32)
+        .filter(|m| *m > 0)
+}
+
+/// Raspberry Pi firmware flags since boot (`vcgencmd get_throttled`).
+pub fn throttle_flags(raw: &str) -> Option<Value> {
+    let raw = raw.trim().trim_start_matches("0x");
+    let v = u32::from_str_radix(raw, 16).ok()?;
+    Some(json!({
+        "under_voltage": v & (1 << 16) != 0,
+        "frequency_capped": v & (1 << 17) != 0,
+        "throttled": v & (1 << 18) != 0,
+        "soft_temperature_limit": v & (1 << 19) != 0,
+    }))
+}
+
+fn throttling() -> Option<Value> {
+    host_file("/sys/devices/platform/soc/soc:firmware/get_throttled")
+        .and_then(|s| throttle_flags(&s))
+}
+
+fn clip(s: &str, max: usize) -> String {
+    s.trim().chars().take(max).collect()
+}
+
+fn sdr_type(t: &crate::domain::SdrType) -> String {
+    serde_json::to_value(t)
+        .ok()
+        .and_then(|v| v.as_str().map(String::from))
+        .unwrap_or_else(|| "unknown".into())
+}
+
+fn stat_json(s: &Series) -> Value {
+    s.stat().map(|s| json!(s)).unwrap_or(Value::Null)
+}
+
+/// Inputs to the report that do not come from the samples.
+pub struct Facts {
+    pub info: Option<crate::domain::SystemInfo>,
+    pub memory_total: u64,
+    pub disk_total: u64,
+    pub cpu_max_mhz: Option<u32>,
+    pub throttling: Option<Value>,
+    pub sdrs: Vec<crate::domain::SdrDevice>,
+    /// app id -> version (image tag)
+    pub versions: BTreeMap<String, String>,
+    pub known_apps: Vec<String>,
+}
+
+/// The report body. Only the fields listed here are ever sent.
+pub fn build_report(settings: &ProfilingSettings, w: &Window, f: &Facts, now: i64) -> Value {
+    let info = f.info.as_ref();
+    let text = |pick: fn(&crate::domain::SystemInfo) -> &str, max: usize| {
+        info.map(|i| clip(pick(i), max))
+            .filter(|s| !s.is_empty() && s != "unknown" && s != "Unknown")
+    };
+    let known = |id: &str| f.known_apps.iter().any(|k| k == id);
+
+    let sdrs: Vec<Value> = f
+        .sdrs
+        .iter()
+        .take(16)
+        .map(|d| {
+            json!({
+                "type": sdr_type(&d.device_type),
+                "name": clip(&d.name, 60),
+                "usb_id": format!("{:04x}:{:04x}", d.vendor_id, d.product_id),
+                "app": d.assigned_to.as_deref().filter(|a| known(a)),
+            })
+        })
+        .collect();
+
+    let apps: Vec<Value> = w
+        .apps
+        .iter()
+        .take(32)
+        .map(|(id, a)| {
+            let running = if w.samples > 0 {
+                (a.seen as f64 / w.samples as f64 * 100.0).min(100.0).round()
+            } else {
+                0.0
+            };
+            json!({
+                "id": id,
+                "version": f.versions.get(id),
+                "running_percent": running,
+                "cpu_percent": stat_json(&a.cpu),
+                "memory_mb": stat_json(&a.memory_mb),
+                "messages_per_minute": w.by_decoder.get(id).map(|s| w.avg_rate(*s)),
+                "sdrs": f.sdrs.iter().filter(|d| d.assigned_to.as_deref() == Some(id)).count(),
+            })
+        })
+        .collect();
+
+    let modes: BTreeMap<&String, f64> = w
+        .by_type
+        .iter()
+        .take(16)
+        .map(|(k, v)| (k, w.avg_rate(*v)))
+        .collect();
+
+    let gb = |b: u64| ((b as f64 / 1e9) * 10.0).round() / 10.0;
+    json!({
+        "schema": SCHEMA,
+        "profile_id": settings.profile_id,
+        "agent_version": env!("CARGO_PKG_VERSION"),
+        "os_version": text(|i| &i.airwaves_version, 20),
+        "board": text(|i| &i.airwaves_board, 40),
+        "model": text(|i| &i.model, 120),
+        "os": text(|i| &i.os, 80),
+        "kernel": text(|i| &i.kernel, 60),
+        "arch": text(|i| &i.architecture, 16),
+        "cpu": {
+            "model": text(|i| &i.cpu_model, 80),
+            "cores": info.map(|i| i.cpu_cores),
+            "max_mhz": f.cpu_max_mhz,
+        },
+        "memory_total_mb": f.memory_total / 1_048_576,
+        "disk_total_gb": gb(f.disk_total),
+        "uptime_hours": info.map(|i| i.uptime / 3600),
+        "interval_hours": settings.interval_hours,
+        "period": {
+            "start": w.started.map(rfc3339),
+            "end": rfc3339(if w.samples > 0 { w.last_sample } else { now }),
+            "samples": w.samples,
+            "sample_seconds": sample_seconds(settings.interval_hours),
+        },
+        "load": {
+            "cpu_percent": stat_json(&w.cpu),
+            "memory_percent": stat_json(&w.memory),
+            "load_1m": stat_json(&w.load),
+            "temperature_c": stat_json(&w.temperature),
+            "disk_percent": round1(w.disk_percent),
+        },
+        "throttling": f.throttling,
+        "sdrs": sdrs,
+        "apps": apps,
+        "messages_per_minute": stat_json(&w.messages),
+        "modes": modes,
+    })
+}
+
+async fn facts(state: &AppState) -> Facts {
+    let config = state.config.read_config().await.ok();
+    let known_apps = known_app_ids().await;
+    let mut versions = BTreeMap::new();
+    if let Some(c) = &config {
+        for id in crate::handlers::apps::recorded_app_ids(c) {
+            if let Some((image, _)) = crate::handlers::apps::recorded_app_image(c, &id) {
+                let tag = crate::auto_update::image_tag(&image).unwrap_or_else(|| "digest".into());
+                if is_word(&tag, 40) {
+                    versions.insert(id, tag);
+                }
+            }
+        }
+    }
+    for id in SYSTEM_APPS {
+        versions.insert(id.to_string(), env!("CARGO_PKG_VERSION").to_string());
+    }
+    let stats = state.system.get_stats().ok();
+    Facts {
+        info: state.system.get_info().ok(),
+        memory_total: stats.as_ref().map(|s| s.memory_total).unwrap_or(0),
+        disk_total: stats.as_ref().map(|s| s.disk_total).unwrap_or(0),
+        cpu_max_mhz: cpu_max_mhz(),
+        throttling: throttling(),
+        sdrs: state.hardware.list_sdr_devices().unwrap_or_default(),
+        versions,
+        known_apps,
+    }
+}
+
+async fn current_report(state: &AppState, settings: &ProfilingSettings) -> Value {
+    let mut window = runtime().window.clone();
+    if window.samples == 0 {
+        // Nothing collected yet: show what one sample looks like.
+        window.add(&collect(state).await);
+    }
+    build_report(settings, &window, &facts(state).await, now())
+}
+
+// ── Sending ────────────────────────────────────────────────────────────────
+
+fn report_url() -> String {
+    format!("{}{REPORT_PATH}", crate::airframes::api_base())
+}
+
+async fn send(state: &AppState, mut settings: ProfilingSettings) -> LastResult {
+    let window = runtime().window.clone();
+    let body = build_report(&settings, &window, &facts(state).await, now());
+    let mut req = crate::airframes::http().post(report_url()).json(&body);
+    if settings.attach_device {
+        if let Some(token) = crate::netinstall::device_token().await {
+            req = req.bearer_auth(token);
+        }
+    }
+    let at = rfc3339(now());
+    let result = match req.send().await {
+        Ok(r) if r.status().is_success() => LastResult {
+            at: at.clone(),
+            ok: true,
+            status: Some(r.status().as_u16()),
+            error: None,
+        },
+        Ok(r) => {
+            let status = r.status().as_u16();
+            let text = r.text().await.unwrap_or_default();
+            let msg = serde_json::from_str::<Value>(&text)
+                .ok()
+                .and_then(|v| v.get("message").and_then(|m| m.as_str()).map(String::from))
+                .unwrap_or_else(|| format!("HTTP {status}"));
+            LastResult {
+                at: at.clone(),
+                ok: false,
+                status: Some(status),
+                error: Some(clip(&msg, 200)),
+            }
+        }
+        Err(e) => LastResult {
+            at: at.clone(),
+            ok: false,
+            status: None,
+            error: Some(if e.is_timeout() {
+                "The profiling service did not answer in time".into()
+            } else {
+                "The profiling service could not be reached".into()
+            }),
+        },
+    };
+    {
+        let mut rt = runtime();
+        if result.ok {
+            rt.window = Window::default();
+            rt.retry_at = None;
+        } else {
+            rt.retry_at = Some(now() + RETRY_SECS);
+        }
+        rt.last_result = Some(result.clone());
+    }
+    if result.ok {
+        settings.last_sent_at = Some(at);
+        if let Err(e) = save_settings(state, &settings).await {
+            tracing::warn!("Profiling: could not save the send time: {e}");
+        }
+        tracing::info!("Profiling: report sent ({} samples)", window.samples);
+    } else {
+        tracing::warn!("Profiling: report not sent: {:?}", result.error);
+    }
+    result
+}
+
+/// When the next report is due (Unix seconds).
+pub fn next_due(settings: &ProfilingSettings) -> Option<i64> {
+    if !settings.enabled {
+        return None;
+    }
+    let interval = settings.interval_hours as i64 * 3600;
+    match parse_time(&settings.last_sent_at) {
+        Some(last) => Some(last + interval),
+        None => parse_time(&settings.enabled_at)
+            .map(|on| on + interval.min(FIRST_REPORT_SECS)),
+    }
+}
+
+/// Samples in the background and sends reports when due.
+pub fn spawn(state: AppState) {
+    tokio::spawn(async move {
+        loop {
+            tokio::time::sleep(TICK).await;
+            let Ok(settings) = load_settings(&state).await else {
+                continue;
+            };
+            if !settings.enabled {
+                continue;
+            }
+            let t = now();
+            let last = runtime().window.last_sample;
+            if t - last >= sample_seconds(settings.interval_hours) - 5 {
+                let sample = collect(&state).await;
+                runtime().window.add(&sample);
+            }
+            let (samples, retry_at) = {
+                let rt = runtime();
+                (rt.window.samples, rt.retry_at)
+            };
+            let due = next_due(&settings).is_some_and(|d| t >= d);
+            if due && samples >= MIN_SAMPLES && retry_at.is_none_or(|r| t >= r) {
+                send(&state, settings).await;
+            }
+        }
+    });
+}
+
+// ── Routes ─────────────────────────────────────────────────────────────────
+
+#[derive(Serialize)]
+pub struct ProfilingStatus {
+    #[serde(flatten)]
+    pub settings: ProfilingSettings,
+    pub intervals: Vec<u32>,
+    /// Where reports go.
+    pub endpoint: String,
+    /// A device token exists (the device is linked to an account).
+    pub linked: bool,
+    pub collecting_since: Option<String>,
+    pub samples: u32,
+    pub sample_seconds: i64,
+    pub next_report_at: Option<String>,
+    pub last_result: Option<LastResult>,
+}
+
+async fn status_of(state: &AppState) -> Result<ProfilingStatus, AppError> {
+    let settings = load_settings(state).await?;
+    let (started, samples, last_result, retry_at) = {
+        let rt = runtime();
+        (rt.window.started, rt.window.samples, rt.last_result.clone(), rt.retry_at)
+    };
+    let next = next_due(&settings).map(|d| d.max(retry_at.unwrap_or(0)).max(now()));
+    Ok(ProfilingStatus {
+        sample_seconds: sample_seconds(settings.interval_hours),
+        next_report_at: next.map(rfc3339),
+        settings,
+        intervals: INTERVALS.to_vec(),
+        endpoint: report_url(),
+        linked: crate::netinstall::device_token().await.is_some(),
+        collecting_since: started.map(rfc3339),
+        samples,
+        last_result,
+    })
+}
+
+pub async fn get_status(State(state): State<AppState>) -> Result<Json<ProfilingStatus>, AppError> {
+    Ok(Json(status_of(&state).await?))
+}
+
+#[derive(Deserialize)]
+pub struct UpdateRequest {
+    pub enabled: Option<bool>,
+    pub interval_hours: Option<u32>,
+    pub attach_device: Option<bool>,
+}
+
+pub async fn put_settings(
+    State(state): State<AppState>,
+    Json(req): Json<UpdateRequest>,
+) -> Result<Json<ProfilingStatus>, AppError> {
+    let mut s = load_settings(&state).await?;
+    if let Some(h) = req.interval_hours {
+        if !INTERVALS.contains(&h) {
+            return Err(AppError::BadRequest(format!(
+                "interval_hours must be one of {INTERVALS:?}"
+            )));
+        }
+        s.interval_hours = h;
+    }
+    if let Some(a) = req.attach_device {
+        s.attach_device = a;
+    }
+    match req.enabled {
+        Some(true) if !s.enabled => {
+            s.enabled = true;
+            s.enabled_at = Some(rfc3339(now()));
+            s.last_sent_at = None;
+            if s.profile_id.is_none() {
+                s.profile_id = Some(uuid::Uuid::new_v4().to_string());
+            }
+            *runtime() = Runtime::default();
+        }
+        Some(false) if s.enabled => {
+            // Stop at once and drop what was collected; the profile id stays
+            // so the reports already sent can still be deleted.
+            s.enabled = false;
+            s.enabled_at = None;
+            *runtime() = Runtime::default();
+        }
+        _ => {}
+    }
+    save_settings(&state, &s).await?;
+    Ok(Json(status_of(&state).await?))
+}
+
+pub async fn get_preview(State(state): State<AppState>) -> Result<Json<Value>, AppError> {
+    let mut settings = load_settings(&state).await?;
+    if settings.profile_id.is_none() {
+        // Shown as it would be sent; a real id is made when turned on.
+        settings.profile_id = Some("00000000-0000-4000-8000-000000000000".into());
+    }
+    Ok(Json(current_report(&state, &settings).await))
+}
+
+pub async fn send_now(State(state): State<AppState>) -> Result<Json<Value>, AppError> {
+    let settings = load_settings(&state).await?;
+    if !settings.enabled {
+        return Err(AppError::BadRequest("Hardware profiling is off".into()));
+    }
+    if runtime().window.samples == 0 {
+        let sample = collect(&state).await;
+        runtime().window.add(&sample);
+    }
+    let result = send(&state, settings).await;
+    Ok(Json(json!({ "result": result, "status": status_of(&state).await? })))
+}
+
+/// Delete the reports sent with this profile id and start a new one.
+pub async fn forget(State(state): State<AppState>) -> Result<Json<Value>, AppError> {
+    let mut s = load_settings(&state).await?;
+    let mut deleted: Option<u64> = None;
+    if let Some(id) = &s.profile_id {
+        let resp = crate::airframes::http()
+            .delete(format!(
+                "{}/hardware-profiles/{id}",
+                crate::airframes::api_base()
+            ))
+            .send()
+            .await
+            .map_err(|_| AppError::Internal("The profiling service could not be reached".into()))?;
+        if !resp.status().is_success() {
+            return Err(AppError::Internal(format!(
+                "The profiling service answered HTTP {}",
+                resp.status().as_u16()
+            )));
+        }
+        deleted = resp
+            .json::<Value>()
+            .await
+            .ok()
+            .and_then(|v| v.get("deleted").and_then(|d| d.as_u64()));
+    }
+    s.profile_id = s.enabled.then(|| uuid::Uuid::new_v4().to_string());
+    s.last_sent_at = None;
+    if s.enabled {
+        s.enabled_at = Some(rfc3339(now()));
+    }
+    *runtime() = Runtime::default();
+    save_settings(&state, &s).await?;
+    Ok(Json(json!({ "deleted": deleted.unwrap_or(0), "status": status_of(&state).await? })))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::domain::{SdrDevice, SdrType, SystemInfo};
+
+    fn info() -> SystemInfo {
+        SystemInfo {
+            hostname: "kitchen-pi".into(),
+            device_id: "d-123".into(),
+            os: "Debian GNU/Linux 13 (trixie)".into(),
+            os_codename: "trixie".into(),
+            architecture: "aarch64".into(),
+            kernel: "6.12.20".into(),
+            uptime: 7200,
+            model: "Raspberry Pi 4 Model B Rev 1.4".into(),
+            cpu_model: "Cortex-A72".into(),
+            cpu_cores: 4,
+            airwaves_version: "1.0.47".into(),
+            airwaves_codename: "".into(),
+            airwaves_build_date: "".into(),
+            airwaves_board: "rpi4b".into(),
+        }
+    }
+
+    fn sdr(serial: &str, app: Option<&str>) -> SdrDevice {
+        SdrDevice {
+            id: format!("0bda:2838-{serial}"),
+            name: "RTL-SDR Blog V4".into(),
+            device_type: SdrType::RtlSdr,
+            vendor_id: 0x0bda,
+            product_id: 0x2838,
+            serial: Some(serial.into()),
+            status: "in_use".into(),
+            assigned_to: app.map(String::from),
+            configured_name: Some("Roof antenna".into()),
+            configured_serial: Some(serial.into()),
+        }
+    }
+
+    fn facts() -> Facts {
+        Facts {
+            info: Some(info()),
+            memory_total: 4 * 1024 * 1024 * 1024,
+            disk_total: 32_000_000_000,
+            cpu_max_mhz: Some(1800),
+            throttling: throttle_flags("0x50000"),
+            sdrs: vec![sdr("00000101", Some("xng")), sdr("00000102", Some("my-secret-app"))],
+            versions: [("xng".to_string(), "0.30.0".to_string())].into(),
+            known_apps: vec!["xng".into(), "manager".into()],
+        }
+    }
+
+    fn sample(at: i64, cpu: f32) -> Sample {
+        Sample {
+            at,
+            cpu_percent: cpu,
+            memory_percent: 40.0,
+            load_1m: 1.0,
+            temperature_c: Some(55.0),
+            disk_percent: 20.0,
+            apps: vec![("xng".into(), cpu / 2.0, 120.0)],
+            messages_per_minute: 30.0,
+            messages_by_decoder: [("xng".to_string(), 30.0)].into(),
+            messages_by_type: [("acars".to_string(), 20.0), ("vdl2".to_string(), 10.0)].into(),
+        }
+    }
+
+    fn settings() -> ProfilingSettings {
+        ProfilingSettings {
+            enabled: true,
+            profile_id: Some("6f1c2b8e-0000-4000-8000-000000000001".into()),
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn stats_are_avg_p95_and_max() {
+        let mut s = Series::default();
+        for v in 1..=100 {
+            s.push(v as f32);
+        }
+        assert_eq!(s.stat(), Some(Stat { avg: 50.5, p95: 95.0, max: 100.0 }));
+        assert_eq!(Series::default().stat(), None);
+    }
+
+    #[test]
+    fn long_series_are_thinned_not_cut() {
+        let mut s = Series::default();
+        for v in 0..(MAX_SAMPLES * 3) {
+            s.push(v as f32);
+        }
+        assert!(s.0.len() <= MAX_SAMPLES);
+        assert_eq!(s.0[0], 0.0);
+        assert_eq!(s.stat().unwrap().max, (MAX_SAMPLES * 3 - 1) as f64);
+    }
+
+    #[test]
+    fn report_has_the_load_apps_and_sdrs() {
+        let mut w = Window::default();
+        w.add(&sample(1_800_000_000, 20.0));
+        w.add(&sample(1_800_000_120, 40.0));
+        let r = build_report(&settings(), &w, &facts(), 1_800_000_200);
+        assert_eq!(r["schema"], 1);
+        assert_eq!(r["board"], "rpi4b");
+        assert_eq!(r["cpu"]["cores"], 4);
+        assert_eq!(r["cpu"]["max_mhz"], 1800);
+        assert_eq!(r["memory_total_mb"], 4096);
+        assert_eq!(r["load"]["cpu_percent"]["avg"], 30.0);
+        assert_eq!(r["load"]["cpu_percent"]["max"], 40.0);
+        assert_eq!(r["period"]["samples"], 2);
+        assert_eq!(r["apps"][0]["id"], "xng");
+        assert_eq!(r["apps"][0]["version"], "0.30.0");
+        assert_eq!(r["apps"][0]["running_percent"], 100.0);
+        assert_eq!(r["apps"][0]["messages_per_minute"], 30.0);
+        assert_eq!(r["apps"][0]["sdrs"], 1);
+        assert_eq!(r["modes"]["acars"], 20.0);
+        assert_eq!(r["sdrs"][0]["usb_id"], "0bda:2838");
+        assert_eq!(r["sdrs"][0]["app"], "xng");
+        assert_eq!(r["throttling"]["under_voltage"], true);
+        assert_eq!(r["throttling"]["throttled"], true);
+        assert_eq!(r["throttling"]["frequency_capped"], false);
+    }
+
+    #[test]
+    fn report_leaves_out_anything_identifying() {
+        let mut w = Window::default();
+        w.add(&sample(1_800_000_000, 20.0));
+        let body = build_report(&settings(), &w, &facts(), 1_800_000_100).to_string();
+        for secret in ["kitchen-pi", "d-123", "00000101", "00000102", "Roof antenna", "my-secret-app"] {
+            assert!(!body.contains(secret), "report contains {secret}: {body}");
+        }
+    }
+
+    #[test]
+    fn first_report_comes_within_an_hour_then_per_interval() {
+        let mut s = settings();
+        s.enabled_at = Some(rfc3339(1_800_000_000));
+        assert_eq!(next_due(&s), Some(1_800_000_000 + 3600));
+        s.interval_hours = 1;
+        assert_eq!(next_due(&s), Some(1_800_000_000 + 3600));
+        s.interval_hours = 168;
+        s.last_sent_at = Some(rfc3339(1_800_000_000));
+        assert_eq!(next_due(&s), Some(1_800_000_000 + 168 * 3600));
+        s.enabled = false;
+        assert_eq!(next_due(&s), None);
+    }
+
+    #[test]
+    fn sampling_is_one_to_ten_minutes() {
+        assert_eq!(sample_seconds(1), 60);
+        assert_eq!(sample_seconds(24), 120);
+        assert_eq!(sample_seconds(168), 600);
+    }
+
+    #[test]
+    fn unknown_intervals_fall_back_to_daily() {
+        let mut c: crate::domain::AirwavesConfig = serde_json::from_value(json!({
+            "version": 1,
+            "device": { "id": "x", "name": "x", "hostname": "x" },
+            "station": { "latitude": 0.0, "longitude": 0.0, "altitude_m": 0, "operator": "" },
+            "network": { "mode": "dhcp" },
+            "services": { "gateway": { "enabled": true }, "manager": { "enabled": true } },
+        }))
+        .unwrap();
+        assert_eq!(settings_from_config(&c), ProfilingSettings::default());
+        c.preferences = json!({ "hardware_profiling": { "enabled": true, "interval_hours": 5 } });
+        let s = settings_from_config(&c);
+        assert!(s.enabled);
+        assert_eq!(s.interval_hours, DEFAULT_INTERVAL_HOURS);
+    }
+}

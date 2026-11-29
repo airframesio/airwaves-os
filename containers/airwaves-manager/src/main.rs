@@ -20,6 +20,7 @@ mod handlers;
 mod message_stats;
 mod netinstall;
 mod ports;
+mod profiling;
 mod sdr;
 mod xng;
 mod xng_live;
@@ -132,6 +133,14 @@ fn api_router(state: AppState) -> Router {
         .route("/api/v1/backups/restore/cloud/{id}", axum::routing::post(handlers::backups::restore_cloud))
         .route("/api/v1/backups/restore/apply", axum::routing::post(handlers::backups::apply_restore))
         .route("/api/v1/backups/restore", axum::routing::delete(handlers::backups::discard_restore))
+        // Opt-in hardware profiling (docs/PROFILING.md)
+        .route(
+            "/api/v1/profiling",
+            axum::routing::get(profiling::get_status).put(profiling::put_settings),
+        )
+        .route("/api/v1/profiling/preview", axum::routing::get(profiling::get_preview))
+        .route("/api/v1/profiling/send", axum::routing::post(profiling::send_now))
+        .route("/api/v1/profiling/forget", axum::routing::post(profiling::forget))
         .route("/api/v1/feeds", axum::routing::get(handlers::feeds::list_feeds))
         .route("/api/v1/feeds", axum::routing::post(handlers::feeds::upsert_feed))
         .route("/api/v1/feeds/{id}", axum::routing::delete(handlers::feeds::delete_feed))
@@ -199,6 +208,8 @@ async fn main() -> anyhow::Result<()> {
     // station; then the device heartbeat (docs/NETBOOT.md).
     netinstall::spawn(state.clone());
     handlers::backups::spawn_scheduler(state.clone());
+    // Opt-in hardware profiling: does nothing until the owner turns it on.
+    profiling::spawn(state.clone());
 
     // Spawn message forwarding service
     forwarding::spawn_forwarding_service(
