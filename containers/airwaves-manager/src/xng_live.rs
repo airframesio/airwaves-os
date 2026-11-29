@@ -68,7 +68,10 @@ pub fn spawn(
     events_tx: broadcast::Sender<Event>,
 ) {
     tokio::spawn(async move {
-        let client = match reqwest::Client::builder().timeout(Duration::from_secs(4)).build() {
+        let client = match reqwest::Client::builder()
+            .timeout(Duration::from_secs(4))
+            .build()
+        {
             Ok(c) => c,
             Err(e) => {
                 tracing::error!("xng follower disabled: {e}");
@@ -117,11 +120,17 @@ async fn poll(
     let started = state["started"].as_u64();
     if f.started.is_some() && started != f.started {
         tracing::info!("xng follower: xng restarted");
-        *f = Follower { legacy: f.legacy, ..Follower::default() };
+        *f = Follower {
+            legacy: f.legacy,
+            ..Follower::default()
+        };
     }
     let first = f.started.is_none();
     if first {
-        tracing::info!("xng follower: following xng {}", state["version"].as_str().unwrap_or("?"));
+        tracing::info!(
+            "xng follower: following xng {}",
+            state["version"].as_str().unwrap_or("?")
+        );
     }
     f.started = started;
 
@@ -156,7 +165,9 @@ async fn poll(
                 v["messages"].as_array().cloned().unwrap_or_default()
             }
             _ => {
-                tracing::info!("xng follower: this xng has no message cursor; reading the state log");
+                tracing::info!(
+                    "xng follower: this xng has no message cursor; reading the state log"
+                );
                 f.legacy = true;
                 let full = get_json(client, "/api/state").await?;
                 legacy_entries(&full, f, true)
@@ -211,13 +222,19 @@ fn legacy_entries(state: &Value, f: &Follower, first: bool) -> Vec<Value> {
         list.drain(..skip);
         list
     } else {
-        list.into_iter().filter(|e| e["id"].as_u64().is_some_and(|id| id > f.last_id)).collect()
+        list.into_iter()
+            .filter(|e| e["id"].as_u64().is_some_and(|id| id > f.last_id))
+            .collect()
     }
 }
 
 fn totals_of(v: &Value) -> BTreeMap<String, u64> {
     v.as_object()
-        .map(|o| o.iter().filter_map(|(k, v)| Some((k.clone(), v.as_u64()?))).collect())
+        .map(|o| {
+            o.iter()
+                .filter_map(|(k, v)| Some((k.clone(), v.as_u64()?)))
+                .collect()
+        })
         .unwrap_or_default()
 }
 
@@ -225,11 +242,17 @@ fn totals_of(v: &Value) -> BTreeMap<String, u64> {
 fn to_decoded(e: &Value, started: u64, hostname: &str) -> Option<DecodedMessage> {
     let id = e["id"].as_u64()?;
     let mode = e["mode"].as_str().unwrap_or("unknown").to_ascii_lowercase();
-    let frequency = e["freq"].as_f64().filter(|hz| *hz > 0.0).map(|hz| format!("{:.3} MHz", hz / 1e6));
+    let frequency = e["freq"]
+        .as_f64()
+        .filter(|hz| *hz > 0.0)
+        .map(|hz| format!("{:.3} MHz", hz / 1e6));
     let signal_level = e.pointer("/detail/signal/rssi_db").and_then(Value::as_f64);
     Some(DecodedMessage {
         id: format!("xng-{started}-{id}"),
-        timestamp: e["t"].as_str().map(str::to_string).unwrap_or_else(|| chrono::Utc::now().to_rfc3339()),
+        timestamp: e["t"]
+            .as_str()
+            .map(str::to_string)
+            .unwrap_or_else(|| chrono::Utc::now().to_rfc3339()),
         source_node: hostname.to_string(),
         decoder: "xng".to_string(),
         message_type: mode,
@@ -241,19 +264,27 @@ fn to_decoded(e: &Value, started: u64, hostname: &str) -> Option<DecodedMessage>
 }
 
 fn num(v: &Value) -> Option<f64> {
-    v.as_f64().or_else(|| v.as_str().and_then(|s| s.trim().parse().ok()))
+    v.as_f64()
+        .or_else(|| v.as_str().and_then(|s| s.trim().parse().ok()))
 }
 
 fn text(v: &Value) -> Option<String> {
-    v.as_str().map(str::trim).filter(|s| !s.is_empty()).map(str::to_string)
+    v.as_str()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string)
 }
 
 fn aircraft_vehicle(a: &Value) -> Option<Vehicle> {
     let lat = num(&a["lat"])?;
     let lon = num(&a["lon"])?;
-    let id = text(&a["icao"]).map(|s| s.to_lowercase()).or_else(|| text(&a["id"]))?;
+    let id = text(&a["icao"])
+        .map(|s| s.to_lowercase())
+        .or_else(|| text(&a["id"]))?;
     Some(Vehicle {
-        callsign: text(&a["flight"]).or_else(|| text(&a["reg"])).unwrap_or_else(|| id.to_uppercase()),
+        callsign: text(&a["flight"])
+            .or_else(|| text(&a["reg"]))
+            .unwrap_or_else(|| id.to_uppercase()),
         id,
         vehicle_type: "aircraft".to_string(),
         lat,
@@ -274,7 +305,10 @@ fn aircraft_vehicle(a: &Value) -> Option<Vehicle> {
 fn vessel_vehicle(v: &Value) -> Option<Vehicle> {
     let lat = num(&v["lat"])?;
     let lon = num(&v["lon"])?;
-    let mmsi = v["mmsi"].as_u64().map(|n| format!("{n:09}")).or_else(|| text(&v["mmsi"]))?;
+    let mmsi = v["mmsi"]
+        .as_u64()
+        .map(|n| format!("{n:09}"))
+        .or_else(|| text(&v["mmsi"]))?;
     Some(Vehicle {
         callsign: text(&v["name"]).unwrap_or_else(|| mmsi.clone()),
         id: mmsi.clone(),
@@ -325,7 +359,9 @@ mod tests {
         // ACARS-only aircraft have no position and stay off the map.
         assert!(aircraft_vehicle(&json!({ "id": "N123AB", "reg": "N123AB" })).is_none());
         // On the ground.
-        let g = aircraft_vehicle(&json!({ "icao": "ABC123", "lat": 1.0, "lon": 2.0, "alt": "ground" })).unwrap();
+        let g =
+            aircraft_vehicle(&json!({ "icao": "ABC123", "lat": 1.0, "lon": 2.0, "alt": "ground" }))
+                .unwrap();
         assert_eq!(g.altitude, 0.0);
 
         let s = json!({ "mmsi": 366998410u64, "name": "BAY TRADER", "lat": 37.8, "lon": -122.4, "sog": 12.1, "cog": 360.0, "shiptype": 70, "length": 180 });
@@ -339,10 +375,19 @@ mod tests {
     #[test]
     fn legacy_log_is_reversed_and_filtered() {
         let state = json!({ "messages": [ { "id": 3 }, { "id": 2 }, { "id": 1 } ] });
-        let f = Follower { last_id: 1, ..Follower::default() };
-        let ids: Vec<u64> = legacy_entries(&state, &f, false).iter().map(|e| e["id"].as_u64().unwrap()).collect();
+        let f = Follower {
+            last_id: 1,
+            ..Follower::default()
+        };
+        let ids: Vec<u64> = legacy_entries(&state, &f, false)
+            .iter()
+            .map(|e| e["id"].as_u64().unwrap())
+            .collect();
         assert_eq!(ids, vec![2, 3]);
-        let ids: Vec<u64> = legacy_entries(&state, &Follower::default(), true).iter().map(|e| e["id"].as_u64().unwrap()).collect();
+        let ids: Vec<u64> = legacy_entries(&state, &Follower::default(), true)
+            .iter()
+            .map(|e| e["id"].as_u64().unwrap())
+            .collect();
         assert_eq!(ids, vec![1, 2, 3]);
     }
 }

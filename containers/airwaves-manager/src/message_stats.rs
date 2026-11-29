@@ -34,7 +34,10 @@ pub struct MessageStats {
 }
 
 static STATS: LazyLock<Mutex<MessageStats>> = LazyLock::new(|| {
-    Mutex::new(MessageStats { buckets: VecDeque::new(), started: chrono::Utc::now().timestamp() })
+    Mutex::new(MessageStats {
+        buckets: VecDeque::new(),
+        started: chrono::Utc::now().timestamp(),
+    })
 });
 
 /// Record `count` messages from `decoder` of `message_type`, now.
@@ -43,14 +46,20 @@ pub fn record(decoder: &str, message_type: &str, count: u64) {
         return;
     }
     let now = chrono::Utc::now().timestamp();
-    STATS.lock().unwrap_or_else(|e| e.into_inner()).add(now, decoder, message_type, count);
+    STATS
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .add(now, decoder, message_type, count);
 }
 
 /// The stats as served by the API: `minutes` of history in `bucket_minutes`
 /// buckets, oldest first.
 pub fn snapshot(minutes: i64, bucket_minutes: i64) -> StatsResponse {
     let now = chrono::Utc::now().timestamp();
-    STATS.lock().unwrap_or_else(|e| e.into_inner()).response(now, minutes, bucket_minutes)
+    STATS
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .response(now, minutes, bucket_minutes)
 }
 
 #[derive(Debug, Serialize, Default, PartialEq)]
@@ -100,13 +109,20 @@ impl MessageStats {
     fn add(&mut self, now: i64, decoder: &str, message_type: &str, count: u64) {
         let minute = now.div_euclid(60);
         if self.buckets.back().map(|b| b.minute) != Some(minute) {
-            self.buckets.push_back(Bucket { minute, ..Bucket::default() });
+            self.buckets.push_back(Bucket {
+                minute,
+                ..Bucket::default()
+            });
         }
         let b = self.buckets.back_mut().expect("bucket just pushed");
         b.total += count;
         *b.by_decoder.entry(decoder.to_string()).or_default() += count;
         *b.by_type.entry(message_type.to_string()).or_default() += count;
-        while self.buckets.front().is_some_and(|f| f.minute <= minute - HISTORY_MINUTES) {
+        while self
+            .buckets
+            .front()
+            .is_some_and(|f| f.minute <= minute - HISTORY_MINUTES)
+        {
             self.buckets.pop_front();
         }
     }
@@ -189,7 +205,11 @@ fn scale(c: &Counts, f: f64) -> Rate {
     let r = |v: u64| (v as f64 * f * 10.0).round() / 10.0;
     Rate {
         total: r(c.total),
-        by_decoder: c.by_decoder.iter().map(|(k, v)| (k.clone(), r(*v))).collect(),
+        by_decoder: c
+            .by_decoder
+            .iter()
+            .map(|(k, v)| (k.clone(), r(*v)))
+            .collect(),
         by_type: c.by_type.iter().map(|(k, v)| (k.clone(), r(*v))).collect(),
     }
 }
@@ -201,7 +221,10 @@ mod tests {
     const T0: i64 = 1_800_000_000; // a minute boundary (divisible by 60)
 
     fn stats() -> MessageStats {
-        MessageStats { buckets: VecDeque::new(), started: T0 - 3600 }
+        MessageStats {
+            buckets: VecDeque::new(),
+            started: T0 - 3600,
+        }
     }
 
     #[test]
@@ -244,7 +267,10 @@ mod tests {
 
     #[test]
     fn rate_right_after_start_uses_the_running_minute() {
-        let mut s = MessageStats { buckets: VecDeque::new(), started: T0 };
+        let mut s = MessageStats {
+            buckets: VecDeque::new(),
+            started: T0,
+        };
         s.add(T0 + 20, "xng", "ais", 10);
         let r = s.response(T0 + 30, 60, 15);
         // 10 messages in 30 s = 20 per minute.
