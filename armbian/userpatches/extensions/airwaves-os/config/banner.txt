@@ -1,5 +1,3 @@
-\Zb\Z0░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░\Zn
-\Zb\Z0░░░\Zn\Zb\Z3█▀█\Zn\Zb\Z0░\Zn\Zb\Z3▀█▀\Zn\Zb\Z0░\Zn\Zb\Z3█▀▄\Zn\Zb\Z0░\Zn\Zb\Z3█\Zn\Zb\Z0░\Zn\Zb\Z3█\Zn\Zb\Z0░\Zn\Zb\Z3█▀█\Zn\Zb\Z0░\Zn\Zb\Z3█\Zn\Zb\Z0░\Zn\Zb\Z3█\Zn\Zb\Z0░\Zn\Zb\Z3█▀▀\Zn\Zb\Z0░\Zn\Zb\Z3█▀▀\Zn\Zb\Z0░░░░\Zn\Zb\Z3█▀█\Zn\Zb\Z0░\Zn\Zb\Z3█▀▀\Zn\Zb\Z0░░░\Zn
-\Zb\Z0░░░\Zn\Z3█▀█\Zn\Zb\Z0░░\Zn\Z3█\Zn\Zb\Z0░░\Zn\Z3█▀▄\Zn\Zb\Z0░\Zn\Z3█▄█\Zn\Zb\Z0░\Zn\Z3█▀█\Zn\Zb\Z0░\Zn\Z3█\Zn\Zb\Z0░\Zn\Z3█\Zn\Zb\Z0░\Zn\Z3█▀▀\Zn\Zb\Z0░\Zn\Z3▀▀█\Zn\Zb\Z0░░░░\Zn\Z3█\Zn\Zb\Z0░\Zn\Z3█\Zn\Zb\Z0░\Zn\Z3▀▀█\Zn\Zb\Z0░░░\Zn
-\Zb\Z0░░░\Zn\Z3▀\Zn\Zb\Z0░\Zn\Z3▀\Zn\Zb\Z0░\Zn\Z3▀▀▀\Zn\Zb\Z0░\Zn\Z3▀\Zn\Zb\Z0░\Zn\Z3▀\Zn\Zb\Z0░\Zn\Z3▀\Zn\Zb\Z0░\Zn\Z3▀\Zn\Zb\Z0░\Zn\Z3▀\Zn\Zb\Z0░\Zn\Z3▀\Zn\Zb\Z0░░\Zn\Z3▀\Zn\Zb\Z0░░\Zn\Z3▀▀▀\Zn\Zb\Z0░\Zn\Z3▀▀▀\Zn\Zb\Z0░░░░\Zn\Z3▀▀▀\Zn\Zb\Z0░\Zn\Z3▀▀▀\Zn\Zb\Z0░░░\Zn
-\Zb\Z0░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░\Zn
+\Z3 ▄▀ ▄▀   ▀▄ ▀▄ \Zn   \Zb\Z7A I R W A V E S\Zn  \Zb\Z3O S\Zn
+\Z3▐  ▐   \Zn\Zb\Z3●\Zn\Z3   ▌  ▌\Zn   \Zb\Z0────────────────────\Zn
+\Z3 ▀▄ ▀▄   ▄▀ ▄▀ \Zn   \Z6Radio software that just works\Zn
