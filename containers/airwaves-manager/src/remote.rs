@@ -71,16 +71,18 @@ pub async fn load_settings() -> Settings {
     }
 }
 
+/// Serializes saves, so two writers never share or truncate a temporary file.
+static SAVE: Mutex<()> = Mutex::const_new(());
+
 async fn save_settings(s: &Settings) -> Result<(), AppError> {
+    let _guard = SAVE.lock().await;
     let path = settings_path();
     if let Some(dir) = path.parent() {
         tokio::fs::create_dir_all(dir)
             .await
             .map_err(|e| AppError::Internal(format!("create {}: {e}", dir.display())))?;
     }
-    // A unique temporary file per save, so two saves never share one.
-    let nonce = chrono::Utc::now().timestamp_nanos_opt().unwrap_or_default();
-    let tmp = path.with_extension(format!("json.{}.{nonce}.tmp", std::process::id()));
+    let tmp = path.with_extension(format!("json.{}.tmp", std::process::id()));
     tokio::fs::write(&tmp, serde_json::to_vec_pretty(s)?)
         .await
         .map_err(|e| AppError::Internal(format!("write {}: {e}", tmp.display())))?;
@@ -407,8 +409,11 @@ async fn connect_once(state: &AppState, token: &str) -> Outcome {
                         match frame.get("t").and_then(Value::as_str) {
                             Some("req") => {
                                 let Ok(req) = serde_json::from_value::<ReqFrame>(frame) else { continue };
-                                // Re-read the switch for every request: nothing runs once it is off.
-                                if !load_settings().await.enabled {
+                                // Re-read the switch and the link for every request: nothing runs
+                                // once remote control is off or the device is unlinked.
+                                let still = load_settings().await.enabled
+                                    && crate::netinstall::device_token().await.as_deref() == Some(token);
+                                if !still {
                                     let _ = sink.send(Message::Close(None)).await;
                                     return Outcome::Idle;
                                 }
@@ -502,9 +507,9 @@ async fn handle(
     })
     .await;
 
-    // `None`: the request went out but no answer came back, so the change
-    // may have happened. It is logged with status 0 (unknown).
-    let answer: Option<(u16, String, Vec<u8>)> = match builder.send().await {
+    // The manager's status (0 when the request went out but no answer came
+    // back, so the change may have happened) and what to send to the relay.
+    let (status, reply): (u16, Result<(String, Vec<u8>), &str>) = match builder.send().await {
         Ok(r) => {
             let status = r.status().as_u16();
             let ct = r
@@ -516,28 +521,25 @@ async fn handle(
             // Stop reading as soon as the answer is too large to relay.
             let mut r = r;
             let mut body = Vec::new();
-            let mut complete = true;
             loop {
                 match r.chunk().await {
                     Ok(Some(chunk)) => {
                         if body.len() + chunk.len() > MAX_BODY {
-                            return error(502, "The answer is too large to send remotely");
+                            // The manager answered; only the relay cannot carry it.
+                            break (status, Err("The answer is too large to send remotely"));
                         }
                         body.extend_from_slice(&chunk);
                     }
-                    Ok(None) => break,
-                    Err(_) => {
-                        complete = false;
-                        break;
-                    }
+                    Ok(None) => break (status, Ok((ct, body))),
+                    // A broken answer leaves the outcome unknown.
+                    Err(_) => break (0, Err("The manager did not answer")),
                 }
             }
-            complete.then_some((status, ct, body))
         }
+        // Nothing ran, so nothing is logged.
         Err(e) if e.is_connect() => return error(502, "The manager did not answer"),
-        Err(_) => None,
+        Err(_) => (0, Err("The manager did not answer")),
     };
-    let status = answer.as_ref().map_or(0, |a| a.0);
 
     if method != "GET" {
         let action = RecentAction {
@@ -568,15 +570,48 @@ async fn handle(
         method,
         path: req.path.clone(),
     });
-    match answer {
-        Some((status, content_type, bytes)) => respond(status, &content_type, &bytes),
-        None => error(502, "The manager did not answer"),
+    match reply {
+        Ok((content_type, bytes)) => respond(status, &content_type, &bytes),
+        Err(message) => error(502, message),
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// An answer too large to relay is refused, but the change is still logged.
+    #[tokio::test]
+    async fn logs_a_change_whose_answer_is_too_large() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        tokio::spawn(async move {
+            let (mut sock, _) = listener.accept().await.unwrap();
+            let mut buf = [0u8; 4096];
+            let _ = sock.read(&mut buf).await;
+            let body = vec![b'x'; MAX_BODY + 1];
+            let head = format!(
+                "HTTP/1.1 200 OK\r\ncontent-type: text/plain\r\ncontent-length: {}\r\nconnection: close\r\n\r\n",
+                body.len()
+            );
+            let _ = sock.write_all(head.as_bytes()).await;
+            let _ = sock.write_all(&body).await;
+        });
+        std::env::set_var("AIRWAVES_MANAGER_URL", format!("http://{addr}"));
+        let (events, _rx) = tokio::sync::broadcast::channel(4);
+        let req: ReqFrame = serde_json::from_value(json!({
+            "id": "r1",
+            "method": "POST",
+            "path": "/api/v1/backups/run",
+            "actor": { "username": "alice", "client": "web" },
+        }))
+        .unwrap();
+        let res = handle(&reqwest::Client::new(), req, &events).await;
+        assert_eq!(res["status"], 502);
+        let logged = with_status(|s| s.recent.front().map(|a| (a.path.clone(), a.status))).await;
+        assert_eq!(logged, Some(("/api/v1/backups/run".to_string(), 200)));
+    }
 
     #[test]
     fn relay_url_follows_the_api_base() {
