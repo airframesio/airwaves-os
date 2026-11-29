@@ -21,8 +21,11 @@ reads `GET /devices/self` (device name, the owner's plan and what it allows,
 the account's stations) through `GET /api/v1/airframes/device`.
 
 Signing out calls `DELETE /devices/self` and removes `device.json`, which stops
-every call to Airframes. Removing the device on the web or in Desktop has the
-same effect: the next heartbeat is refused and the manager stops sending.
+every call to Airframes. Removing the device on the web or in Desktop revokes
+the token: the next heartbeat is refused and heartbeats stop. The token stays
+in `device.json` until sign-out, so opening the account page still asks
+`GET /devices/self` and shows the device as removed. Signing in again replaces
+a revoked token.
 
 What a plan allows (`entitlements`) decides which paid features the control
 app offers: cloud backups, remote control, analytics history and alerts.

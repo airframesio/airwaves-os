@@ -116,14 +116,24 @@ async fn read_json<T: for<'de> Deserialize<'de>>(path: &PathBuf) -> Option<T> {
 
 async fn write_private(path: &PathBuf, value: &impl Serialize) -> Result<(), AppError> {
     let tmp = path.with_extension("json.tmp");
-    tokio::fs::write(&tmp, serde_json::to_vec_pretty(value)?)
-        .await
-        .map_err(|e| AppError::Internal(format!("write {}: {e}", tmp.display())))?;
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        let _ = tokio::fs::set_permissions(&tmp, std::fs::Permissions::from_mode(0o600)).await;
+    let data = serde_json::to_vec_pretty(value)?;
+    let err = |e: std::io::Error| AppError::Internal(format!("write {}: {e}", tmp.display()));
+    // A leftover temp file would keep its old mode; the new one is created
+    // owner-only, so the token is never readable by others.
+    match tokio::fs::remove_file(&tmp).await {
+        Ok(()) => {}
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+        Err(e) => return Err(err(e)),
     }
+    let mut opts = tokio::fs::OpenOptions::new();
+    opts.write(true).create_new(true);
+    #[cfg(unix)]
+    opts.mode(0o600);
+    let mut file = opts.open(&tmp).await.map_err(err)?;
+    use tokio::io::AsyncWriteExt;
+    file.write_all(&data).await.map_err(err)?;
+    file.sync_all().await.map_err(err)?;
+    drop(file);
     tokio::fs::rename(&tmp, path)
         .await
         .map_err(|e| AppError::Internal(format!("save {}: {e}", path.display())))
