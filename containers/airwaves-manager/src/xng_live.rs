@@ -253,7 +253,10 @@ fn to_decoded(e: &Value, started: u64, hostname: &str) -> Option<DecodedMessage>
         .as_f64()
         .filter(|hz| *hz > 0.0)
         .map(|hz| format!("{:.3} MHz", hz / 1e6));
-    let signal_level = e.pointer("/detail/signal/rssi_db").and_then(Value::as_f64);
+    let signal_level = e
+        .pointer("/detail/signal/rssi_db")
+        .and_then(Value::as_f64)
+        .map(|v| (v * 10.0).round() / 10.0);
     Some(DecodedMessage {
         id: format!("xng-{started}-{id}"),
         timestamp: e["t"]
