@@ -669,12 +669,29 @@ fn take_window(expected: u64) -> Option<Window> {
     (rt.generation == expected).then(|| std::mem::take(&mut rt.window))
 }
 
+/// The settings a send uses: the current ones, as long as profiling is still
+/// on with the profile id the send was scheduled for.
+fn settings_for_send(
+    scheduled: &ProfilingSettings,
+    current: ProfilingSettings,
+) -> Option<ProfilingSettings> {
+    (current.enabled && current.profile_id.is_some() && current.profile_id == scheduled.profile_id)
+        .then_some(current)
+}
+
 /// Send one report. `None` when profiling was turned off or reset after
 /// `generation` and `settings` were read, so nothing is sent.
 async fn send(state: &AppState, generation: u64, settings: ProfilingSettings) -> Option<LastResult> {
     let _sending = SEND_LOCK.lock().await;
-    // Checked again under the send lock: a change that finished while this
-    // send waited has bumped the generation.
+    // Read the settings again under the send lock: a change that finished
+    // while this send waited (turned off, deleted, or "attach to my linked
+    // device" turned off) must apply to it. No change can land after this
+    // until the send is done.
+    let settings = {
+        let _guard = SETTINGS_LOCK.lock().await;
+        let fresh = load_settings(state).await.ok()?;
+        settings_for_send(&settings, fresh)?
+    };
     let window = take_window(generation)?;
     let body = build_report(&settings, &window, &facts(state).await, now());
     let mut req = crate::airframes::http().post(report_url()).json(&body);
@@ -968,6 +985,34 @@ pub async fn forget(State(state): State<AppState>) -> Result<Json<Value>, AppErr
 mod tests {
     use super::*;
     use crate::domain::{SdrDevice, SdrType, SystemInfo};
+
+    #[test]
+    fn a_send_uses_the_settings_current_when_it_starts() {
+        let scheduled = ProfilingSettings {
+            enabled: true,
+            attach_device: true,
+            profile_id: Some("p-1".into()),
+            ..Default::default()
+        };
+        // "Attach to my linked device" turned off while the send waited.
+        let detached = ProfilingSettings {
+            attach_device: false,
+            ..scheduled.clone()
+        };
+        let used = settings_for_send(&scheduled, detached).expect("still on");
+        assert!(!used.attach_device, "the device token must not be sent");
+        // Turned off, or reports deleted (new profile id): nothing is sent.
+        let off = ProfilingSettings {
+            enabled: false,
+            ..scheduled.clone()
+        };
+        assert!(settings_for_send(&scheduled, off).is_none());
+        let forgotten = ProfilingSettings {
+            profile_id: Some("p-2".into()),
+            ..scheduled.clone()
+        };
+        assert!(settings_for_send(&scheduled, forgotten).is_none());
+    }
 
     #[tokio::test]
     async fn turning_off_or_forgetting_waits_for_an_in_flight_send() {
