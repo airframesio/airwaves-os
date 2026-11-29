@@ -146,6 +146,12 @@ struct Series {
     count: u64,
     sum: f64,
     max: Option<f32>,
+    /// One value is kept every `stride` samples, so each kept value stands
+    /// for the same number of samples and the percentile is not weighted
+    /// toward recent values after thinning. 0 means 1.
+    stride: u32,
+    /// Samples since the last kept one.
+    skip: u32,
 }
 
 #[derive(Debug, Serialize, PartialEq, Clone, Copy)]
@@ -168,11 +174,23 @@ impl Series {
         self.count += 1;
         self.sum += v as f64;
         self.max = Some(self.max.map_or(v, |m| m.max(v)));
+        let stride = self.stride.max(1);
+        if self.skip > 0 {
+            self.skip = (self.skip + 1) % stride;
+            return;
+        }
         if self.kept.len() >= MAX_SAMPLES {
-            // Keep every other value for the percentile; it still spans the window.
-            self.kept = self.kept.iter().copied().step_by(2).collect();
+            self.thin();
         }
         self.kept.push(v);
+        self.skip = 1 % self.stride.max(1);
+    }
+
+    /// Keep every other value and double the stride, so the kept values
+    /// still sample the whole window evenly.
+    fn thin(&mut self) {
+        self.kept = self.kept.iter().copied().step_by(2).collect();
+        self.stride = self.stride.max(1) * 2;
     }
 
     /// Append a later series (used to put back a window whose send failed).
@@ -183,9 +201,20 @@ impl Series {
             (Some(a), Some(b)) => Some(a.max(b)),
             (a, b) => a.or(b),
         };
-        self.kept.extend(newer.kept);
+        // Bring both to the same stride before joining them.
+        let mut newer_kept = newer.kept;
+        let mut newer_stride = newer.stride.max(1);
+        while self.stride.max(1) > newer_stride {
+            newer_kept = newer_kept.into_iter().step_by(2).collect();
+            newer_stride *= 2;
+        }
+        while newer_stride > self.stride.max(1) {
+            self.thin();
+        }
+        self.kept.extend(newer_kept);
+        self.skip = newer.skip;
         while self.kept.len() > MAX_SAMPLES {
-            self.kept = self.kept.iter().copied().step_by(2).collect();
+            self.thin();
         }
     }
 
@@ -729,9 +758,15 @@ pub fn spawn(state: AppState) {
     tokio::spawn(async move {
         loop {
             tokio::time::sleep(TICK).await;
-            let generation = runtime().generation;
-            let Ok(settings) = load_settings(&state).await else {
-                continue;
+            // Read the generation and the settings together, so a toggle
+            // cannot land between them.
+            let (generation, settings) = {
+                let _guard = SETTINGS_LOCK.lock().await;
+                let generation = runtime().generation;
+                let Ok(settings) = load_settings(&state).await else {
+                    continue;
+                };
+                (generation, settings)
             };
             if !settings.enabled {
                 continue;
@@ -854,12 +889,15 @@ pub async fn get_preview(State(state): State<AppState>) -> Result<Json<Value>, A
 }
 
 pub async fn send_now(State(state): State<AppState>) -> Result<Json<Value>, AppError> {
-    let settings = load_settings(&state).await?;
+    let guard = SETTINGS_LOCK.lock().await;
+    let generation = runtime().generation;
+    let settings = load_settings(&state).await;
+    drop(guard);
+    let settings = settings?;
     if !settings.enabled {
         return Err(AppError::BadRequest("Hardware profiling is off".into()));
     }
     if runtime().window.samples == 0 {
-        let generation = runtime().generation;
         let sample = collect(&state).await;
         add_sample(generation, &sample);
     }
@@ -1022,6 +1060,28 @@ mod tests {
             peak.push(if i == 1 { 500.0 } else { 1.0 });
         }
         assert_eq!(peak.stat().unwrap().max, 500.0);
+    }
+
+    #[test]
+    fn thinning_does_not_weight_the_percentile_toward_recent_values() {
+        let mut s = Series::default();
+        for _ in 0..MAX_SAMPLES {
+            s.push(0.0);
+        }
+        for _ in 0..40 {
+            s.push(100.0);
+        }
+        // 40 of 1,140 samples are 100: the whole-window p95 is 0.
+        assert_eq!(s.stat().unwrap().p95, 0.0);
+
+        let mut ramp = Series::default();
+        let n = MAX_SAMPLES * 5;
+        for i in 0..n {
+            ramp.push(i as f32);
+        }
+        let p95 = ramp.stat().unwrap().p95;
+        let exact = (n as f64 * 0.95).ceil() - 1.0;
+        assert!((p95 - exact).abs() <= 8.0, "p95 {p95} vs {exact}");
     }
 
     #[test]
