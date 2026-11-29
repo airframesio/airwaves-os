@@ -436,8 +436,13 @@ pub fn config_targets(staged: &Staged) -> Vec<(PathBuf, PathBuf)> {
         .iter()
         .filter_map(|f| f.strip_prefix("config/").map(|rel| (f, rel)))
         .filter(|(_, rel)| {
+            // Only plain relative paths: `config/./remote.json` must not
+            // slip past the skip list.
+            let canonical = rel
+                .split('/')
+                .all(|c| !c.is_empty() && c != "." && c != ".." && !c.contains('\\'));
             let top = rel.split('/').next().unwrap_or("");
-            !CONFIG_SKIP.contains(&top) && !rel.contains("..")
+            canonical && !CONFIG_SKIP.contains(&top)
         })
         .map(|(f, rel)| (staged.dir.join(f), config_dir().join(rel)))
         .collect()

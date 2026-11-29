@@ -78,7 +78,9 @@ async fn save_settings(s: &Settings) -> Result<(), AppError> {
             .await
             .map_err(|e| AppError::Internal(format!("create {}: {e}", dir.display())))?;
     }
-    let tmp = path.with_extension("json.tmp");
+    // A unique temporary file per save, so two saves never share one.
+    let nonce = chrono::Utc::now().timestamp_nanos_opt().unwrap_or_default();
+    let tmp = path.with_extension(format!("json.{}.{nonce}.tmp", std::process::id()));
     tokio::fs::write(&tmp, serde_json::to_vec_pretty(s)?)
         .await
         .map_err(|e| AppError::Internal(format!("write {}: {e}", tmp.display())))?;
@@ -125,7 +127,14 @@ async fn with_status<T>(f: impl FnOnce(&mut Status) -> T) -> T {
 pub fn blocked(method: &str, path: &str) -> bool {
     let p = path;
     let under = |prefix: &str| p == prefix || p.starts_with(&format!("{prefix}/"));
-    if !p.starts_with("/api/v1/") || p.contains("..") {
+    // Only plain paths: no query, fragment, percent-encoding, `.`/`..` or
+    // empty segments that would reach a different route than the one checked.
+    let plain = p
+        .chars()
+        .all(|c| c.is_ascii_alphanumeric() || "/_-.".contains(c))
+        && !p.contains("//")
+        && p.split('/').skip(1).all(|s| s != "." && s != "..");
+    if !p.starts_with("/api/v1/") || !plain {
         return true;
     }
     under("/api/v1/remote")
@@ -372,6 +381,18 @@ async fn connect_once(state: &AppState, token: &str) -> Outcome {
 
     loop {
         tokio::select! {
+            // Turning remote control off wins over a request arriving at the same time.
+            biased;
+            _ = WAKE.notified() => {
+                // Turned off or unlinked while connected: hang up now.
+                let still = load_settings().await.enabled
+                    && crate::netinstall::device_token().await.as_deref() == Some(token);
+                if !still {
+                    let _ = sink.send(Message::Close(None)).await;
+                    tracing::info!("Remote control disconnected (turned off)");
+                    return Outcome::Idle;
+                }
+            }
             out = rx.recv() => {
                 let Some(msg) = out else { return Outcome::Retry };
                 if sink.send(msg).await.is_err() {
@@ -386,6 +407,11 @@ async fn connect_once(state: &AppState, token: &str) -> Outcome {
                         match frame.get("t").and_then(Value::as_str) {
                             Some("req") => {
                                 let Ok(req) = serde_json::from_value::<ReqFrame>(frame) else { continue };
+                                // Re-read the switch for every request: nothing runs once it is off.
+                                if !load_settings().await.enabled {
+                                    let _ = sink.send(Message::Close(None)).await;
+                                    return Outcome::Idle;
+                                }
                                 let tx = tx.clone();
                                 let client = client.clone();
                                 let events = state.events_tx.clone();
@@ -412,16 +438,6 @@ async fn connect_once(state: &AppState, token: &str) -> Outcome {
                     }
                     Ok(_) => {}
                     Err(_) => return Outcome::Retry,
-                }
-            }
-            _ = WAKE.notified() => {
-                // Turned off or unlinked while connected: hang up now.
-                let still = load_settings().await.enabled
-                    && crate::netinstall::device_token().await.as_deref() == Some(token);
-                if !still {
-                    let _ = sink.send(Message::Close(None)).await;
-                    tracing::info!("Remote control disconnected (turned off)");
-                    return Outcome::Idle;
                 }
             }
         }
@@ -486,7 +502,9 @@ async fn handle(
     })
     .await;
 
-    let (status, content_type, bytes) = match builder.send().await {
+    // `None`: the request went out but no answer came back, so the change
+    // may have happened. It is logged with status 0 (unknown).
+    let answer: Option<(u16, String, Vec<u8>)> = match builder.send().await {
         Ok(r) => {
             let status = r.status().as_u16();
             let ct = r
@@ -495,14 +513,31 @@ async fn handle(
                 .and_then(|v| v.to_str().ok())
                 .unwrap_or("application/octet-stream")
                 .to_string();
-            match r.bytes().await {
-                Ok(b) if b.len() <= MAX_BODY => (status, ct, b.to_vec()),
-                Ok(_) => return error(502, "The answer is too large to send remotely"),
-                Err(_) => return error(502, "The manager did not answer"),
+            // Stop reading as soon as the answer is too large to relay.
+            let mut r = r;
+            let mut body = Vec::new();
+            let mut complete = true;
+            loop {
+                match r.chunk().await {
+                    Ok(Some(chunk)) => {
+                        if body.len() + chunk.len() > MAX_BODY {
+                            return error(502, "The answer is too large to send remotely");
+                        }
+                        body.extend_from_slice(&chunk);
+                    }
+                    Ok(None) => break,
+                    Err(_) => {
+                        complete = false;
+                        break;
+                    }
+                }
             }
+            complete.then_some((status, ct, body))
         }
-        Err(_) => return error(502, "The manager did not answer"),
+        Err(e) if e.is_connect() => return error(502, "The manager did not answer"),
+        Err(_) => None,
     };
+    let status = answer.as_ref().map_or(0, |a| a.0);
 
     if method != "GET" {
         let action = RecentAction {
@@ -533,7 +568,10 @@ async fn handle(
         method,
         path: req.path.clone(),
     });
-    respond(status, &content_type, &bytes)
+    match answer {
+        Some((status, content_type, bytes)) => respond(status, &content_type, &bytes),
+        None => error(502, "The manager did not answer"),
+    }
 }
 
 #[cfg(test)]
@@ -558,6 +596,13 @@ mod tests {
         assert!(blocked("GET", "/api/v1/remote"));
         assert!(blocked("POST", "/api/v1/system/exec"));
         assert!(blocked("PUT", "/api/v1/system/ssh"));
+        assert!(blocked("POST", "/api/v1/system/exec?x=1"));
+        assert!(blocked("PUT", "/api/v1/system/ssh?x=1"));
+        assert!(blocked("PUT", "/api/v1/system/ssh#x"));
+        assert!(blocked("POST", "/api/v1/system/%65xec"));
+        assert!(blocked("POST", "/api/v1/system/./exec"));
+        assert!(blocked("POST", "/api/v1//system/exec"));
+        assert!(!blocked("POST", "/api/v1/containers/airwaves-xng/restart"));
         assert!(blocked("POST", "/api/v1/airframes/signin/start"));
         assert!(blocked("DELETE", "/api/v1/airframes/account"));
         assert!(blocked("GET", "/ws/events"));
