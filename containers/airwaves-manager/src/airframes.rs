@@ -14,7 +14,8 @@
 //!   On sign-in the manager also registers the device's station
 //!   (api `POST /feeder/station`, with the one access token it sees), so a
 //!   new device shows up on Airframes without the website wizard.
-//! - DELETE /account        -> sign out (keeps the feeder id, so feeds keep their identity)
+//!   It also links the device to the account (link.rs, `POST /feeder/device`).
+//! - DELETE /account        -> sign out and unlink (keeps the feeder id, so feeds keep their identity)
 //! - GET    /atc/frequencies -> the Airframes ATC frequency directory
 //!   (api `GET /v1/atc/frequencies`, public), so the control app can offer
 //!   nearby tower and approach channels instead of a free-form list
@@ -241,13 +242,22 @@ pub async fn poll_signin(
         let access = t.access_token.clone().filter(|a| !a.is_empty());
         let username = store_signin(t).await?;
         *guard = None;
-        let station = match access {
-            Some(token) => register_station(&state, &token).await,
-            None => serde_json::json!({ "status": "skipped", "reason": "no access token" }),
+        // Link the device first, so the station registration carries the
+        // device token and is filed under the device.
+        let (device, station) = match access {
+            Some(token) => (
+                crate::link::link_after_signin(&state, &token).await,
+                register_station(&state, &token).await,
+            ),
+            None => {
+                let skipped = serde_json::json!({ "status": "skipped", "reason": "no access token" });
+                (skipped.clone(), skipped)
+            }
         };
         return Ok(Json(serde_json::json!({
             "status": "signed_in",
             "username": username,
+            "device": device,
             "station": station,
         })));
     }
@@ -524,8 +534,12 @@ pub async fn atc_frequency_report(
     Ok(Json(v))
 }
 
+/// Signs out and unlinks the device: the heartbeat and every other call to
+/// Airframes stop. The feeder id stays, so feeds keep their identity if the
+/// owner signs in again.
 pub async fn sign_out() -> Result<Json<serde_json::Value>, AppError> {
     *PENDING.lock().await = None;
+    let unlinked = crate::link::unlink().await;
     let mut c = load().await;
     let was = c.refresh_token.take().is_some();
     c.username = None;
@@ -533,7 +547,7 @@ pub async fn sign_out() -> Result<Json<serde_json::Value>, AppError> {
     if was || c.feeder_id.is_some() {
         save(&c).await?;
     }
-    Ok(Json(serde_json::json!({ "signed_out": was })))
+    Ok(Json(serde_json::json!({ "signed_out": was, "unlinked": unlinked })))
 }
 
 #[cfg(test)]

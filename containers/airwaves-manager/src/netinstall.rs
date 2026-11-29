@@ -137,6 +137,31 @@ pub async fn device_token() -> Option<String> {
         .filter(|t| !t.trim().is_empty())
 }
 
+/// Saves the device link (network install enrollment or the sign-in link).
+pub(crate) async fn save_device_file(file: &DeviceFile) -> Result<(), AppError> {
+    let dir = config_dir();
+    tokio::fs::create_dir_all(&dir)
+        .await
+        .map_err(|e| AppError::Internal(format!("create {}: {e}", dir.display())))?;
+    write_private(&device_path(), file).await
+}
+
+/// Forgets the device link (sign-out).
+pub(crate) async fn clear_device_file() -> Result<(), AppError> {
+    match tokio::fs::remove_file(device_path()).await {
+        Ok(()) => Ok(()),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(e) => Err(AppError::Internal(format!("remove device link: {e}"))),
+    }
+}
+
+static HEARTBEAT_WAKE: tokio::sync::Notify = tokio::sync::Notify::const_new();
+
+/// Sends the next heartbeat now (a new link) instead of after the wait.
+pub(crate) fn wake_heartbeat() {
+    HEARTBEAT_WAKE.notify_one();
+}
+
 /// Starts first-boot enrollment (when /etc/airwaves/netinstall.json exists)
 /// and the device heartbeat (when the device has a device token).
 pub fn spawn(state: AppState) {
@@ -449,7 +474,7 @@ async fn start_xng(state: &AppState, station: &Station) -> Result<String, AppErr
     ))
 }
 
-async fn primary_mac() -> Option<String> {
+pub(crate) async fn primary_mac() -> Option<String> {
     let mut dir = tokio::fs::read_dir("/sys/class/net").await.ok()?;
     let mut macs = Vec::new();
     while let Ok(Some(e)) = dir.next_entry().await {
@@ -480,7 +505,7 @@ async fn primary_mac() -> Option<String> {
 fn heartbeat_body(state: &AppState) -> serde_json::Value {
     let mut body = serde_json::json!({
         "agent_version": env!("CARGO_PKG_VERSION"),
-        "capabilities": [],
+        "capabilities": ["link", "feeds"],
     });
     if let Ok(info) = state.system.get_info() {
         body["os_version"] = serde_json::json!(info.airwaves_version);
@@ -518,14 +543,21 @@ fn heartbeat_body(state: &AppState) -> serde_json::Value {
 async fn heartbeat_loop(state: AppState) {
     use crate::ports::DockerPort;
     let mut failures = 0u32;
+    // A token Airframes refused (device removed or linked again elsewhere):
+    // not sent again until the device file holds another one.
+    let mut refused: Option<String> = None;
     loop {
-        let Some(token) = device_token().await else {
-            // No device token (not a network install, or before enrollment):
-            // check again later in case enrollment adds one.
-            tokio::time::sleep(Duration::from_secs(300)).await;
+        let token = device_token().await.filter(|t| refused.as_ref() != Some(t));
+        let Some(token) = token else {
+            // Not linked (no account, or before enrollment): nothing is sent.
+            // Check again later, or as soon as a sign-in links the device.
+            let _ = tokio::time::timeout(Duration::from_secs(300), HEARTBEAT_WAKE.notified()).await;
             continue;
         };
         let mut body = heartbeat_body(&state);
+        if let Ok(config) = state.config.read_config().await {
+            body["feeds"] = serde_json::Value::Array(crate::link::feeds(&config));
+        }
         if let Ok(containers) = state.docker.list_containers().await {
             body["apps"] = serde_json::Value::Array(
                 containers
@@ -556,17 +588,18 @@ async fn heartbeat_loop(state: AppState) {
             Ok(r) if r.status().as_u16() == 401 || r.status().as_u16() == 403 => {
                 // The device was removed from the account or enrolled again.
                 tracing::info!(
-                    "Device heartbeat refused ({}); stopping until the next restart",
+                    "Device heartbeat refused ({}); stopping until the device is linked again",
                     r.status()
                 );
-                return;
+                refused = Some(token);
+                continue;
             }
             _ => {
                 failures += 1;
                 (60 * u64::from(failures.min(10))).min(600)
             }
         };
-        tokio::time::sleep(Duration::from_secs(wait)).await;
+        let _ = tokio::time::timeout(Duration::from_secs(wait), HEARTBEAT_WAKE.notified()).await;
     }
 }
 

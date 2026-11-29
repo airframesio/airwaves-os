@@ -10,6 +10,7 @@ use tracing_subscriber::{layer::SubscriberExt, util::SubscriberInitExt};
 
 mod adapters;
 mod airframes;
+mod link;
 mod auto_update;
 mod domain;
 mod error;
@@ -109,6 +110,7 @@ fn api_router(state: AppState) -> Router {
         .route("/api/v1/fleet/{id}", axum::routing::delete(handlers::fleet::unpair_node))
         // Feed management endpoints
         .route("/api/v1/airframes/account", axum::routing::get(airframes::get_account).delete(airframes::sign_out))
+        .route("/api/v1/airframes/device", axum::routing::get(link::get_device))
         .route("/api/v1/airframes/signin/start", axum::routing::post(airframes::start_signin))
         .route("/api/v1/airframes/signin/poll", axum::routing::post(airframes::poll_signin))
         .route("/api/v1/airframes/atc/frequencies", axum::routing::get(airframes::atc_frequencies))
