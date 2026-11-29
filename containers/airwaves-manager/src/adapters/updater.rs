@@ -397,6 +397,7 @@ impl UpdatePort for UpdaterAdapter {
             // so script/unit/config changes reach deployed devices.
             host_files: manifest.host_files.clone(),
             recreate: false,
+            os_version: Some(manifest.os_version.clone()).filter(|v| !v.is_empty()),
         };
 
         // Always reconcile BOTH container image tags to the manifest's channel
