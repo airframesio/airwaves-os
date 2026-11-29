@@ -138,8 +138,15 @@ fn parse_time(s: &Option<String>) -> Option<i64> {
 
 // ── Collected samples ──────────────────────────────────────────────────────
 
+/// A metric over the window. The average and peak cover every sample; the
+/// kept values (thinned past MAX_SAMPLES) are only used for the percentile.
 #[derive(Debug, Default, Clone)]
-struct Series(Vec<f32>);
+struct Series {
+    kept: Vec<f32>,
+    count: u64,
+    sum: f64,
+    max: Option<f32>,
+}
 
 #[derive(Debug, Serialize, PartialEq, Clone, Copy)]
 pub struct Stat {
@@ -158,25 +165,41 @@ impl Series {
         if !v.is_finite() {
             return;
         }
-        if self.0.len() >= MAX_SAMPLES {
-            // Keep every other sample: the series still covers the whole window.
-            self.0 = self.0.iter().copied().step_by(2).collect();
+        self.count += 1;
+        self.sum += v as f64;
+        self.max = Some(self.max.map_or(v, |m| m.max(v)));
+        if self.kept.len() >= MAX_SAMPLES {
+            // Keep every other value for the percentile; it still spans the window.
+            self.kept = self.kept.iter().copied().step_by(2).collect();
         }
-        self.0.push(v);
+        self.kept.push(v);
+    }
+
+    /// Append a later series (used to put back a window whose send failed).
+    fn extend(&mut self, newer: Series) {
+        self.count += newer.count;
+        self.sum += newer.sum;
+        self.max = match (self.max, newer.max) {
+            (Some(a), Some(b)) => Some(a.max(b)),
+            (a, b) => a.or(b),
+        };
+        self.kept.extend(newer.kept);
+        while self.kept.len() > MAX_SAMPLES {
+            self.kept = self.kept.iter().copied().step_by(2).collect();
+        }
     }
 
     fn stat(&self) -> Option<Stat> {
-        if self.0.is_empty() {
+        if self.count == 0 || self.kept.is_empty() {
             return None;
         }
-        let mut v = self.0.clone();
+        let mut v = self.kept.clone();
         v.sort_by(|a, b| a.total_cmp(b));
-        let avg = (v.iter().map(|x| *x as f64).sum::<f64>() / v.len() as f64) as f32;
         let idx = ((v.len() as f32 * 0.95).ceil() as usize).clamp(1, v.len()) - 1;
         Some(Stat {
-            avg: round1(avg),
+            avg: round1((self.sum / self.count as f64) as f32),
             p95: round1(v[idx]),
-            max: round1(*v.last().unwrap_or(&0.0)),
+            max: round1(self.max.unwrap_or(0.0)),
         })
     }
 }
@@ -248,6 +271,37 @@ impl Window {
         }
     }
 
+    /// Append a later window (used to put back a window whose send failed).
+    fn extend(&mut self, newer: Window) {
+        if newer.samples == 0 {
+            return;
+        }
+        if self.samples == 0 {
+            *self = newer;
+            return;
+        }
+        self.last_sample = newer.last_sample;
+        self.samples += newer.samples;
+        self.cpu.extend(newer.cpu);
+        self.memory.extend(newer.memory);
+        self.load.extend(newer.load);
+        self.temperature.extend(newer.temperature);
+        self.disk_percent = newer.disk_percent;
+        for (id, a) in newer.apps {
+            let mine = self.apps.entry(id).or_default();
+            mine.cpu.extend(a.cpu);
+            mine.memory_mb.extend(a.memory_mb);
+            mine.seen += a.seen;
+        }
+        self.messages.extend(newer.messages);
+        for (k, v) in newer.by_decoder {
+            *self.by_decoder.entry(k).or_default() += v;
+        }
+        for (k, v) in newer.by_type {
+            *self.by_type.entry(k).or_default() += v;
+        }
+    }
+
     fn avg_rate(&self, sum: f64) -> f64 {
         if self.samples == 0 {
             return 0.0;
@@ -271,6 +325,31 @@ struct Runtime {
     window: Window,
     last_result: Option<LastResult>,
     retry_at: Option<i64>,
+    /// Bumped whenever profiling is turned on or off or reset. Samples and
+    /// sends that started under an older generation are dropped.
+    generation: u64,
+}
+
+impl Runtime {
+    /// Drop everything collected and start a new generation.
+    fn reset(&mut self) {
+        let generation = self.generation + 1;
+        *self = Runtime {
+            generation,
+            ..Default::default()
+        };
+    }
+}
+
+/// Serializes every change to the stored profiling settings.
+static SETTINGS_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
+/// Add a sample unless profiling was turned off or reset while it was taken.
+fn add_sample(generation: u64, sample: &Sample) {
+    let mut rt = runtime();
+    if rt.generation == generation {
+        rt.window.add(sample);
+    }
 }
 
 static RUNTIME: LazyLock<Mutex<Runtime>> = LazyLock::new(|| Mutex::new(Runtime::default()));
@@ -541,8 +620,13 @@ fn report_url() -> String {
     format!("{}{REPORT_PATH}", crate::airframes::api_base())
 }
 
-async fn send(state: &AppState, mut settings: ProfilingSettings) -> LastResult {
-    let window = runtime().window.clone();
+async fn send(state: &AppState, settings: ProfilingSettings) -> LastResult {
+    // Take the window being reported; samples taken during the send start a
+    // new one.
+    let (window, generation) = {
+        let mut rt = runtime();
+        (std::mem::take(&mut rt.window), rt.generation)
+    };
     let body = build_report(&settings, &window, &facts(state).await, now());
     let mut req = crate::airframes::http().post(report_url()).json(&body);
     if settings.attach_device {
@@ -583,20 +667,42 @@ async fn send(state: &AppState, mut settings: ProfilingSettings) -> LastResult {
             }),
         },
     };
-    {
+    let current = {
         let mut rt = runtime();
-        if result.ok {
-            rt.window = Window::default();
-            rt.retry_at = None;
-        } else {
-            rt.retry_at = Some(now() + RETRY_SECS);
+        let current = rt.generation == generation;
+        if current {
+            if result.ok {
+                rt.retry_at = None;
+            } else {
+                // Put the reported samples back in front of the newer ones.
+                let newer = std::mem::take(&mut rt.window);
+                let mut restored = window.clone();
+                restored.extend(newer);
+                rt.window = restored;
+                rt.retry_at = Some(now() + RETRY_SECS);
+            }
+            rt.last_result = Some(result.clone());
         }
-        rt.last_result = Some(result.clone());
-    }
-    if result.ok {
-        settings.last_sent_at = Some(at);
-        if let Err(e) = save_settings(state, &settings).await {
-            tracing::warn!("Profiling: could not save the send time: {e}");
+        current
+    };
+    if result.ok && current {
+        // Only record the send time, and only if profiling is still on with
+        // the same profile id; never write back the settings read earlier.
+        let _guard = SETTINGS_LOCK.lock().await;
+        let still_on = runtime().generation == generation;
+        match load_settings(state).await {
+            Ok(mut now_settings)
+                if still_on
+                    && now_settings.enabled
+                    && now_settings.profile_id == settings.profile_id =>
+            {
+                now_settings.last_sent_at = Some(at);
+                if let Err(e) = save_settings(state, &now_settings).await {
+                    tracing::warn!("Profiling: could not save the send time: {e}");
+                }
+            }
+            Ok(_) => {}
+            Err(e) => tracing::warn!("Profiling: could not read settings: {e}"),
         }
         tracing::info!("Profiling: report sent ({} samples)", window.samples);
     } else {
@@ -623,6 +729,7 @@ pub fn spawn(state: AppState) {
     tokio::spawn(async move {
         loop {
             tokio::time::sleep(TICK).await;
+            let generation = runtime().generation;
             let Ok(settings) = load_settings(&state).await else {
                 continue;
             };
@@ -633,7 +740,7 @@ pub fn spawn(state: AppState) {
             let last = runtime().window.last_sample;
             if t - last >= sample_seconds(settings.interval_hours) - 5 {
                 let sample = collect(&state).await;
-                runtime().window.add(&sample);
+                add_sample(generation, &sample);
             }
             let (samples, retry_at) = {
                 let rt = runtime();
@@ -700,6 +807,7 @@ pub async fn put_settings(
     State(state): State<AppState>,
     Json(req): Json<UpdateRequest>,
 ) -> Result<Json<ProfilingStatus>, AppError> {
+    let guard = SETTINGS_LOCK.lock().await;
     let mut s = load_settings(&state).await?;
     if let Some(h) = req.interval_hours {
         if !INTERVALS.contains(&h) {
@@ -720,18 +828,19 @@ pub async fn put_settings(
             if s.profile_id.is_none() {
                 s.profile_id = Some(uuid::Uuid::new_v4().to_string());
             }
-            *runtime() = Runtime::default();
+            runtime().reset();
         }
         Some(false) if s.enabled => {
             // Stop at once and drop what was collected; the profile id stays
             // so the reports already sent can still be deleted.
             s.enabled = false;
             s.enabled_at = None;
-            *runtime() = Runtime::default();
+            runtime().reset();
         }
         _ => {}
     }
     save_settings(&state, &s).await?;
+    drop(guard);
     Ok(Json(status_of(&state).await?))
 }
 
@@ -750,8 +859,9 @@ pub async fn send_now(State(state): State<AppState>) -> Result<Json<Value>, AppE
         return Err(AppError::BadRequest("Hardware profiling is off".into()));
     }
     if runtime().window.samples == 0 {
+        let generation = runtime().generation;
         let sample = collect(&state).await;
-        runtime().window.add(&sample);
+        add_sample(generation, &sample);
     }
     let result = send(&state, settings).await;
     Ok(Json(json!({ "result": result, "status": status_of(&state).await? })))
@@ -759,6 +869,7 @@ pub async fn send_now(State(state): State<AppState>) -> Result<Json<Value>, AppE
 
 /// Delete the reports sent with this profile id and start a new one.
 pub async fn forget(State(state): State<AppState>) -> Result<Json<Value>, AppError> {
+    let guard = SETTINGS_LOCK.lock().await;
     let mut s = load_settings(&state).await?;
     let mut deleted: Option<u64> = None;
     if let Some(id) = &s.profile_id {
@@ -787,8 +898,9 @@ pub async fn forget(State(state): State<AppState>) -> Result<Json<Value>, AppErr
     if s.enabled {
         s.enabled_at = Some(rfc3339(now()));
     }
-    *runtime() = Runtime::default();
+    runtime().reset();
     save_settings(&state, &s).await?;
+    drop(guard);
     Ok(Json(json!({ "deleted": deleted.unwrap_or(0), "status": status_of(&state).await? })))
 }
 
@@ -883,9 +995,61 @@ mod tests {
         for v in 0..(MAX_SAMPLES * 3) {
             s.push(v as f32);
         }
-        assert!(s.0.len() <= MAX_SAMPLES);
-        assert_eq!(s.0[0], 0.0);
+        assert!(s.kept.len() <= MAX_SAMPLES);
+        assert_eq!(s.kept[0], 0.0);
         assert_eq!(s.stat().unwrap().max, (MAX_SAMPLES * 3 - 1) as f64);
+    }
+
+    #[test]
+    fn thinning_keeps_the_whole_window_average_and_peak() {
+        let mut s = Series::default();
+        s.push(0.0);
+        s.push(99.0); // a lone peak at an odd index, dropped by thinning
+        for _ in 2..MAX_SAMPLES {
+            s.push(0.0);
+        }
+        for _ in 0..(MAX_SAMPLES / 2) {
+            s.push(100.0);
+        }
+        let stat = s.stat().unwrap();
+        assert_eq!(stat.max, 100.0);
+        let n = (MAX_SAMPLES + MAX_SAMPLES / 2) as f64;
+        let expected = ((99.0 + 100.0 * (MAX_SAMPLES / 2) as f64) / n * 10.0).round() / 10.0;
+        assert_eq!(stat.avg, expected);
+
+        let mut peak = Series::default();
+        for i in 0..(MAX_SAMPLES * 2) {
+            peak.push(if i == 1 { 500.0 } else { 1.0 });
+        }
+        assert_eq!(peak.stat().unwrap().max, 500.0);
+    }
+
+    #[test]
+    fn a_failed_window_goes_back_before_newer_samples() {
+        let mut old = Window::default();
+        old.add(&sample(1_800_000_000, 10.0));
+        old.add(&sample(1_800_000_060, 20.0));
+        let mut newer = Window::default();
+        newer.add(&sample(1_800_000_120, 90.0));
+        old.extend(newer);
+        assert_eq!(old.samples, 3);
+        assert_eq!(old.started, Some(1_800_000_000));
+        assert_eq!(old.last_sample, 1_800_000_120);
+        assert_eq!(old.cpu.stat().unwrap().avg, 40.0);
+        assert_eq!(old.cpu.stat().unwrap().max, 90.0);
+        assert_eq!(old.apps["xng"].seen, 3);
+    }
+
+    #[test]
+    fn samples_from_an_old_generation_are_dropped() {
+        let generation = runtime().generation;
+        runtime().reset();
+        add_sample(generation, &sample(1_800_000_000, 10.0));
+        assert_eq!(runtime().window.samples, 0);
+        let generation = runtime().generation;
+        add_sample(generation, &sample(1_800_000_000, 10.0));
+        assert_eq!(runtime().window.samples, 1);
+        runtime().reset();
     }
 
     #[test]
