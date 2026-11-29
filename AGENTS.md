@@ -1,0 +1,51 @@
+# AGENTS.md
+
+Instructions for anyone (people and coding agents) changing Airwaves OS. The
+rest of the repository guide is in [CLAUDE.md](CLAUDE.md).
+
+## Release channels: dev, then beta, then stable
+
+Devices follow one of three channels, each a manifest in `releases/`
+(`dev.json`, `beta.json`, `stable.json`). The rule:
+
+- **Every change flows dev -> beta -> stable.** A feature or fix lands on
+  `main` (dev) first, then goes to beta, then to stable.
+- **Never ship to stable only.** Stable is never ahead of beta or dev. If
+  something has to reach stable quickly (a hotfix), it also goes into beta and
+  dev in the same change.
+- **dev has everything in beta, and beta has everything in stable.** In
+  version terms: stable <= beta <= dev, always.
+
+How this is enforced:
+
+- `scripts/channels.py check` fails when beta or dev is behind stable, or dev
+  is behind beta. The **Channel Order** workflow runs it on every pull request
+  and push that touches `releases/`.
+- `scripts/channels.py sync` moves beta and dev forward to stable (and dev to
+  beta) wherever they are behind, by copying the newer manifest. It never
+  moves a channel backward.
+- `scripts/pin-manifest.py stable vX ...` runs `sync` after pinning stable, so
+  a stable release always updates `beta.json` and `dev.json` too. Commit all
+  three manifests in the same pull request.
+- CI's `pin-manifest` job (Build Containers) pins dev/beta to the image just
+  built only when that is a step forward (`scripts/channels.py can-pin`). An
+  older run that finishes late, or a dev build of a version stable already
+  released, leaves the channel alone. Bump the manager `Cargo.toml` and the
+  control `package.json` to the next version right after a release so dev
+  builds outrank stable again.
+
+Releases:
+
+- One release at a time; other work rides along in the next one.
+- A stable release: bump the manager `Cargo.toml` and control `package.json`,
+  tag `vX` in BOTH airwaves-os and airwaves-os-control (the gateway clones the
+  control app at that tag), wait for Build Containers "Verify both images",
+  then pin `releases/stable.json` with `scripts/pin-manifest.py ... --archive`
+  (which also brings beta and dev up to X). Full steps: `docs/UPDATES.md`.
+- Tags and manifest pushes to `main` need Kevin's go-ahead.
+
+## Conventions
+
+- Branch names start with `feature/`, `fix/`, `chore/` or `docs/`, never
+  `claude/`.
+- US English in all user-facing text.
