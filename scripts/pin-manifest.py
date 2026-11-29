@@ -15,6 +15,10 @@ Usage:
                                            # host files to a main commit
 
 Run from the repository root after the tag exists (git fetch --tags).
+
+After pinning, beta and dev are moved forward to the stable release wherever
+they are behind it (scripts/channels.py sync): stable is never ahead of beta
+or dev. Commit all three manifests together.
 """
 import argparse
 import datetime
@@ -23,7 +27,11 @@ import hashlib
 import json
 import re
 import subprocess
+import os
 import sys
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import channels  # noqa: E402
 
 REPO_RAW = "https://raw.githubusercontent.com/airframesio/airwaves-os"
 URL_RE = re.compile(re.escape(REPO_RAW) + r"/[^/]+/(.+)$")
@@ -110,6 +118,8 @@ def main():
         with open(f"releases/{a.os_version}.json", "w") as f:
             f.write(out)
         print(f"wrote releases/{a.os_version}.json")
+    # Stable is never ahead of beta or dev: bring them up to it.
+    channels.sync()
 
 
 if __name__ == "__main__":

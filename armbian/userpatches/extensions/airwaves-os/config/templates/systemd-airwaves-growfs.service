@@ -2,7 +2,7 @@
 Description=Airwaves OS - grow root filesystem to fill disk
 Documentation=https://airwavesos.com
 After=local-fs.target
-Before=docker.service airwaves-containers.service airwaves-init.service
+Before=docker.service airwaves-containers.service airwaves-init.service airwaves-preconfig.service
 ConditionPathExists=/opt/airwaves/scripts/airwaves-growfs
 
 [Service]
