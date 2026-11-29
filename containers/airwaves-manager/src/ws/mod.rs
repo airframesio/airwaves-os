@@ -32,6 +32,14 @@ pub enum Event {
         message_type: String,
     },
     ForwardingConfigChanged,
+    /// A request came in through the remote control relay (the control app
+    /// shows a banner while a remote session is active).
+    RemoteSession {
+        username: Option<String>,
+        client: String,
+        method: String,
+        path: String,
+    },
     /// A system update is available; severity is the highest among components.
     UpdateAvailable {
         severity: String,
