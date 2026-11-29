@@ -533,8 +533,10 @@ mod tests {
         a.add(&sample(10.0, Some(50.0), 2));
         a.add(&sample(30.0, None, 1));
         a.add(&sample(20.0, Some(54.0), 2));
-        let mut m = Counts::default();
-        m.total = 12;
+        let mut m = Counts {
+            total: 12,
+            ..Default::default()
+        };
         m.by_decoder.insert("acarsdec".into(), 12);
         m.by_decoder.insert("bad key".into(), 1);
         m.by_type.insert("acars".into(), 12);
