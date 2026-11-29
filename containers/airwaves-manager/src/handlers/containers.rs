@@ -2,7 +2,7 @@ use axum::extract::{Path, Query, State};
 use axum::Json;
 use serde::Deserialize;
 
-use crate::ports::DockerPort;
+use crate::ports::{ConfigPort, DockerPort};
 use crate::{AppError, AppState};
 
 pub async fn list(
@@ -24,6 +24,13 @@ pub async fn start(
     State(state): State<AppState>,
     Path(id): Path<String>,
 ) -> Result<Json<serde_json::Value>, AppError> {
+    // An app that gave its radio to xng would open it again.
+    if let Ok(config) = state.config.read_config().await {
+        let app_id = id.strip_prefix("airwaves-").unwrap_or(&id);
+        if let Some(why) = crate::xng_radios::start_blocked(&config, app_id) {
+            return Err(AppError::BadRequest(why));
+        }
+    }
     state.docker.start_container(&id).await?;
     Ok(Json(serde_json::json!({"status": "started", "id": id})))
 }

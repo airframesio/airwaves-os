@@ -35,6 +35,10 @@ pub struct InstallRequest {
     /// generic.
     #[serde(default)]
     pub env: std::collections::HashMap<String, String>,
+    /// xng only: radios (device ids) to take from apps that aren't using
+    /// them (see `xng_radios`).
+    #[serde(default)]
+    pub reclaim: Vec<String>,
     /// Optional image tag/version to install (e.g. "latest" or "v3.2"). When
     /// set, the catalog image's tag is replaced with this so a user can pin a
     /// specific app version. Empty/absent = use the catalog image as-is.
@@ -47,6 +51,10 @@ pub struct UpdateAppConfigRequest {
     /// Environment overrides to persist and apply to the installed app.
     #[serde(default)]
     pub env: std::collections::HashMap<String, String>,
+    /// xng only: radios (device ids) to take from apps that aren't using
+    /// them (see `xng_radios`).
+    #[serde(default)]
+    pub reclaim: Vec<String>,
     /// Optional image tag/version to use while recreating the app container.
     #[serde(default)]
     pub image_tag: Option<String>,
@@ -180,6 +188,12 @@ pub async fn install_app(
     let mut app = app.clone();
     let pinned = is_pinned_tag(&app, req.image_tag.as_deref());
     apply_app_overrides(&mut app, req.env, req.image_tag);
+    if app.id == crate::xng::APP_ID {
+        crate::xng::clear_session_records(&mut app.env);
+        crate::xng_radios::reclaim(&state, &req.reclaim).await?;
+    } else if !req.reclaim.is_empty() {
+        return Err(AppError::BadRequest("Only xng can take radios from other apps.".into()));
+    }
 
     let config = state.config.read_config().await?;
     let recorded_ids = recorded_app_ids(&config);
@@ -250,6 +264,12 @@ pub async fn update_app_config(
         .strip_prefix("airwaves-")
         .map(str::to_string)
         .unwrap_or(id);
+    if !req.reclaim.is_empty() {
+        if requested_id != crate::xng::APP_ID {
+            return Err(AppError::BadRequest("Only xng can take radios from other apps.".into()));
+        }
+        crate::xng_radios::reclaim(&state, &req.reclaim).await?;
+    }
     Ok(Json(reapply_app(&state, &requested_id, req.env, req.image_tag).await?))
 }
 
@@ -276,6 +296,9 @@ pub async fn reapply_app(
     }
     let pinned = is_pinned_tag(&app, image_tag.as_deref());
     apply_app_overrides(&mut app, env, image_tag);
+    if app.id == crate::xng::APP_ID {
+        crate::xng::clear_session_records(&mut app.env);
+    }
     let recorded_ids = recorded_app_ids(&config);
     let acarshub_installed = recorded_ids.iter().any(|id| id == "acarshub");
     configure_acarsdec_output_policy(&mut app, acarshub_installed)?;
