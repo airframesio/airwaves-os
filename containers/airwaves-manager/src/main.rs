@@ -19,6 +19,7 @@ mod forwarding;
 mod handlers;
 mod message_stats;
 mod netinstall;
+mod remote;
 mod ports;
 mod sdr;
 mod xng;
@@ -132,6 +133,8 @@ fn api_router(state: AppState) -> Router {
         .route("/api/v1/backups/restore/cloud/{id}", axum::routing::post(handlers::backups::restore_cloud))
         .route("/api/v1/backups/restore/apply", axum::routing::post(handlers::backups::apply_restore))
         .route("/api/v1/backups/restore", axum::routing::delete(handlers::backups::discard_restore))
+        // Remote control from the owner's Airframes account (remote.rs)
+        .route("/api/v1/remote", axum::routing::get(remote::get_remote).put(remote::put_remote))
         .route("/api/v1/feeds", axum::routing::get(handlers::feeds::list_feeds))
         .route("/api/v1/feeds", axum::routing::post(handlers::feeds::upsert_feed))
         .route("/api/v1/feeds/{id}", axum::routing::delete(handlers::feeds::delete_feed))
@@ -199,6 +202,8 @@ async fn main() -> anyhow::Result<()> {
     // station; then the device heartbeat (docs/NETBOOT.md).
     netinstall::spawn(state.clone());
     handlers::backups::spawn_scheduler(state.clone());
+    // Remote control relay: only connects once the owner turns it on here.
+    remote::spawn(state.clone());
 
     // Spawn message forwarding service
     forwarding::spawn_forwarding_service(
