@@ -118,9 +118,9 @@ uptime_str() {
 }
 
 # ---- wordmark banner -------------------------------------------------------
-# The big "AIRWAVES OS" wordmark: bold amber block letters on a filled shadow
-# panel (the ░ texture outlines the letters and fills the gaps — a BBS-style
-# plaque). Baked at build time into config/banner.txt (\Z-coloured), so there is
+# The logo: an amber broadcast mark ((•)) drawn with half blocks, beside a
+# letter-spaced cream "A I R W A V E S" with an amber "O S", a hairline rule and
+# the tagline in slate. Three rows, 48 columns. Baked at build time into config/banner.txt (\Z-coloured), so there is
 # no runtime figlet/toilet dependency and the art is swappable. Shown only when
 # UTF-8 is available and the box is wide enough to hold it; otherwise a compact
 # letter-spaced fallback. $1 = inner box width.
