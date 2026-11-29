@@ -32,3 +32,65 @@ app offers: cloud backups, remote control, analytics history and alerts.
 Billing is a link to airframes.io; there are no purchases on the device.
 
 api-server side: `docs/devices.md` in airframesio/api-server.
+
+## Backups
+
+Anyone can download a local backup file from the control app (no account).
+Linked devices on a plan with backups also keep cloud backups on Airframes.
+
+A backup (`.awb`) is one `tar` archive, compressed with zstd level 19 and
+long-distance matching (64 MiB window), then encrypted with
+[age](https://age-encryption.org). It holds:
+
+- `manifest.json`: hostname, OS and manager versions, board, installed apps,
+  file counts and size.
+- `config/`: everything under `/etc/airwaves` except the device link
+  (`device.json`), `netinstall.json`, the backup passphrase, generated nginx
+  files, and cache, recording and temporary folders.
+- `host/`: Wi-Fi and other NetworkManager connections, SSH host keys,
+  `authorized_keys` for root and users, the time zone.
+- `logs/`: the system journal and the logs of `airwaves*` containers for the
+  last days the plan allows (at most 64 MiB each before compression).
+
+Encryption:
+
+- **Local files** are always encrypted with a passphrase the owner types (at
+  least 10 characters).
+- **Cloud backups** are encrypted by default to the account's backup key. Its
+  private half is kept by Airframes, wrapped with a server key, and given only
+  to a device linked to the same account while it restores. That makes a
+  restore onto new hardware one click.
+- Owners who want Airframes unable to read their backups choose
+  **passphrase only**. The passphrase is kept on the device
+  (`/etc/airwaves/backup-passphrase`, mode 600) for scheduled backups, and is
+  needed again to restore on other hardware.
+
+Cloud backups run once a day at a random time between 01:00 and 05:00 local
+time (the owner can turn this off), before every Airwaves OS update (at most
+five minutes, then the update goes ahead), and on demand. A backup identical
+to the newest one is not stored again. The API decides limits by plan and
+prunes the oldest backups after an upload, always keeping the newest backup
+taken before an update.
+
+Restoring stages the archive first and shows what it holds. Applying it
+writes a safety backup of the current settings to
+`/etc/airwaves/backups/before-restore.awb`, copies the settings and host
+files, reloads NetworkManager, removes apps the backup did not have and
+reinstalls the recorded apps at their recorded image tags.
+
+Manager routes, under `/api/v1/backups`:
+
+| Route | |
+| --- | --- |
+| `GET /` | settings, current job, cloud list and usage when linked |
+| `PUT /settings` | `{ encryption: account\|passphrase, passphrase?, schedule }` |
+| `POST /cloud` | start a cloud backup |
+| `DELETE /cloud/{id}` | remove a cloud backup |
+| `POST /local` | `{ passphrase, log_days? }`, answers the file |
+| `POST /restore/local` | body: the file, passphrase in `X-Backup-Passphrase` |
+| `POST /restore/cloud/{id}` | `{ passphrase? }` |
+| `POST /restore/apply` | `{ token }` from the preview |
+| `DELETE /restore` | discard the staged restore |
+
+The gateway accepts uploads up to 1.1 GB on `/api/v1/backups/` and streams
+them to the manager.

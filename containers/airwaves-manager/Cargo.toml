@@ -50,6 +50,13 @@ uuid = { version = "1.0", features = ["v4", "serde"] }
 chrono = { version = "0.4", features = ["serde"] }
 futures = "0.3"
 
+# Device backups: tar, zstd, age (X25519 + scrypt passphrase)
+tar = "0.4"
+zstd = "0.13"
+age = "0.11"
+sha2 = "0.10"
+base64 = "0.22"
+
 [profile.release]
 opt-level = "s"
 lto = true

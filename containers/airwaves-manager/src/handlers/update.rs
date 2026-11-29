@@ -35,8 +35,24 @@ pub async fn apply(
             "No components specified".to_string(),
         ));
     }
-    state.updater.apply(req.components).await?;
-    Ok(Json(serde_json::json!({"status": "started"})))
+    // A linked device on a plan with backups saves one first (at most five
+    // minutes), so the update runs in the background after it.
+    if crate::netinstall::device_token().await.is_none() {
+        state.updater.apply(req.components).await?;
+        return Ok(Json(serde_json::json!({"status": "started"})));
+    }
+    if state.host.is_update_service_active().await {
+        return Err(AppError::BadRequest(
+            "An Airwaves OS update is already running".to_string(),
+        ));
+    }
+    tokio::spawn(async move {
+        crate::handlers::backups::before_update(&state).await;
+        if let Err(e) = state.updater.apply(req.components).await {
+            tracing::warn!("Update after backup failed to start: {e}");
+        }
+    });
+    Ok(Json(serde_json::json!({"status": "started", "backup_first": true})))
 }
 
 pub async fn progress(
