@@ -16,6 +16,18 @@ log() {
 
 command -v nmcli >/dev/null 2>&1 || exit 0
 
+# Armbian's netplan file hands every e*/lan*/wan* port to systemd-networkd,
+# which Airwaves OS masks; NetworkManager then leaves those ports unmanaged.
+# The image build removes it; drop it here too if it is back (an older image
+# or a package update).
+for f in /etc/netplan/*.yaml /etc/netplan/*.yml; do
+    [ -f "$f" ] || continue
+    if grep -Eq '^[[:space:]]*renderer:[[:space:]]*networkd' "$f"; then
+        log "removing ${f} (renderer: networkd; NetworkManager manages the network)"
+        rm -f "$f"
+    fi
+done
+
 # NetworkManager lists the devices a moment after it starts.
 for _ in $(seq 1 20); do
     nmcli -t -f RUNNING general 2>/dev/null | grep -qx running && break
