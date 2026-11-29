@@ -23,6 +23,7 @@ pub async fn ingest_messages(
 
     // Broadcast received messages to local WebSocket clients
     for msg in &messages {
+        crate::message_stats::record(&msg.decoder, &msg.message_type, 1);
         let _ = state.events_tx.send(Event::MessageReceived {
             source_node: msg.source_node.clone(),
             decoder: msg.decoder.clone(),
@@ -54,6 +55,24 @@ pub async fn get_messages(
     let buffer = state.message_buffer.lock().unwrap_or_else(|e| e.into_inner());
     let messages: Vec<DecodedMessage> = buffer.iter().cloned().collect();
     Ok(Json(messages))
+}
+
+#[derive(Debug, serde::Deserialize)]
+pub struct StatsQuery {
+    /// Minutes of history (default 1440, the whole day kept).
+    pub minutes: Option<i64>,
+    /// Minutes per chart bucket (default 60).
+    pub bucket: Option<i64>,
+}
+
+/// Message counts and rates: GET /api/v1/messages/stats?minutes=1440&bucket=60
+pub async fn get_message_stats(
+    axum::extract::Query(q): axum::extract::Query<StatsQuery>,
+) -> Json<crate::message_stats::StatsResponse> {
+    Json(crate::message_stats::snapshot(
+        q.minutes.unwrap_or(crate::message_stats::HISTORY_MINUTES),
+        q.bucket.unwrap_or(60),
+    ))
 }
 
 /// Get forwarding configuration
@@ -111,13 +130,27 @@ pub async fn get_forwarding_stats(
     Ok(Json(stats))
 }
 
+/// Whether test-only endpoints are on: `AIRWAVES_DEMO=1` (or true/yes/on)
+/// in the manager's environment. Off on devices.
+pub fn demo_mode() -> bool {
+    std::env::var("AIRWAVES_DEMO")
+        .map(|v| matches!(v.trim().to_ascii_lowercase().as_str(), "1" | "true" | "yes" | "on"))
+        .unwrap_or(false)
+}
+
 /// Generate simulated messages for testing the forwarding pipeline.
 /// POST /api/v1/messages/simulate - injects fake decoded messages as if
 /// they came from a secondary node, populating the message buffer and
-/// triggering WebSocket events.
+/// triggering WebSocket events. Only with `AIRWAVES_DEMO` set: a device must
+/// never show made-up messages next to real ones.
 pub async fn simulate_messages(
     State(state): State<AppState>,
 ) -> Result<Json<serde_json::Value>, AppError> {
+    if !demo_mode() {
+        return Err(AppError::NotFound(
+            "Simulated messages are only available when the manager runs with AIRWAVES_DEMO=1".into(),
+        ));
+    }
     use rand::Rng;
     let mut rng = rand::rng();
 
@@ -180,6 +213,7 @@ pub async fn simulate_messages(
     }
 
     for msg in &messages {
+        crate::message_stats::record(&msg.decoder, &msg.message_type, 1);
         let _ = state.events_tx.send(crate::ws::Event::MessageReceived {
             source_node: msg.source_node.clone(),
             decoder: msg.decoder.clone(),

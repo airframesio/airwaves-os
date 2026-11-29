@@ -17,10 +17,12 @@ mod domain;
 mod error;
 mod forwarding;
 mod handlers;
+mod message_stats;
 mod netinstall;
 mod ports;
 mod sdr;
 mod xng;
+mod xng_live;
 mod ws;
 
 pub use error::AppError;
@@ -136,6 +138,7 @@ fn api_router(state: AppState) -> Router {
         // Message forwarding (multi-node)
         .route("/api/v1/messages/ingest", axum::routing::post(handlers::forwarding::ingest_messages))
         .route("/api/v1/messages", axum::routing::get(handlers::forwarding::get_messages))
+        .route("/api/v1/messages/stats", axum::routing::get(handlers::forwarding::get_message_stats))
         .route("/api/v1/forwarding/config", axum::routing::get(handlers::forwarding::get_forwarding_config))
         .route("/api/v1/forwarding/config", axum::routing::put(handlers::forwarding::set_forwarding_config))
         .route("/api/v1/forwarding/stats", axum::routing::get(handlers::forwarding::get_forwarding_stats))
@@ -208,6 +211,14 @@ async fn main() -> anyhow::Result<()> {
     // Spawn the UDP ingest listener: local decoders push decoded messages here
     // (over the network), which populates the Live Messages buffer.
     forwarding::spawn_message_ingest(
+        state.message_buffer.clone(),
+        state.forwarding_stats.clone(),
+        state.events_tx.clone(),
+    );
+
+    // Follow the xng app (the default decoder): its messages, aircraft and
+    // vessels, and message counts.
+    xng_live::spawn(
         state.message_buffer.clone(),
         state.forwarding_stats.clone(),
         state.events_tx.clone(),
