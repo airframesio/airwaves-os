@@ -13,8 +13,11 @@
 //!   `<serial|id>=<mhz>/<mhz>/...`. They must sit in the mode's band and
 //!   within one capture ([`max_span_mhz`]). SDRs not listed use xng's plan.
 //! - `XNG_FEED_AIRFRAMES`: `true` (default) or `false`.
-//! - Airband voice: set one SDR to `airband` in `XNG_MODES` and list the
-//!   channels in `XNG_AIRBAND_CHANNELS` (`120.500=SFO Tower, 121.800`). When
+//! - Airband voice: set one or more SDRs to `airband` in `XNG_MODES` and
+//!   list the channels in `XNG_AIRBAND_CHANNELS` (`120.500=SFO Tower,
+//!   121.800`). The channels are shared out across the airband SDRs, each
+//!   hearing channels within [`AIRBAND_MAX_SPAN_MHZ`] (see
+//!   [`allocate_airband`]). When
 //!   the device is signed in to Airframes (`atc.json`, written by the
 //!   manager's device sign-in) and `XNG_ATC_FEED` isn't `false`, the channels
 //!   are fed to the Airframes ATC network. `XNG_TRANSCRIBE=true` adds
@@ -55,11 +58,21 @@ pub const SDR_RECORD_PREFIX: &str = "XNG_SDR_";
 /// ATC credentials inside the container (the app dir is mounted at /etc/xng).
 pub const CONTAINER_ATC_CREDENTIALS: &str = "/etc/xng/atc.json";
 
-/// Modes the station file may name: the ones xng runs from a plan without
-/// hand-picked channels, plus `airband` (channels from XNG_AIRBAND_CHANNELS).
+/// Modes the station file may name, in the order the setup offers them.
+/// Most run from xng's built-in plan without hand-picked channels;
+/// [`needs_channels`] lists the ones that don't have one, and `airband` takes
+/// its channels from XNG_AIRBAND_CHANNELS. xng's `aero-c` (C-band feeder
+/// bursts) is left out: it needs a C-band LNB in front of the radio.
 pub const MODES: &[&str] = &[
-    "airband", "acars", "vdl2", "hfdl", "adsb", "uat", "ais", "iridium", "std-c", "sonde",
+    "airband", "acars", "vdl2", "hfdl", "adsb", "uat", "ads-l", "aero", "iridium", "std-c",
+    "ais", "vdes", "dsc", "navtex", "sonde", "sarsat", "vor", "ils", "dme", "aprs",
+    "meshtastic", "meshcore", "pocsag", "flex", "eot", "atcs", "time",
 ];
+
+/// Modes xng has no built-in channel plan for: the radio needs its own list.
+pub fn needs_channels(mode: &str) -> bool {
+    matches!(mode, "aero" | "vor" | "ils" | "dme")
+}
 
 /// Manager-side directory holding per-app config (`<dir>/<app id>/...`).
 pub fn apps_dir() -> PathBuf {
@@ -90,15 +103,19 @@ pub struct Session {
     pub channels: Vec<String>,
     /// The manager's id of the SDR (`usb-...`), to record the assignment.
     pub device_id: String,
+    /// Airband sessions: this radio's share of XNG_AIRBAND_CHANNELS
+    /// (frequency, label), from [`allocate_airband`].
+    pub airband_channels: Vec<(String, Option<String>)>,
 }
 
 /// Frequency range (MHz) a radio type can tune, roughly; used to offer only
 /// the modes a radio can actually receive.
 fn tuning_range_mhz(device_type: &SdrType) -> &'static [(f64, f64)] {
     match device_type {
-        // R820T/R828D tuners; HF only on HF-capable models (V4, direct
-        // sampling), which the USB ids don't reveal, so HF is allowed.
-        SdrType::RtlSdr => &[(0.5, 1766.0)],
+        // R820T/R828D tuners; HF and MF only on HF-capable models (V4,
+        // direct sampling), which the USB ids don't reveal, so they are
+        // allowed.
+        SdrType::RtlSdr => &[(0.4, 1766.0)],
         SdrType::Airspy => &[(24.0, 1800.0)],
         SdrType::AirspyHf => &[(0.0005, 31.0), (60.0, 260.0)],
         SdrType::HackRf => &[(1.0, 6000.0)],
@@ -121,6 +138,24 @@ pub fn mode_band_mhz(mode: &str) -> Option<(f64, f64)> {
         "iridium" => (1616.0, 1627.0),
         "std-c" => (1537.0, 1542.0),
         "sonde" => (400.0, 406.0),
+        "aero" => (1525.0, 1559.0),
+        "ads-l" => (868.0, 868.6),
+        "vdes" => (161.9, 162.1),
+        "dsc" => (2.1, 16.9),
+        "navtex" => (0.49, 0.52),
+        "sarsat" => (406.0, 406.1),
+        "vor" => (108.0, 118.0),
+        // Localizers (108.1 to 112) and glide slopes (328.6 to 335.4).
+        "ils" => (108.1, 335.4),
+        "dme" => (962.0, 1213.0),
+        "aprs" => (144.3, 146.0),
+        // Meshtastic and MeshCore: the 868 (EU) and 915 (US) ISM bands.
+        "meshtastic" | "meshcore" => (863.0, 928.0),
+        "pocsag" => (138.0, 932.0),
+        "flex" => (929.0, 932.0),
+        "eot" => (452.9, 458.0),
+        "atcs" => (896.0, 936.0),
+        "time" => (2.5, 20.0),
         _ => return None,
     })
 }
@@ -143,10 +178,12 @@ pub fn supported_modes(device_type: &SdrType) -> Vec<&'static str> {
 }
 
 /// Widest spread of channels one capture holds for a plan mode, in MHz:
-/// 80% of the usual sample rate (2.4 MS/s; 768 kS/s for HFDL).
+/// 80% of the mode's usual sample rate (2.4 MS/s; 2 MS/s for the LoRa
+/// meshes and ADS-L; 768 kS/s for the HF modes).
 pub fn max_span_mhz(mode: &str) -> f64 {
     match mode {
-        "hfdl" => 0.6,
+        "hfdl" | "dsc" | "navtex" | "time" => 0.6,
+        "meshtastic" | "meshcore" | "ads-l" => 1.6,
         _ => 1.9,
     }
 }
@@ -219,6 +256,17 @@ fn parse_overrides(raw: &str) -> Result<HashMap<String, Override>, String> {
     Ok(out)
 }
 
+/// MHz with three decimals, or four when the channel needs them (DSC's
+/// 2.1875 MHz).
+fn format_mhz(mhz: f64) -> String {
+    let three = format!("{mhz:.3}");
+    if (three.parse::<f64>().unwrap_or(mhz) - mhz).abs() > 1e-9 {
+        format!("{mhz:.4}")
+    } else {
+        three
+    }
+}
+
 /// Parse `XNG_CHANNELS`: `<serial|id>=<mhz>/<mhz>/...` per SDR.
 pub fn parse_channel_lists(raw: &str) -> Result<HashMap<String, Vec<String>>, String> {
     let mut out = HashMap::new();
@@ -235,10 +283,10 @@ pub fn parse_channel_lists(raw: &str) -> Result<HashMap<String, Vec<String>>, St
             let mhz: f64 = f
                 .parse()
                 .map_err(|_| format!("'{item}': '{f}' should be a frequency in MHz"))?;
-            if !(0.5..=2000.0).contains(&mhz) {
+            if !(0.4..=2000.0).contains(&mhz) {
                 return Err(format!("'{item}': {f} MHz is out of range"));
             }
-            let f = format!("{mhz:.3}");
+            let f = format_mhz(mhz);
             if !list.contains(&f) {
                 list.push(f);
             }
@@ -268,6 +316,15 @@ pub fn check_channels(mode: &str, channels: &[String]) -> Result<(), String> {
         // A little slack around the band for channels at its edges.
         if let Some(f) = mhz.iter().find(|f| **f < lo - 0.5 || **f > hi + 0.5) {
             return Err(format!("{f:.3} MHz is outside the {mode} band ({lo} to {hi} MHz)"));
+        }
+    }
+    // ILS is two bands: localizers (108.1-111.95) and glide slopes
+    // (329.15-335.0); nothing between them.
+    if mode == "ils" {
+        if let Some(f) = mhz.iter().find(|f| **f > 112.5 && **f < 328.6) {
+            return Err(format!(
+                "{f:.3} MHz is between the ILS localizer (108.1 to 111.95 MHz) and glide slope (329.15 to 335 MHz) bands"
+            ));
         }
     }
     let lo = mhz.iter().copied().fold(f64::INFINITY, f64::min);
@@ -325,18 +382,38 @@ pub fn sessions_with_channels<'a>(
             continue;
         }
         let name = d.configured_name.as_deref().unwrap_or(&d.name);
-        if chosen.is_some() && !supported_modes(&d.device_type).contains(&mode.as_str()) {
-            let (lo, hi) = mode_band_mhz(&mode).unwrap_or_default();
-            return Err(format!(
-                "{name} can't tune {mode} ({lo} to {hi} MHz); pick another mode for it"
-            ));
-        }
         let channels = serial
             .and_then(|s| lists.get(s))
             .or_else(|| lists.get(&d.id))
             .cloned()
             .unwrap_or_default();
+        // A radio that can't tune the mode's whole band can still hear the
+        // channels listed for it (ILS localizers on an Airspy HF+), so a
+        // channel list is checked channel by channel instead.
+        if chosen.is_some()
+            && !is_wideband(&mode)
+            && !channels.is_empty()
+            && mode_band_mhz(&mode).is_some()
+        {
+            let ranges = tuning_range_mhz(&d.device_type);
+            if let Some(f) = channels.iter().find(|f| {
+                let mhz: f64 = f.parse().unwrap_or(0.0);
+                !ranges.iter().any(|(a, b)| *a <= mhz && mhz <= *b)
+            }) {
+                return Err(format!("{name} can't tune {f} MHz; pick another channel or radio"));
+            }
+        } else if chosen.is_some() && !supported_modes(&d.device_type).contains(&mode.as_str()) {
+            let (lo, hi) = mode_band_mhz(&mode).unwrap_or_default();
+            return Err(format!(
+                "{name} can't tune {mode} ({lo} to {hi} MHz); pick another mode for it"
+            ));
+        }
         check_channels(&mode, &channels).map_err(|e| format!("{name}: {e}"))?;
+        if needs_channels(&mode) && channels.is_empty() {
+            return Err(format!(
+                "{name}: {mode} has no built-in channel plan; list the channels it should hear"
+            ));
+        }
         let sdr = match serial {
             Some(s) => format!("driver={drv},serial={s}"),
             None => format!("driver={drv}"),
@@ -347,6 +424,7 @@ pub fn sessions_with_channels<'a>(
             gain,
             channels,
             device_id: d.id.clone(),
+            airband_channels: Vec::new(),
         });
     }
     Ok(out)
@@ -412,8 +490,8 @@ pub struct Airband {
 pub const AIRBAND_MAX_SPAN_MHZ: f64 = 2.0;
 
 /// Parse `XNG_AIRBAND_CHANNELS`: `freq[=label]` separated by commas or
-/// newlines. Frequencies are MHz between 108 and 400, all within
-/// [`AIRBAND_MAX_SPAN_MHZ`] of each other.
+/// newlines. Frequencies are MHz between 108 and 400; how they fit the
+/// airband radios is checked by [`allocate_airband`].
 pub fn parse_airband_channels(raw: &str) -> Result<Vec<(String, Option<String>)>, String> {
     let mut out: Vec<(String, Option<String>)> = Vec::new();
     for item in raw
@@ -446,18 +524,96 @@ pub fn parse_airband_channels(raw: &str) -> Result<Vec<(String, Option<String>)>
         }
         out.push((freq, label.map(str::to_string)));
     }
-    let mhz = |(f, _): &(String, Option<String>)| f.parse::<f64>().unwrap_or(0.0);
-    if let (Some(lo), Some(hi)) = (
-        out.iter().map(mhz).reduce(f64::min),
-        out.iter().map(mhz).reduce(f64::max),
-    ) {
-        if hi - lo > AIRBAND_MAX_SPAN_MHZ + 1e-9 {
-            return Err(format!(
-                "the channels span {lo:.3} to {hi:.3} MHz; one radio can hear channels within {AIRBAND_MAX_SPAN_MHZ} MHz of each other"
-            ));
+    Ok(out)
+}
+
+/// One airband channel: frequency in MHz (`120.500`) and an optional label.
+pub type AirbandChannel = (String, Option<String>);
+
+/// The key a radio is known by in the settings: its serial, else the
+/// manager's device id (the control app's `XngRadio.key`).
+fn session_key(s: &Session) -> &str {
+    s.sdr
+        .split(',')
+        .find_map(|p| p.strip_prefix("serial="))
+        .unwrap_or(&s.device_id)
+}
+
+/// Give each airband session its share of `channels`. Lower channel groups
+/// go to the radio whose key sorts first (byte order), so the control app,
+/// which lists radios in its own order, can show the same split.
+pub fn assign_airband(sessions: &mut [Session], channels: &[AirbandChannel]) -> Result<(), String> {
+    let mut airband: Vec<&mut Session> = sessions.iter_mut().filter(|s| s.mode == "airband").collect();
+    airband.sort_by(|a, b| session_key(a).cmp(session_key(b)));
+    let shares = allocate_airband(channels, airband.len())?;
+    for (s, share) in airband.into_iter().zip(shares) {
+        s.airband_channels = share;
+    }
+    Ok(())
+}
+
+/// Most airband channels one radio is given (xng's CPU per radio; the setup
+/// page uses the same limit).
+pub const AIRBAND_MAX_CHANNELS_PER_RADIO: usize = 12;
+
+/// Share airband channels out across `radios` airband radios, lowest
+/// frequencies first. Channels are packed into the fewest groups that each
+/// fit one radio ([`AIRBAND_MAX_SPAN_MHZ`], at most
+/// [`AIRBAND_MAX_CHANNELS_PER_RADIO`] channels); spare radios then take half
+/// of the largest group, so every airband radio has work and the load is
+/// spread. The control app (`airbandAllocation.ts`) does the same, so the
+/// page shows the split the manager writes.
+pub fn allocate_airband(
+    channels: &[AirbandChannel],
+    radios: usize,
+) -> Result<Vec<Vec<AirbandChannel>>, String> {
+    if radios == 0 {
+        return Ok(Vec::new());
+    }
+    let mhz = |c: &AirbandChannel| c.0.parse::<f64>().unwrap_or(0.0);
+    let mut sorted = channels.to_vec();
+    sorted.sort_by(|a, b| mhz(a).total_cmp(&mhz(b)));
+    let mut groups: Vec<Vec<AirbandChannel>> = Vec::new();
+    for c in sorted {
+        match groups.last_mut() {
+            Some(g)
+                if g.len() < AIRBAND_MAX_CHANNELS_PER_RADIO
+                    && mhz(&c) - mhz(&g[0]) <= AIRBAND_MAX_SPAN_MHZ + 1e-9 =>
+            {
+                g.push(c)
+            }
+            _ => groups.push(vec![c]),
         }
     }
-    Ok(out)
+    if groups.len() > radios {
+        return Err(format!(
+            "the airband channels need {} radios (each hears channels within {AIRBAND_MAX_SPAN_MHZ} MHz, at most {AIRBAND_MAX_CHANNELS_PER_RADIO}) but {radios} {} set to airband; add a radio or drop channels",
+            groups.len(),
+            if radios == 1 { "is" } else { "are" }
+        ));
+    }
+    while groups.len() < radios {
+        // The largest group (lowest frequency first on a tie) gives up its
+        // upper half.
+        let Some((i, _)) = groups
+            .iter()
+            .enumerate()
+            .filter(|(_, g)| g.len() > 1)
+            .max_by(|(ia, a), (ib, b)| a.len().cmp(&b.len()).then(ib.cmp(ia)))
+        else {
+            break;
+        };
+        let half = groups[i].len().div_ceil(2);
+        let upper = groups[i].split_off(half);
+        groups.insert(i + 1, upper);
+    }
+    if groups.len() < radios {
+        return Err(format!(
+            "{radios} radios are set to airband but there are only {} channels; add channels or use a radio for another mode",
+            groups.iter().map(Vec::len).sum::<usize>()
+        ));
+    }
+    Ok(groups)
 }
 
 #[derive(Serialize)]
@@ -544,8 +700,8 @@ pub fn render_station(
                 },
                 receiver_pos: pos.clone(),
                 airband: (s.mode == "airband").then(|| SessionAirbandFile {
-                    channel: airband
-                        .channels
+                    channel: s
+                        .airband_channels
                         .iter()
                         .map(|(freq, label)| ChannelFile {
                             freq: freq.clone(),
@@ -673,14 +829,10 @@ pub async fn prepare(
         ));
     }
 
+    let mut sessions = sessions;
     let mut airband = Airband::default();
     let airband_sessions = sessions.iter().filter(|s| s.mode == "airband").count();
-    if airband_sessions > 1 {
-        return Err(AppError::BadRequest(
-            "Only one SDR can run airband for now; set the others to another mode.".into(),
-        ));
-    }
-    if airband_sessions == 1 {
+    if airband_sessions > 0 {
         airband.channels = parse_airband_channels(
             env.get(AIRBAND_CHANNELS_KEY)
                 .map(String::as_str)
@@ -692,6 +844,7 @@ pub async fn prepare(
                 "An SDR is set to airband: list its channels in XNG_AIRBAND_CHANNELS, e.g. 120.500=Tower, 121.800=Ground.".into(),
             ));
         }
+        assign_airband(&mut sessions, &airband.channels).map_err(AppError::BadRequest)?;
         if flag(ATC_FEED_KEY, true) {
             if crate::airframes::signed_in().await {
                 let name = env
@@ -875,9 +1028,8 @@ mod tests {
             .contains("outside"));
         assert!(parse_airband_channels("tower").unwrap_err().contains("MHz"));
         assert!(parse_airband_channels("118.0,120.0").is_ok());
-        assert!(parse_airband_channels("118.0,120.5")
-            .unwrap_err()
-            .contains("within 2 MHz"));
+        // Wide lists are fine here; allocate_airband checks the radios.
+        assert!(parse_airband_channels("118.0,127.5").is_ok());
         assert!(parse_airband_channels("120.5,120.500")
             .unwrap_err()
             .contains("twice"));
@@ -896,17 +1048,18 @@ mod tests {
                 sdr: "driver=rtlsdr,serial=2".into(),
                 mode: "airband".into(),
                 gain: None,
+                airband_channels: vec![
+                    ("120.500".into(), Some("SFO \"Tower\"".into())),
+                    ("121.800".into(), None),
+                ],
                 ..Default::default()
             },
         ];
         let ab = Airband {
-            channels: vec![
-                ("120.500".into(), Some("SFO \"Tower\"".into())),
-                ("121.800".into(), None),
-            ],
             atc: Some("Ridge".into()),
             transcribe: true,
             atc_precision_m: 5000,
+            ..Default::default()
         };
         let out = render_station("XX-KSFO", true, None, &s, &ab);
         let v: toml::Value = toml::from_str(&out).unwrap();
@@ -920,6 +1073,122 @@ mod tests {
         assert_eq!(atc["station-name"].as_str(), Some("Ridge"));
         assert_eq!(atc["location-precision-m"].as_integer(), Some(5000));
         assert!(v["outputs"]["airband"].get("transcribe").is_some());
+    }
+
+    fn ch(list: &str) -> Vec<(String, Option<String>)> {
+        parse_airband_channels(list).unwrap()
+    }
+
+    fn freqs(groups: &[Vec<(String, Option<String>)>]) -> Vec<Vec<&str>> {
+        groups
+            .iter()
+            .map(|g| g.iter().map(|c| c.0.as_str()).collect())
+            .collect()
+    }
+
+    #[test]
+    fn airband_channels_are_shared_across_radios() {
+        // Two clusters need two radios, lowest first; labels travel along.
+        let g = allocate_airband(&ch("124.350=App, 118.700=Twr, 119.100, 125.300"), 2).unwrap();
+        assert_eq!(
+            freqs(&g),
+            vec![vec!["118.700", "119.100"], vec!["124.350", "125.300"]]
+        );
+        assert_eq!(g[0][0].1.as_deref(), Some("Twr"));
+        // Too spread out for one radio.
+        let e = allocate_airband(&ch("118.700, 124.350"), 1).unwrap_err();
+        assert!(e.contains("need 2 radios") && e.contains("1 is set"), "{e}");
+        // One cluster, two radios: the second takes the upper half.
+        let g = allocate_airband(&ch("118.1, 118.3, 118.5, 118.7, 119.0"), 2).unwrap();
+        assert_eq!(
+            freqs(&g),
+            vec![vec!["118.100", "118.300", "118.500"], vec!["118.700", "119.000"]]
+        );
+        // More radios than channels.
+        assert!(allocate_airband(&ch("118.1"), 2)
+            .unwrap_err()
+            .contains("only 1 channels"));
+        // At most 12 per radio, even inside 2 MHz.
+        let many: Vec<String> = (0..14).map(|i| format!("{:.3}", 118.0 + i as f64 * 0.025)).collect();
+        let g = allocate_airband(&ch(&many.join(",")), 2).unwrap();
+        assert_eq!((g[0].len(), g[1].len()), (12, 2));
+        assert!(allocate_airband(&ch(&many.join(",")), 1).is_err());
+    }
+
+    #[test]
+    fn airband_shares_follow_the_radio_keys() {
+        let mut s = vec![
+            Session { sdr: "driver=rtlsdr,serial=B".into(), mode: "airband".into(), ..Default::default() },
+            Session { sdr: "driver=rtlsdr,serial=X".into(), mode: "acars".into(), ..Default::default() },
+            Session { sdr: "driver=rtlsdr".into(), mode: "airband".into(), device_id: "A-usb".into(), ..Default::default() },
+        ];
+        assign_airband(&mut s, &ch("125.250, 118.700")).unwrap();
+        assert_eq!(s[2].airband_channels[0].0, "118.700");
+        assert_eq!(s[0].airband_channels[0].0, "125.250");
+        assert!(s[1].airband_channels.is_empty());
+    }
+
+    #[test]
+    fn every_airband_session_gets_its_share() {
+        let s = vec![
+            Session {
+                sdr: "driver=rtlsdr,serial=1".into(),
+                mode: "airband".into(),
+                airband_channels: ch("118.700=KSMF Tower"),
+                ..Default::default()
+            },
+            Session {
+                sdr: "driver=rtlsdr,serial=2".into(),
+                mode: "airband".into(),
+                airband_channels: ch("125.250"),
+                ..Default::default()
+            },
+        ];
+        let v: toml::Value =
+            toml::from_str(&render_station("XX", true, None, &s, &Airband::default())).unwrap();
+        assert_eq!(v["session"][0]["airband"]["channel"][0]["freq"].as_str(), Some("118.700"));
+        assert_eq!(v["session"][1]["airband"]["channel"][0]["freq"].as_str(), Some("125.250"));
+        assert_eq!(v["session"][1]["airband"]["channel"].as_array().unwrap().len(), 1);
+    }
+
+    #[test]
+    fn newer_modes_are_accepted_and_checked() {
+        let devices = vec![dev("a", SdrType::RtlSdr, Some("1")), dev("b", SdrType::AirspyHf, Some("2"))];
+        for m in ["aprs", "sarsat", "meshtastic", "pocsag", "navtex", "ads-l", "vdes", "time"] {
+            let s = sessions_with_channels(&devices[..1], &format!("1={m}"), "").unwrap();
+            assert_eq!(s[0].mode, m);
+        }
+        // No built-in plan: channels are required.
+        assert!(sessions_with_channels(&devices, "1=aero", "")
+            .unwrap_err()
+            .contains("no built-in channel plan"));
+        let s = sessions_with_channels(&devices, "1=aero", "1=1545.880/1546.045").unwrap();
+        assert_eq!(s[0].channels, vec!["1545.880", "1546.045"]);
+        let s = sessions_with_channels(&devices, "2=dsc", "2=2.1875/2.1775").unwrap();
+        assert_eq!(s[1].channels, vec!["2.1875", "2.1775"]);
+        assert!(sessions_with_channels(&devices, "1=vor", "1=131.550")
+            .unwrap_err()
+            .contains("outside the vor band"));
+        // The HF radio can't reach L-band or the meshes.
+        assert!(sessions_with_channels(&devices, "2=meshtastic", "")
+            .unwrap_err()
+            .contains("can't tune"));
+        let hf = supported_modes(&SdrType::AirspyHf);
+        assert!(hf.contains(&"navtex") && hf.contains(&"dsc") && !hf.contains(&"aero"));
+        // Listed channels are checked one by one: ILS localizers fit the HF
+        // radio's 60-260 MHz range, glide slopes don't.
+        let s = sessions_with_channels(&devices, "2=ils", "2=110.300").unwrap();
+        assert_eq!(s[1].channels, vec!["110.300"]);
+        assert!(sessions_with_channels(&devices, "2=ils", "2=110.300/335.000")
+            .unwrap_err()
+            .contains("can't tune 335.000 MHz"));
+        assert!(sessions_with_channels(&devices, "1=ils", "1=200.000")
+            .unwrap_err()
+            .contains("between the ILS localizer"));
+        let s = sessions_with_channels(&devices, "1=ils", "1=332.600").unwrap();
+        assert_eq!(s[0].channels, vec!["332.600"]);
+        let s = sessions_with_channels(&devices, "1=navtex", "1=0.490").unwrap();
+        assert_eq!(s[0].channels, vec!["0.490"]);
     }
 
     #[test]
