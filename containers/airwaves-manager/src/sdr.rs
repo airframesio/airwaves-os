@@ -84,7 +84,7 @@ pub fn serial_from_sdr_value(value: &str) -> Option<String> {
     None
 }
 
-fn key_allows_bare_serial(key: &str) -> bool {
+pub(crate) fn key_allows_bare_serial(key: &str) -> bool {
     let key = key.to_ascii_uppercase();
     if key.contains("TYPE")
         || key.contains("FREQUENC")
@@ -534,6 +534,7 @@ mod tests {
             assigned_to: None,
             configured_name: None,
             configured_serial: None,
+            usb_port: None,
         }];
 
         assert!(enrich_app_sdr_metadata(&mut app, &devices));
@@ -564,6 +565,7 @@ mod tests {
                 assigned_to: None,
                 configured_name: None,
                 configured_serial: None,
+                usb_port: None,
             },
             SdrDevice {
                 id: "0bda:2838-001-bus009-dev012".to_string(),
@@ -576,6 +578,7 @@ mod tests {
                 assigned_to: None,
                 configured_name: None,
                 configured_serial: None,
+                usb_port: None,
             },
         ];
 
@@ -686,6 +689,7 @@ mod tests {
                 assigned_to: None,
                 configured_name: None,
                 configured_serial: None,
+                usb_port: None,
             },
             SdrDevice {
                 id: "0bda:2838-002-bus009-dev009".to_string(),
@@ -698,6 +702,7 @@ mod tests {
                 assigned_to: None,
                 configured_name: None,
                 configured_serial: None,
+                usb_port: None,
             },
         ];
         let hub = CatalogApp {

@@ -748,6 +748,7 @@ mod tests {
             assigned_to: None,
             configured_name: None,
             configured_serial: None,
+            usb_port: None,
         }
     }
 
