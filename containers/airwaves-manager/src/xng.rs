@@ -283,7 +283,7 @@ pub fn parse_channel_lists(raw: &str) -> Result<HashMap<String, Vec<String>>, St
             let mhz: f64 = f
                 .parse()
                 .map_err(|_| format!("'{item}': '{f}' should be a frequency in MHz"))?;
-            if !(0.5..=2000.0).contains(&mhz) {
+            if !(0.4..=2000.0).contains(&mhz) {
                 return Err(format!("'{item}': {f} MHz is out of range"));
             }
             let f = format_mhz(mhz);
@@ -316,6 +316,15 @@ pub fn check_channels(mode: &str, channels: &[String]) -> Result<(), String> {
         // A little slack around the band for channels at its edges.
         if let Some(f) = mhz.iter().find(|f| **f < lo - 0.5 || **f > hi + 0.5) {
             return Err(format!("{f:.3} MHz is outside the {mode} band ({lo} to {hi} MHz)"));
+        }
+    }
+    // ILS is two bands: localizers (108.1-111.95) and glide slopes
+    // (329.15-335.0); nothing between them.
+    if mode == "ils" {
+        if let Some(f) = mhz.iter().find(|f| **f > 112.5 && **f < 328.6) {
+            return Err(format!(
+                "{f:.3} MHz is between the ILS localizer (108.1 to 111.95 MHz) and glide slope (329.15 to 335 MHz) bands"
+            ));
         }
     }
     let lo = mhz.iter().copied().fold(f64::INFINITY, f64::min);
@@ -373,17 +382,32 @@ pub fn sessions_with_channels<'a>(
             continue;
         }
         let name = d.configured_name.as_deref().unwrap_or(&d.name);
-        if chosen.is_some() && !supported_modes(&d.device_type).contains(&mode.as_str()) {
-            let (lo, hi) = mode_band_mhz(&mode).unwrap_or_default();
-            return Err(format!(
-                "{name} can't tune {mode} ({lo} to {hi} MHz); pick another mode for it"
-            ));
-        }
         let channels = serial
             .and_then(|s| lists.get(s))
             .or_else(|| lists.get(&d.id))
             .cloned()
             .unwrap_or_default();
+        // A radio that can't tune the mode's whole band can still hear the
+        // channels listed for it (ILS localizers on an Airspy HF+), so a
+        // channel list is checked channel by channel instead.
+        if chosen.is_some()
+            && !is_wideband(&mode)
+            && !channels.is_empty()
+            && mode_band_mhz(&mode).is_some()
+        {
+            let ranges = tuning_range_mhz(&d.device_type);
+            if let Some(f) = channels.iter().find(|f| {
+                let mhz: f64 = f.parse().unwrap_or(0.0);
+                !ranges.iter().any(|(a, b)| *a <= mhz && mhz <= *b)
+            }) {
+                return Err(format!("{name} can't tune {f} MHz; pick another channel or radio"));
+            }
+        } else if chosen.is_some() && !supported_modes(&d.device_type).contains(&mode.as_str()) {
+            let (lo, hi) = mode_band_mhz(&mode).unwrap_or_default();
+            return Err(format!(
+                "{name} can't tune {mode} ({lo} to {hi} MHz); pick another mode for it"
+            ));
+        }
         check_channels(&mode, &channels).map_err(|e| format!("{name}: {e}"))?;
         if needs_channels(&mode) && channels.is_empty() {
             return Err(format!(
@@ -1151,6 +1175,20 @@ mod tests {
             .contains("can't tune"));
         let hf = supported_modes(&SdrType::AirspyHf);
         assert!(hf.contains(&"navtex") && hf.contains(&"dsc") && !hf.contains(&"aero"));
+        // Listed channels are checked one by one: ILS localizers fit the HF
+        // radio's 60-260 MHz range, glide slopes don't.
+        let s = sessions_with_channels(&devices, "2=ils", "2=110.300").unwrap();
+        assert_eq!(s[1].channels, vec!["110.300"]);
+        assert!(sessions_with_channels(&devices, "2=ils", "2=110.300/335.000")
+            .unwrap_err()
+            .contains("can't tune 335.000 MHz"));
+        assert!(sessions_with_channels(&devices, "1=ils", "1=200.000")
+            .unwrap_err()
+            .contains("between the ILS localizer"));
+        let s = sessions_with_channels(&devices, "1=ils", "1=332.600").unwrap();
+        assert_eq!(s[0].channels, vec!["332.600"]);
+        let s = sessions_with_channels(&devices, "1=navtex", "1=0.490").unwrap();
+        assert_eq!(s[0].channels, vec!["0.490"]);
     }
 
     #[test]
