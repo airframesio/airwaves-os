@@ -2,11 +2,11 @@
   {
     "id": "xng",
     "name": "xng: Feed Airframes",
-    "version": "0.23.1",
+    "version": "0.30.1",
     "category": "decoder",
-    "description": "One decoder for every SDR: ACARS, VDL2, HFDL, ADS-B, AIS and more, fed to Airframes under one station ID.",
+    "description": "One decoder for every SDR: ACARS, VDL2, HFDL, ADS-B, AIS, satellite, airband voice and more, fed to Airframes under one station ID.",
     "long_description": "xng decodes VHF ACARS, VDL Mode 2, HFDL, Mode S/ADS-B, UAT, AIS, Inmarsat Aero, Iridium and more in one process. Airwaves gives each free SDR a mode that suits its hardware (HF receivers decode HFDL; RTL-SDRs take ACARS, VDL2, ADS-B and AIS in turn), picks channels from xng's built-in plans and feeds Airframes with one station ID, suffixed per mode (XX-KSEA-ACARS, XX-KSEA-VDL2, ...). The install flow lists your radios, shows which ones other apps use or could give up, and lets you pick a mode, channels and gain for each.",
-    "image": "ghcr.io/airframesio/xng:0.23.1",
+    "image": "ghcr.io/airframesio/xng:0.30.1",
     "icon": null,
     "ports": [
       {
@@ -50,7 +50,7 @@
         "kind": "text",
         "default": "",
         "required": false,
-        "help": "Leave blank to let Airwaves choose. Otherwise serial=mode, comma separated, e.g. 00000001=acars, 00000002=adsb@40. Modes: airband, acars, vdl2, hfdl, adsb, uat, ais, iridium, std-c, sonde, or off."
+        "help": "Leave blank to let Airwaves choose. Otherwise serial=mode, comma separated, e.g. 00000001=acars, 00000002=adsb@40. Modes: airband, acars, vdl2, hfdl, adsb, uat, ads-l, aero, iridium, std-c, ais, vdes, dsc, navtex, sonde, sarsat, vor, ils, dme, aprs, meshtastic, meshcore, pocsag, flex, eot, atcs, time, or off. aero, vor, ils and dme need their channels in Channels per radio."
       },
       {
         "key": "XNG_CHANNELS",
@@ -78,7 +78,7 @@
         "kind": "text",
         "default": "",
         "required": false,
-        "help": "For an SDR set to airband: frequencies in MHz with optional labels, e.g. 120.500=Tower, 121.800=Ground. They must fit in one 2.4 MHz window."
+        "help": "For the SDRs set to airband: frequencies in MHz with optional labels, e.g. 120.500=Tower, 121.800=Ground. They are shared out across the airband SDRs; each hears channels within 2 MHz of each other, up to 12."
       },
       {
         "key": "XNG_ATC_FEED",
@@ -121,7 +121,7 @@
       "Uses every SDR that no other app has been given. Stop or reassign other decoders first if you want xng to use their radios.",
       "Set your station location in Settings so ADS-B and the map have a receiver position.",
       "The xng dashboard (map and live messages) is on port 8090.",
-      "To feed ATC audio, set one SDR to airband, list its channels, and sign this device in to Airframes."
+      "To feed ATC audio, set one or more SDRs to airband, list the channels, and sign this device in to Airframes."
     ],
     "outputs": [
       {
