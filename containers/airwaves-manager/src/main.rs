@@ -11,6 +11,7 @@ use tracing_subscriber::{layer::SubscriberExt, util::SubscriberInitExt};
 mod adapters;
 mod airframes;
 mod link;
+mod location;
 mod auto_update;
 mod backup;
 mod device_analytics;
@@ -24,6 +25,7 @@ mod remote;
 mod ports;
 mod profiling;
 mod sdr;
+mod sdr_serials;
 mod xng;
 mod xng_live;
 mod xng_radios;
@@ -81,6 +83,7 @@ fn api_router(state: AppState) -> Router {
         // Hardware endpoints
         .route("/api/v1/hardware/devices", axum::routing::get(handlers::hardware::list_devices))
         .route("/api/v1/hardware/sdr", axum::routing::get(handlers::hardware::list_sdr))
+        .route("/api/v1/hardware/sdr/serials", axum::routing::post(sdr_serials::write_serials))
         .route("/api/v1/hardware/sdr/{id}", axum::routing::put(handlers::hardware::update_sdr))
         // Network endpoints
         .route("/api/v1/network/interfaces", axum::routing::get(handlers::network::list_interfaces))
@@ -93,6 +96,8 @@ fn api_router(state: AppState) -> Router {
         .route("/api/v1/proxy/generate", axum::routing::post(handlers::proxy::generate_nginx_config))
         // Config endpoints
         .route("/api/v1/config", axum::routing::get(handlers::config::get_config))
+        .route("/api/v1/location", axum::routing::get(location::get_location).put(location::put_location))
+        .route("/api/v1/location/detect", axum::routing::get(location::detect_location))
         .route("/api/v1/config", axum::routing::put(handlers::config::update_config))
         .route("/api/v1/config/backup", axum::routing::get(handlers::config::export_backup))
         .route("/api/v1/config/restore", axum::routing::post(handlers::config::import_backup))
@@ -372,6 +377,7 @@ fn spawn_app_reconciler(state: AppState) {
                     for (k, v) in handlers::apps::recorded_app_env(&config, &id) {
                         app.env.insert(k, v);
                     }
+                    location::fill_position(&mut app, &config);
                     if let Err(e) = state.docker.install_app(&app).await {
                         tracing::warn!("Reconcile: failed to re-create {}: {}", cname, e);
                     }

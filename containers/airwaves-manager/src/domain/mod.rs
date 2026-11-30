@@ -101,6 +101,10 @@ pub struct UsbDevice {
     pub serial: Option<String>,
     pub bus: u8,
     pub address: u8,
+    /// sysfs name of the USB port (`1-1.4`): stays the same across replugs
+    /// and serial changes, unlike the device address.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub port: Option<String>,
 }
 
 /// SDR device (identified USB device)
@@ -118,6 +122,10 @@ pub struct SdrDevice {
     pub configured_name: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub configured_serial: Option<String>,
+    /// Physical USB port (`1-1.4`), for ordering radios and finding a radio
+    /// again after its serial changes.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub usb_port: Option<String>,
 }
 
 #[derive(Debug, Serialize, Deserialize, Clone)]
@@ -171,12 +179,64 @@ pub struct DeviceConfig {
     pub hostname: String,
 }
 
-#[derive(Debug, Serialize, Deserialize, Clone)]
+#[derive(Debug, Serialize, Deserialize, Clone, Default)]
 pub struct StationConfig {
     pub latitude: f64,
     pub longitude: f64,
     pub altitude_m: i32,
     pub operator: String,
+    /// How the position was set: `browser`, `ip`, `search`, `map`,
+    /// `manual` or `netinstall`. Empty for configs from before 1.0.50.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub source: String,
+    /// Uncertainty of the position in metres, when known (browser and IP
+    /// detection report one).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub accuracy_m: Option<f64>,
+    /// What other services are told (see `location.rs`).
+    #[serde(default)]
+    pub sharing: LocationSharing,
+}
+
+/// How much of the station position a destination gets.
+#[derive(Debug, Serialize, Deserialize, Clone, Copy, PartialEq, Eq, Default)]
+#[serde(rename_all = "lowercase")]
+pub enum ShareLevel {
+    #[default]
+    Precise,
+    /// Snapped to the middle of a grid cell `approx_km` wide.
+    Approximate,
+    /// No position at all.
+    Hidden,
+}
+
+#[derive(Debug, Serialize, Deserialize, Clone, PartialEq)]
+pub struct LocationSharing {
+    /// The station position Airwaves OS reports to Airframes (station
+    /// registration and the ATC audio feed).
+    #[serde(default)]
+    pub airframes: ShareLevel,
+    /// The position filled into feeder apps for other networks (category
+    /// `feeder`). Never hidden; MLAT needs it precise.
+    #[serde(default)]
+    pub feeders: ShareLevel,
+    /// Grid size for approximate positions, in km.
+    #[serde(default = "default_approx_km")]
+    pub approx_km: u32,
+}
+
+fn default_approx_km() -> u32 {
+    5
+}
+
+impl Default for LocationSharing {
+    fn default() -> Self {
+        Self {
+            airframes: ShareLevel::Precise,
+            feeders: ShareLevel::Precise,
+            approx_km: default_approx_km(),
+        }
+    }
 }
 
 #[derive(Debug, Serialize, Deserialize, Clone)]

@@ -28,7 +28,9 @@
 //! is in `xng_radios.rs`.
 //!
 //! The station position comes from the device settings (config.json
-//! `station.latitude/longitude`) when set.
+//! `station.latitude/longitude`) when set. xng uses it as is on the device;
+//! the ATC feed rounds it per the Airframes location sharing level
+//! (`location.rs`).
 
 use serde::Serialize;
 use std::collections::HashMap;
@@ -453,6 +455,9 @@ pub struct Airband {
     /// Feed the Airframes ATC network under this station name.
     pub atc: Option<String>,
     pub transcribe: bool,
+    /// How finely the ATC feed reports the station position, in metres
+    /// (0 = 500). Set from the Airframes location sharing level.
+    pub atc_precision_m: u32,
 }
 
 /// Widest spread of airband channels one radio is set up for. xng captures
@@ -500,6 +505,28 @@ pub fn parse_airband_channels(raw: &str) -> Result<Vec<(String, Option<String>)>
 
 /// One airband channel: frequency in MHz (`120.500`) and an optional label.
 pub type AirbandChannel = (String, Option<String>);
+
+/// The key a radio is known by in the settings: its serial, else the
+/// manager's device id (the control app's `XngRadio.key`).
+fn session_key(s: &Session) -> &str {
+    s.sdr
+        .split(',')
+        .find_map(|p| p.strip_prefix("serial="))
+        .unwrap_or(&s.device_id)
+}
+
+/// Give each airband session its share of `channels`. Lower channel groups
+/// go to the radio whose key sorts first (byte order), so the control app,
+/// which lists radios in its own order, can show the same split.
+pub fn assign_airband(sessions: &mut [Session], channels: &[AirbandChannel]) -> Result<(), String> {
+    let mut airband: Vec<&mut Session> = sessions.iter_mut().filter(|s| s.mode == "airband").collect();
+    airband.sort_by(|a, b| session_key(a).cmp(session_key(b)));
+    let shares = allocate_airband(channels, airband.len())?;
+    for (s, share) in airband.into_iter().zip(shares) {
+        s.airband_channels = share;
+    }
+    Ok(())
+}
 
 /// Most airband channels one radio is given (xng's CPU per radio; the setup
 /// page uses the same limit).
@@ -615,7 +642,11 @@ pub fn render_station(
                 atc: airband.atc.as_ref().map(|name| AtcFile {
                     credentials: CONTAINER_ATC_CREDENTIALS,
                     station_name: name.clone(),
-                    location_precision_m: 500,
+                    location_precision_m: if airband.atc_precision_m == 0 {
+                        500
+                    } else {
+                        airband.atc_precision_m
+                    },
                 }),
                 transcribe: airband.transcribe.then_some(TranscribeFile {}),
             }
@@ -789,15 +820,7 @@ pub async fn prepare(
                 "An SDR is set to airband: list its channels in XNG_AIRBAND_CHANNELS, e.g. 120.500=Tower, 121.800=Ground.".into(),
             ));
         }
-        let shares =
-            allocate_airband(&airband.channels, airband_sessions).map_err(AppError::BadRequest)?;
-        for (s, share) in sessions
-            .iter_mut()
-            .filter(|s| s.mode == "airband")
-            .zip(shares)
-        {
-            s.airband_channels = share;
-        }
+        assign_airband(&mut sessions, &airband.channels).map_err(AppError::BadRequest)?;
         if flag(ATC_FEED_KEY, true) {
             if crate::airframes::signed_in().await {
                 let name = env
@@ -817,6 +840,7 @@ pub async fn prepare(
             }
         }
         airband.transcribe = flag(TRANSCRIBE_KEY, false);
+        airband.atc_precision_m = crate::location::atc_precision_m(config);
     }
 
     let toml = render_station(&station_id, feed, receiver_pos(config), &sessions, &airband);
@@ -863,6 +887,7 @@ mod tests {
             assigned_to: None,
             configured_name: None,
             configured_serial: None,
+            usb_port: None,
         }
     }
 
@@ -1009,6 +1034,7 @@ mod tests {
         let ab = Airband {
             atc: Some("Ridge".into()),
             transcribe: true,
+            atc_precision_m: 5000,
             ..Default::default()
         };
         let out = render_station("XX-KSFO", true, None, &s, &ab);
@@ -1021,6 +1047,7 @@ mod tests {
         let atc = &v["outputs"]["airband"]["atc"];
         assert_eq!(atc["credentials"].as_str(), Some(CONTAINER_ATC_CREDENTIALS));
         assert_eq!(atc["station-name"].as_str(), Some("Ridge"));
+        assert_eq!(atc["location-precision-m"].as_integer(), Some(5000));
         assert!(v["outputs"]["airband"].get("transcribe").is_some());
     }
 
@@ -1062,6 +1089,19 @@ mod tests {
         let g = allocate_airband(&ch(&many.join(",")), 2).unwrap();
         assert_eq!((g[0].len(), g[1].len()), (12, 2));
         assert!(allocate_airband(&ch(&many.join(",")), 1).is_err());
+    }
+
+    #[test]
+    fn airband_shares_follow_the_radio_keys() {
+        let mut s = vec![
+            Session { sdr: "driver=rtlsdr,serial=B".into(), mode: "airband".into(), ..Default::default() },
+            Session { sdr: "driver=rtlsdr,serial=X".into(), mode: "acars".into(), ..Default::default() },
+            Session { sdr: "driver=rtlsdr".into(), mode: "airband".into(), device_id: "A-usb".into(), ..Default::default() },
+        ];
+        assign_airband(&mut s, &ch("125.250, 118.700")).unwrap();
+        assert_eq!(s[2].airband_channels[0].0, "118.700");
+        assert_eq!(s[0].airband_channels[0].0, "125.250");
+        assert!(s[1].airband_channels.is_empty());
     }
 
     #[test]
@@ -1201,6 +1241,7 @@ mod tests {
                 longitude: 0.0,
                 altitude_m: 0,
                 operator: String::new(),
+                ..Default::default()
             },
             network: crate::domain::NetworkConfig { mode: "dhcp".into() },
             services: crate::domain::ServicesConfig {

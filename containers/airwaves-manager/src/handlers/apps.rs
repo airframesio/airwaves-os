@@ -172,6 +172,14 @@ fn repair_recorded_acarsdec_output_env(
     *env != before
 }
 
+/// The app as its container gets it: blank position keys filled from the
+/// station location (the recorded env keeps them blank).
+fn with_position(app: &CatalogApp, config: &crate::domain::AirwavesConfig) -> CatalogApp {
+    let mut run = app.clone();
+    crate::location::fill_position(&mut run, config);
+    run
+}
+
 pub async fn install_app(
     State(state): State<AppState>,
     Json(req): Json<InstallRequest>,
@@ -221,11 +229,12 @@ pub async fn install_app(
     )
     .await?;
 
+    crate::location::check_mlat_install(&app, &config)?;
     if app.id == crate::xng::APP_ID {
         crate::xng::prepare(&mut app, &config, &devices).await?;
     }
 
-    let container = state.docker.install_app(&app).await?;
+    let container = state.docker.install_app(&with_position(&app, &config)).await?;
     // Record the install in config.json so the app set survives reboots and the
     // manager can reconcile (re-create) it if its container ever goes missing.
     if let Err(e) = record_installed_app(&state, &app, pinned).await {
@@ -234,7 +243,7 @@ pub async fn install_app(
 
     for bundled_app in bundled_apps {
         let bundled_id = bundled_app.id.clone();
-        match state.docker.install_app(&bundled_app).await {
+        match state.docker.install_app(&with_position(&bundled_app, &config)).await {
             Ok(_) => {
                 if let Err(e) = record_installed_app(&state, &bundled_app, false).await {
                     tracing::warn!(
@@ -324,18 +333,19 @@ pub async fn reapply_app(
     )
     .await?;
 
+    crate::location::check_mlat_install(&app, &config)?;
     if app.id == crate::xng::APP_ID {
         crate::xng::prepare(&mut app, &config, &devices).await?;
     }
 
-    let container = state.docker.install_app(&app).await?;
+    let container = state.docker.install_app(&with_position(&app, &config)).await?;
     if let Err(e) = record_installed_app(state, &app, pinned).await {
         tracing::warn!("Updated {} but failed to record new config: {}", app.id, e);
     }
 
     for bundled_app in bundled_apps {
         let bundled_id = bundled_app.id.clone();
-        match state.docker.install_app(&bundled_app).await {
+        match state.docker.install_app(&with_position(&bundled_app, &config)).await {
             Ok(_) => {
                 if let Err(e) = record_installed_app(state, &bundled_app, false).await {
                     tracing::warn!(
