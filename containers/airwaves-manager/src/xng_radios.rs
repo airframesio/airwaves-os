@@ -69,6 +69,9 @@ pub struct Radio {
     /// USB bus/device, for telling identical radios apart.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub usb: Option<String>,
+    /// Physical USB port (`1-1.4`), for ordering radios.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub usb_port: Option<String>,
     pub modes: Vec<&'static str>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub suggested_mode: Option<&'static str>,
@@ -292,6 +295,7 @@ pub async fn list(state: &AppState) -> Result<RadiosResponse, AppError> {
                 serial: d.serial.clone(),
                 key,
                 usb: usb_label(&d.id),
+                usb_port: d.usb_port.clone(),
                 modes,
                 suggested_mode: suggested,
                 current,
@@ -467,6 +471,7 @@ mod tests {
             assigned_to: assigned.map(str::to_string),
             configured_name: None,
             configured_serial: None,
+            usb_port: None,
         }
     }
 

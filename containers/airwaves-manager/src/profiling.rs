@@ -1064,6 +1064,7 @@ mod tests {
             assigned_to: app.map(String::from),
             configured_name: Some("Roof antenna".into()),
             configured_serial: Some(serial.into()),
+            usb_port: None,
         }
     }
 
