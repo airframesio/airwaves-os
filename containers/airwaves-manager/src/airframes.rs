@@ -375,7 +375,8 @@ fn station_request(config: &crate::domain::AirwavesConfig) -> Option<serde_json:
     )
     .ok()?;
     let mut body = serde_json::json!({ "ident": ident });
-    if let Some((lat, lon)) = crate::xng::receiver_pos(config) {
+    // Only what the Airframes location sharing level allows.
+    if let Some((lat, lon)) = crate::location::airframes_position(config) {
         body["latitude"] = serde_json::json!(lat);
         body["longitude"] = serde_json::json!(lon);
     }
@@ -569,6 +570,7 @@ mod tests {
                 longitude: lon,
                 altitude_m: 0,
                 operator: String::new(),
+                ..Default::default()
             },
             network: crate::domain::NetworkConfig {
                 mode: "dhcp".to_string(),

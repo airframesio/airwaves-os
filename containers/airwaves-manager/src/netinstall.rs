@@ -243,6 +243,8 @@ async fn apply_station_settings(state: &AppState, station: &Station) -> Result<(
         if lat.abs() <= 90.0 && lon.abs() <= 180.0 {
             config.station.latitude = lat;
             config.station.longitude = lon;
+            config.station.source = "netinstall".to_string();
+            config.station.accuracy_m = None;
         }
     }
     if let Some(alt) = station.altitude_m {
@@ -598,6 +600,7 @@ async fn heartbeat_loop(state: AppState) {
         let wait = match resp {
             Ok(r) if r.status().is_success() => {
                 failures = 0;
+                crate::location::sync_airframes(&state, &token).await;
                 60
             }
             Ok(r) if r.status().as_u16() == 401 || r.status().as_u16() == 403 => {
