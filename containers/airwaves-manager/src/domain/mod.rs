@@ -101,6 +101,10 @@ pub struct UsbDevice {
     pub serial: Option<String>,
     pub bus: u8,
     pub address: u8,
+    /// sysfs name of the USB port (`1-1.4`): stays the same across replugs
+    /// and serial changes, unlike the device address.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub port: Option<String>,
 }
 
 /// SDR device (identified USB device)
@@ -118,6 +122,10 @@ pub struct SdrDevice {
     pub configured_name: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub configured_serial: Option<String>,
+    /// Physical USB port (`1-1.4`), for ordering radios and finding a radio
+    /// again after its serial changes.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub usb_port: Option<String>,
 }
 
 #[derive(Debug, Serialize, Deserialize, Clone)]

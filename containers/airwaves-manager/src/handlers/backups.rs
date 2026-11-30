@@ -763,7 +763,7 @@ pub async fn apply_restore(
 /// derived from the machine ID, so it never leaves the device.
 /// The tag of an image reference (`ghcr.io/x/y:1.2` gives `1.2`); None for
 /// digests and untagged names, which take the catalog's image.
-fn image_tag(image: &str) -> Option<String> {
+pub(crate) fn image_tag(image: &str) -> Option<String> {
     if image.contains('@') {
         return None;
     }

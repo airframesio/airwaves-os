@@ -50,6 +50,7 @@ impl HardwareAdapter {
                 assigned_to: None,
                 configured_name: None,
                 configured_serial: None,
+                usb_port: Some("1-1.1".to_string()),
             },
             SdrDevice {
                 id: "0bda:2838-00000102-bus001-dev005".to_string(),
@@ -62,6 +63,7 @@ impl HardwareAdapter {
                 assigned_to: None,
                 configured_name: None,
                 configured_serial: None,
+                usb_port: Some("1-1.2".to_string()),
             },
             SdrDevice {
                 id: "1d50:60a1-AIRSPY-MINI-bus002-dev003".to_string(),
@@ -74,6 +76,7 @@ impl HardwareAdapter {
                 assigned_to: None,
                 configured_name: None,
                 configured_serial: None,
+                usb_port: Some("2-1".to_string()),
             },
         ]
     }
@@ -88,6 +91,7 @@ impl HardwareAdapter {
                 serial: Some("00000101".to_string()),
                 bus: 1,
                 address: 4,
+                port: Some("1-1.1".to_string()),
             },
             UsbDevice {
                 vendor_id: 0x0bda,
@@ -97,6 +101,7 @@ impl HardwareAdapter {
                 serial: Some("00000102".to_string()),
                 bus: 1,
                 address: 5,
+                port: Some("1-1.2".to_string()),
             },
             UsbDevice {
                 vendor_id: 0x1d50,
@@ -106,6 +111,7 @@ impl HardwareAdapter {
                 serial: Some("AIRSPY-MINI".to_string()),
                 bus: 2,
                 address: 3,
+                port: Some("2-1".to_string()),
             },
         ]
     }
@@ -149,6 +155,7 @@ impl HardwarePort for HardwareAdapter {
                 let product_path = path.join("idProduct");
 
                 if vendor_path.exists() && product_path.exists() {
+                    let port = entry.file_name().to_string_lossy().into_owned();
                     let vendor_str = std::fs::read_to_string(&vendor_path).unwrap_or_default();
                     let product_str = std::fs::read_to_string(&product_path).unwrap_or_default();
 
@@ -185,6 +192,7 @@ impl HardwarePort for HardwareAdapter {
                         serial,
                         bus: busnum,
                         address: devnum,
+                        port: Some(port),
                     });
                 }
             }
@@ -195,7 +203,9 @@ impl HardwarePort for HardwareAdapter {
 
     fn list_sdr_devices(&self) -> Result<Vec<SdrDevice>, AppError> {
         if self.simulate {
-            return Ok(Self::simulated_sdr_devices());
+            let mut devices = Self::simulated_sdr_devices();
+            crate::sdr_serials::apply_simulated_serials(&mut devices);
+            return Ok(devices);
         }
 
         let usb_devices = self.list_usb_devices()?;
@@ -224,6 +234,7 @@ impl HardwarePort for HardwareAdapter {
                         assigned_to: None,
                         configured_name: None,
                         configured_serial: None,
+                        usb_port: usb.port.clone(),
                     }
                 })
             })
