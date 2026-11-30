@@ -25,7 +25,9 @@
 //! is in `xng_radios.rs`.
 //!
 //! The station position comes from the device settings (config.json
-//! `station.latitude/longitude`) when set.
+//! `station.latitude/longitude`) when set. xng uses it as is on the device;
+//! the ATC feed rounds it per the Airframes location sharing level
+//! (`location.rs`).
 
 use serde::Serialize;
 use std::collections::HashMap;
@@ -399,6 +401,9 @@ pub struct Airband {
     /// Feed the Airframes ATC network under this station name.
     pub atc: Option<String>,
     pub transcribe: bool,
+    /// How finely the ATC feed reports the station position, in metres
+    /// (0 = 500). Set from the Airframes location sharing level.
+    pub atc_precision_m: u32,
 }
 
 /// Widest spread of airband channels one radio is set up for. xng captures
@@ -505,7 +510,11 @@ pub fn render_station(
                 atc: airband.atc.as_ref().map(|name| AtcFile {
                     credentials: CONTAINER_ATC_CREDENTIALS,
                     station_name: name.clone(),
-                    location_precision_m: 500,
+                    location_precision_m: if airband.atc_precision_m == 0 {
+                        500
+                    } else {
+                        airband.atc_precision_m
+                    },
                 }),
                 transcribe: airband.transcribe.then_some(TranscribeFile {}),
             }
@@ -702,6 +711,7 @@ pub async fn prepare(
             }
         }
         airband.transcribe = flag(TRANSCRIBE_KEY, false);
+        airband.atc_precision_m = crate::location::atc_precision_m(config);
     }
 
     let toml = render_station(&station_id, feed, receiver_pos(config), &sessions, &airband);
@@ -896,6 +906,7 @@ mod tests {
             ],
             atc: Some("Ridge".into()),
             transcribe: true,
+            atc_precision_m: 5000,
         };
         let out = render_station("XX-KSFO", true, None, &s, &ab);
         let v: toml::Value = toml::from_str(&out).unwrap();
@@ -907,6 +918,7 @@ mod tests {
         let atc = &v["outputs"]["airband"]["atc"];
         assert_eq!(atc["credentials"].as_str(), Some(CONTAINER_ATC_CREDENTIALS));
         assert_eq!(atc["station-name"].as_str(), Some("Ridge"));
+        assert_eq!(atc["location-precision-m"].as_integer(), Some(5000));
         assert!(v["outputs"]["airband"].get("transcribe").is_some());
     }
 
@@ -998,6 +1010,7 @@ mod tests {
                 longitude: 0.0,
                 altitude_m: 0,
                 operator: String::new(),
+                ..Default::default()
             },
             network: crate::domain::NetworkConfig { mode: "dhcp".into() },
             services: crate::domain::ServicesConfig {

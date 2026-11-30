@@ -664,6 +664,7 @@ mod tests {
                 longitude: 0.0,
                 altitude_m: 0,
                 operator: String::new(),
+                ..Default::default()
             },
             network: crate::domain::NetworkConfig {
                 mode: "dhcp".to_string(),
@@ -748,6 +749,7 @@ mod tests {
                 longitude: 0.0,
                 altitude_m: 0,
                 operator: String::new(),
+                ..Default::default()
             },
             network: crate::domain::NetworkConfig {
                 mode: "dhcp".to_string(),

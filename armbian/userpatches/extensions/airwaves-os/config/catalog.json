@@ -208,7 +208,7 @@
         "kind": "text",
         "default": "",
         "required": false,
-        "help": "Antenna latitude (decimal degrees)."
+        "help": "Antenna latitude (decimal degrees). Leave blank to use the location in Settings."
       },
       {
         "key": "READSB_LON",
@@ -216,7 +216,7 @@
         "kind": "text",
         "default": "",
         "required": false,
-        "help": "Antenna longitude (decimal degrees)."
+        "help": "Antenna longitude (decimal degrees). Leave blank to use the location in Settings."
       },
       {
         "key": "TZ",
@@ -358,7 +358,7 @@
         "kind": "text",
         "default": "",
         "required": false,
-        "help": "Antenna latitude (decimal degrees)."
+        "help": "Antenna latitude (decimal degrees). Leave blank to use the location in Settings."
       },
       {
         "key": "READSB_LON",
@@ -366,7 +366,7 @@
         "kind": "text",
         "default": "",
         "required": false,
-        "help": "Antenna longitude (decimal degrees)."
+        "help": "Antenna longitude (decimal degrees). Leave blank to use the location in Settings."
       },
       {
         "key": "TZ",
@@ -1548,14 +1548,16 @@
         "label": "ADS-B site latitude",
         "kind": "text",
         "default": "0",
-        "required": false
+        "required": false,
+        "help": "Leave blank to use the location in Settings."
       },
       {
         "key": "ADSB_LON",
         "label": "ADS-B site longitude",
         "kind": "text",
         "default": "0",
-        "required": false
+        "required": false,
+        "help": "Leave blank to use the location in Settings."
       },
       {
         "key": "DB_SAVE_DAYS",
@@ -1695,14 +1697,16 @@
         "label": "Latitude",
         "kind": "text",
         "default": "",
-        "required": false
+        "required": false,
+        "help": "Leave blank to use the location in Settings."
       },
       {
         "key": "LONG",
         "label": "Longitude",
         "kind": "text",
         "default": "",
-        "required": false
+        "required": false,
+        "help": "Leave blank to use the location in Settings."
       },
       {
         "key": "TZ",
@@ -1855,7 +1859,7 @@
         "kind": "text",
         "default": "",
         "required": false,
-        "help": "Antenna latitude in decimal degrees. Required for MLAT."
+        "help": "Antenna latitude in decimal degrees. Required for MLAT. Leave blank to use the location in Settings."
       },
       {
         "key": "LONG",
@@ -1863,7 +1867,7 @@
         "kind": "text",
         "default": "",
         "required": false,
-        "help": "Antenna longitude in decimal degrees. Required for MLAT."
+        "help": "Antenna longitude in decimal degrees. Required for MLAT. Leave blank to use the location in Settings."
       },
       {
         "key": "ALT",
@@ -1871,7 +1875,7 @@
         "kind": "text",
         "default": "",
         "required": false,
-        "help": "Altitude with unit suffix, e.g. 100ft or 30m. Required for MLAT."
+        "help": "Altitude with unit suffix, e.g. 100ft or 30m. Required for MLAT. Leave blank to use the location in Settings."
       },
       {
         "key": "ENABLE_MLAT",
