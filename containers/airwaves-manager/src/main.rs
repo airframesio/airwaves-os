@@ -10,6 +10,7 @@ use tracing_subscriber::{layer::SubscriberExt, util::SubscriberInitExt};
 
 mod adapters;
 mod airframes;
+mod airspy_probe;
 mod link;
 mod location;
 mod auto_update;
@@ -28,6 +29,7 @@ mod sdr;
 mod sdr_diagnostics;
 mod sdr_models;
 mod sdr_serials;
+mod signal_check;
 mod usb_buses;
 mod xng;
 mod xng_live;
@@ -88,9 +90,12 @@ fn api_router(state: AppState) -> Router {
         .route("/api/v1/hardware/sdr", axum::routing::get(handlers::hardware::list_sdr))
         .route("/api/v1/hardware/sdr/serials", axum::routing::post(sdr_serials::write_serials))
         .route("/api/v1/hardware/sdr/models", axum::routing::get(sdr_models::list_models))
+        .route("/api/v1/hardware/sdr/signal-checks", axum::routing::get(signal_check::list_checks))
+        .route("/api/v1/hardware/sdr/{id}/signal-check", axum::routing::post(signal_check::run_check))
         .route("/api/v1/hardware/usb/buses", axum::routing::get(usb_buses::get_buses))
         .route("/api/v1/hardware/sdr/diagnostics", axum::routing::get(sdr_diagnostics::get_diagnostics))
         .route("/api/v1/hardware/sdr/{id}", axum::routing::put(handlers::hardware::update_sdr))
+        .route("/api/v1/hardware/sdr/{id}/model", axum::routing::put(handlers::hardware::set_sdr_model))
         // Network endpoints
         .route("/api/v1/network/interfaces", axum::routing::get(handlers::network::list_interfaces))
         // WiFi endpoints
@@ -238,6 +243,10 @@ async fn main() -> anyhow::Result<()> {
     profiling::spawn(state.clone());
     // Several SDRs need more usbfs buffer memory than the kernel default.
     sdr::raise_usbfs_limit();
+    // Models the user picked for radios USB can't tell apart.
+    if let Ok(config) = ports::ConfigPort::read_config(state.config.as_ref()).await {
+        sdr_models::load_choices(&config);
+    }
 
     // Spawn message forwarding service
     forwarding::spawn_forwarding_service(

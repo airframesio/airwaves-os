@@ -53,8 +53,11 @@ Known SDR models (USB ids, identifying strings, sample rates, usable capture
 width, tuning range, USB traffic) are in `containers/airwaves-manager/data/sdr-models.json`,
 read by `src/sdr_models.rs` and served at `GET /api/v1/hardware/sdr/models`.
 Every SDR in the lists carries its `model`; xng radios carry `capture`
-(`usable_mhz` = 80% of the planned rate). An Airspy is a Mini (6 MS/s) unless
-its name says Airspy R2. Anything that packs channels onto radios uses it; the
+(`usable_mhz` = 80% of the planned rate). USB can't tell an Airspy R2 from a Mini, so
+`src/airspy_probe.rs` asks each Airspy for its sample rates (vendor request 25,
+works while xng streams; R2 10/2.5 MS/s, Mini 6/3). A user pick
+(`PUT /hardware/sdr/{id}/model`, kept by serial in `hardware.sdr_models`) wins;
+with no answer an Airspy is a Mini unless its name says Airspy R2. Anything that packs channels onto radios uses it; the
 control app's `lib/sdrCapabilities.ts` only holds the per-type fallbacks.
 
 SDR diagnostics (`src/sdr_diagnostics.rs`, `GET /api/v1/hardware/sdr/diagnostics`)
@@ -64,6 +67,13 @@ xng 0.32+: overflows, lost samples, decoder CPU, noise floor, signals heard;
 suggestions. Bus load = sum of rate x `bytes_per_sample` (live rate from xng,
 else RTL 2.4 MS/s / catalog max) against `budget_mbps`. xng restarts come from
 `xng_live::restarts`. The control app shows it on the Diagnostics page.
+
+Signal check (`src/signal_check.rs`): `POST /hardware/sdr/{id}/signal-check`
+samples a free RTL-SDR with `rtl_sdr` (FM 98, 131 and 1090 MHz, half a second
+each) and says "heard" (signals 50 kHz+ wide 10 dB over the floor, or power
+bursts) or "quiet"; narrow spurs don't count. Radios in use come back
+"unavailable" (xng reports the same numbers for its radios).
+`GET /hardware/sdr/signal-checks` lists the latest results.
 
 ## Conventions
 
