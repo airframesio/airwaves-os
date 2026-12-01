@@ -12,6 +12,11 @@
 //! - `XNG_CHANNELS`: optional per-SDR channel lists for plan modes,
 //!   `<serial|id>=<mhz>/<mhz>/...`. They must sit in the mode's band and
 //!   within one capture ([`max_span_mhz`]). SDRs not listed use xng's plan.
+//! - Several modes on one SDR: `XNG_MODES` takes `<serial>=acars+vdl2@30`
+//!   and `XNG_CHANNELS` `<serial>+vdl2=136.725/136.975` for each extra mode
+//!   (a bare `<serial>=` list is the first mode's). xng opens the radio once
+//!   for all of them, so every mode's channels must fit one capture of the
+//!   radio ([`crate::sdr_models`] `usable_mhz`); see [`check_shared_fit`].
 //! - `XNG_FEED_AIRFRAMES`: `true` (default) or `false`.
 //! - Airband voice: set one or more SDRs to `airband` in `XNG_MODES` and
 //!   list the channels in `XNG_AIRBAND_CHANNELS` (`120.500=SFO Tower,
@@ -199,8 +204,31 @@ pub fn is_wideband(mode: &str) -> bool {
 
 #[derive(Debug, Clone, PartialEq)]
 struct Override {
-    mode: String,
+    /// One or more modes; `off` alone.
+    modes: Vec<String>,
     gain: Option<f64>,
+}
+
+/// Most modes one radio runs at once.
+pub const MAX_MODES_PER_RADIO: usize = 4;
+
+/// First xng release that opens one radio for several sessions.
+pub const SHARED_RADIO_XNG: (u32, u32, u32) = (0, 31, 0);
+
+/// True when the xng image can run several modes on one radio. Images
+/// without a version tag (`latest`, digests) are assumed to.
+pub fn image_shares_radios(image: &str) -> bool {
+    let tag = image.rsplit_once(':').map(|(_, t)| t).unwrap_or("");
+    let nums: Vec<u32> = tag
+        .trim_start_matches('v')
+        .split(['.', '-'])
+        .take(3)
+        .map_while(|p| p.parse().ok())
+        .collect();
+    match nums.as_slice() {
+        [a, b, c] => (*a, *b, *c) >= SHARED_RADIO_XNG,
+        _ => true,
+    }
 }
 
 /// The SoapySDR / native driver name for a device, or None when xng can't
@@ -247,14 +275,34 @@ fn parse_overrides(raw: &str) -> Result<HashMap<String, Override>, String> {
             }
             None => (value.trim(), None),
         };
-        let mode = mode.to_ascii_lowercase();
-        if mode != "off" && !MODES.contains(&mode.as_str()) {
-            return Err(format!(
-                "'{item}': unknown mode '{mode}' (use one of {} or off)",
-                MODES.join(", ")
-            ));
+        let mut modes: Vec<String> = Vec::new();
+        for m in mode.split('+').map(|m| m.trim().to_ascii_lowercase()) {
+            if m != "off" && !MODES.contains(&m.as_str()) {
+                return Err(format!(
+                    "'{item}': unknown mode '{m}' (use one of {} or off)",
+                    MODES.join(", ")
+                ));
+            }
+            if !modes.contains(&m) {
+                modes.push(m);
+            }
         }
-        out.insert(key.trim().to_string(), Override { mode, gain });
+        if modes.len() > 1 {
+            if modes.iter().any(|m| m == "off") {
+                return Err(format!("'{item}': off can't be combined with other modes"));
+            }
+            if let Some(m) = modes.iter().find(|m| is_wideband(m)) {
+                return Err(format!(
+                    "'{item}': {m} decodes the whole capture at one frequency, so it needs a radio of its own"
+                ));
+            }
+            if modes.len() > MAX_MODES_PER_RADIO {
+                return Err(format!(
+                    "'{item}': at most {MAX_MODES_PER_RADIO} modes on one radio"
+                ));
+            }
+        }
+        out.insert(key.trim().to_string(), Override { modes, gain });
     }
     Ok(out)
 }
@@ -374,64 +422,141 @@ pub fn sessions_with_channels<'a>(
             .and_then(|s| overrides.get(s))
             .or_else(|| overrides.get(&d.id));
         let is_rtl = matches!(d.device_type, SdrType::RtlSdr);
-        let (mode, gain) = match chosen {
-            Some(o) => (o.mode.clone(), o.gain),
-            None => (default_mode(&d.device_type, rtl_index).to_string(), None),
+        let (modes, gain) = match chosen {
+            Some(o) => (o.modes.clone(), o.gain),
+            None => (vec![default_mode(&d.device_type, rtl_index).to_string()], None),
         };
         if is_rtl {
             rtl_index += 1;
         }
-        if mode == "off" {
+        if modes.iter().any(|m| m == "off") {
             continue;
         }
         let name = d.configured_name.as_deref().unwrap_or(&d.name);
-        let channels = serial
-            .and_then(|s| lists.get(s))
-            .or_else(|| lists.get(&d.id))
-            .cloned()
-            .unwrap_or_default();
-        // A radio that can't tune the mode's whole band can still hear the
-        // channels listed for it (ILS localizers on an Airspy HF+), so a
-        // channel list is checked channel by channel instead.
-        if chosen.is_some()
-            && !is_wideband(&mode)
-            && !channels.is_empty()
-            && mode_band_mhz(&mode).is_some()
-        {
-            let ranges = tuning_range_mhz(&d.device_type);
-            if let Some(f) = channels.iter().find(|f| {
-                let mhz: f64 = f.parse().unwrap_or(0.0);
-                !ranges.iter().any(|(a, b)| *a <= mhz && mhz <= *b)
-            }) {
-                return Err(format!("{name} can't tune {f} MHz; pick another channel or radio"));
-            }
-        } else if chosen.is_some() && !supported_modes(&d.device_type).contains(&mode.as_str()) {
-            let (lo, hi) = mode_band_mhz(&mode).unwrap_or_default();
-            return Err(format!(
-                "{name} can't tune {mode} ({lo} to {hi} MHz); pick another mode for it"
-            ));
-        }
-        check_channels(&mode, &channels).map_err(|e| format!("{name}: {e}"))?;
-        if needs_channels(&mode) && channels.is_empty() {
-            return Err(format!(
-                "{name}: {mode} has no built-in channel plan; list the channels it should hear"
-            ));
-        }
+        let key = serial.unwrap_or(&d.id).to_string();
         let sdr = match serial {
             Some(s) => format!("driver={drv},serial={}", crate::sdr::driver_serial(s)),
             None => format!("driver={drv}"),
         };
-        out.push(Session {
-            sdr,
-            mode,
-            gain,
-            channels,
-            device_id: d.id.clone(),
-            airband_channels: Vec::new(),
-            key: serial.unwrap_or(&d.id).to_string(),
-        });
+        let mut radio_sessions = Vec::new();
+        for (i, mode) in modes.iter().enumerate() {
+            let list_for = |k: &str| {
+                lists
+                    .get(&format!("{k}+{mode}"))
+                    .or_else(|| (i == 0).then(|| lists.get(k)).flatten())
+            };
+            let channels = serial
+                .and_then(list_for)
+                .or_else(|| list_for(&d.id))
+                .cloned()
+                .unwrap_or_default();
+            check_radio_mode(d, name, mode, &channels, chosen.is_some())?;
+            radio_sessions.push(Session {
+                sdr: sdr.clone(),
+                mode: mode.clone(),
+                gain,
+                channels,
+                device_id: d.id.clone(),
+                airband_channels: Vec::new(),
+                key: key.clone(),
+            });
+        }
+        if radio_sessions.len() > 1 {
+            check_shared_fit(d, &radio_sessions)?;
+        }
+        out.extend(radio_sessions);
     }
     Ok(out)
+}
+
+/// Check one mode of a radio: the radio tunes it and its channels fit.
+fn check_radio_mode(
+    d: &SdrDevice,
+    name: &str,
+    mode: &str,
+    channels: &[String],
+    chosen: bool,
+) -> Result<(), String> {
+    // A radio that can't tune the mode's whole band can still hear the
+    // channels listed for it (ILS localizers on an Airspy HF+), so a
+    // channel list is checked channel by channel instead.
+    if chosen && !is_wideband(mode) && !channels.is_empty() && mode_band_mhz(mode).is_some() {
+        let ranges = tuning_range_mhz(&d.device_type);
+        if let Some(f) = channels.iter().find(|f| {
+            let mhz: f64 = f.parse().unwrap_or(0.0);
+            !ranges.iter().any(|(a, b)| *a <= mhz && mhz <= *b)
+        }) {
+            return Err(format!("{name} can't tune {f} MHz; pick another channel or radio"));
+        }
+    } else if chosen && !supported_modes(&d.device_type).contains(&mode) {
+        let (lo, hi) = mode_band_mhz(mode).unwrap_or_default();
+        return Err(format!(
+            "{name} can't tune {mode} ({lo} to {hi} MHz); pick another mode for it"
+        ));
+    }
+    check_channels(mode, channels).map_err(|e| format!("{name}: {e}"))?;
+    if needs_channels(mode) && channels.is_empty() {
+        return Err(format!(
+            "{name}: {mode} has no built-in channel plan; list the channels it should hear"
+        ));
+    }
+    Ok(())
+}
+
+/// Where a mode's channels will sit on a shared radio (MHz): its listed
+/// channels, else (plan modes) the part of its band nearest `near`.
+fn mode_extent(s: &Session, near: Option<f64>) -> Option<(f64, f64)> {
+    let listed: Vec<f64> = if s.mode == "airband" {
+        s.airband_channels.iter().filter_map(|(f, _)| f.parse().ok()).collect()
+    } else {
+        s.channels.iter().filter_map(|c| c.parse().ok()).collect()
+    };
+    if !listed.is_empty() {
+        let lo = listed.iter().copied().fold(f64::INFINITY, f64::min);
+        let hi = listed.iter().copied().fold(f64::NEG_INFINITY, f64::max);
+        return Some((lo, hi));
+    }
+    if s.mode == "airband" {
+        return None;
+    }
+    let (lo, hi) = mode_band_mhz(&s.mode)?;
+    Some(match near {
+        // xng picks the plan channels nearest the other modes.
+        Some(f) => {
+            let p = f.clamp(lo, hi);
+            (p, p)
+        }
+        None => (lo, lo.max(hi.min(lo + max_span_mhz(&s.mode)))),
+    })
+}
+
+/// Check that the modes sharing one radio fit one capture of it.
+pub fn check_shared_fit(d: &SdrDevice, sessions: &[Session]) -> Result<(), String> {
+    let usable = crate::sdr_models::usable_mhz(d);
+    let name = d.configured_name.as_deref().unwrap_or(&d.name);
+    // Listed channels first, then the plan modes beside them.
+    let mut lo = f64::INFINITY;
+    let mut hi = f64::NEG_INFINITY;
+    let (fixed, auto): (Vec<&Session>, Vec<&Session>) = sessions.iter().partition(|s| {
+        !s.channels.is_empty() || (s.mode == "airband" && !s.airband_channels.is_empty())
+    });
+    for s in fixed.iter().chain(auto.iter()) {
+        let near = (lo.is_finite()).then_some((lo + hi) / 2.0);
+        if let Some((a, b)) = mode_extent(s, near) {
+            lo = lo.min(a);
+            hi = hi.max(b);
+        }
+    }
+    if hi - lo > usable + 1e-9 {
+        let model = crate::sdr_models::for_device(d);
+        let modes: Vec<&str> = sessions.iter().map(|s| s.mode.as_str()).collect();
+        return Err(format!(
+            "{name}: {} span {lo:.3} to {hi:.3} MHz, but one {} capture holds {usable:.2} MHz; give one of them its own radio or pick channels closer together",
+            modes.join(" + "),
+            model.name
+        ));
+    }
+    Ok(())
 }
 
 #[derive(Serialize)]
@@ -764,7 +889,10 @@ pub fn clear_session_records(env: &mut HashMap<String, String>) {
 /// the radio list shows them as used by xng and other apps can't take them.
 pub fn record_sessions(env: &mut HashMap<String, String>, sessions: &[Session]) {
     clear_session_records(env);
-    for (i, s) in sessions.iter().enumerate() {
+    // One record per radio: several modes on one radio are one claim on it.
+    let mut seen = std::collections::HashSet::new();
+    let radios = sessions.iter().filter(|s| seen.insert(s.device_id.as_str()));
+    for (i, s) in radios.enumerate() {
         let key = format!("{SDR_RECORD_PREFIX}{}", i + 1);
         env.insert(
             crate::sdr::sdr_id_env_key(&key),
@@ -829,6 +957,15 @@ pub async fn prepare(
         env.get(CHANNELS_KEY).map(String::as_str).unwrap_or(""),
     )
     .map_err(AppError::BadRequest)?;
+    let mut radios_seen = std::collections::HashSet::new();
+    if sessions.iter().any(|s| !radios_seen.insert(s.device_id.as_str()))
+        && !image_shares_radios(&app.image)
+    {
+        return Err(AppError::BadRequest(format!(
+            "Several modes on one radio needs xng {}.{}.{} or newer, and this device has {}. Update xng first.",
+            SHARED_RADIO_XNG.0, SHARED_RADIO_XNG.1, SHARED_RADIO_XNG.2, app.image
+        )));
+    }
     if sessions.is_empty() {
         return Err(AppError::BadRequest(
             "xng found no free SDR. Plug one in, free one from another app, or check XNG_MODES for SDRs set to off."
@@ -852,6 +989,15 @@ pub async fn prepare(
             ));
         }
         assign_airband(&mut sessions, &airband.channels).map_err(AppError::BadRequest)?;
+        // An airband share on a radio that also runs another mode has to
+        // fit one capture with it.
+        for d in devices {
+            let shared: Vec<Session> =
+                sessions.iter().filter(|s| s.device_id == d.id).cloned().collect();
+            if shared.len() > 1 && shared.iter().any(|s| s.mode == "airband") {
+                check_shared_fit(d, &shared).map_err(AppError::BadRequest)?;
+            }
+        }
         if flag(ATC_FEED_KEY, true) {
             if crate::airframes::signed_in().await {
                 let name = env
@@ -874,6 +1020,7 @@ pub async fn prepare(
         airband.atc_precision_m = crate::location::atc_precision_m(config);
     }
 
+    crate::sdr::raise_usbfs_limit();
     let toml = render_station(&station_id, feed, receiver_pos(config), &sessions, &airband);
     let dir = apps_dir().join(APP_ID);
     tokio::fs::create_dir_all(&dir)
@@ -921,6 +1068,68 @@ mod tests {
             usb_port: None,
             model: None,
         }
+    }
+
+    #[test]
+    fn several_modes_share_a_radio_when_they_fit() {
+        let mut airspy = dev("usb-1-4", SdrType::Airspy, Some("AIRSPY SN:26A464DC28874393"));
+        (airspy.vendor_id, airspy.product_id) = (0x1d50, 0x60a1);
+        airspy.model = Some("airspy-mini".into());
+        airspy.configured_name = Some("Airspy R2 roof".into());
+        let devices = vec![airspy];
+        let s = sessions_with_channels(
+            &devices,
+            "AIRSPY SN:26A464DC28874393=acars+vdl2@30",
+            "AIRSPY SN:26A464DC28874393=131.525/131.725, AIRSPY SN:26A464DC28874393+vdl2=136.725/136.975",
+        )
+        .unwrap();
+        assert_eq!(s.len(), 2);
+        assert_eq!((s[0].mode.as_str(), s[1].mode.as_str()), ("acars", "vdl2"));
+        assert_eq!(s[0].sdr, s[1].sdr);
+        assert_eq!(s[1].gain, Some(30.0));
+        assert_eq!(s[1].channels, vec!["136.725", "136.975"]);
+        // One record for the radio.
+        let mut env = HashMap::new();
+        record_sessions(&mut env, &s);
+        assert_eq!(env.keys().filter(|k| k.starts_with(SDR_RECORD_PREFIX) && !k.contains("__")).count(), 1);
+        // Both sessions name the same sdr in the station file.
+        let v: toml::Value =
+            toml::from_str(&render_station("XX", true, None, &s, &Airband::default())).unwrap();
+        assert_eq!(v["session"][0]["sdr"], v["session"][1]["sdr"]);
+    }
+
+    #[test]
+    fn modes_that_dont_fit_one_capture_are_refused() {
+        // An Airspy that isn't named R2 is planned as a Mini: 4.8 MHz.
+        let devices = vec![dev("usb-1-4", SdrType::Airspy, Some("AIRSPY SN:26A464DC28874393"))];
+        let err = sessions_with_channels(
+            &devices,
+            "AIRSPY SN:26A464DC28874393=acars+vdl2",
+            "AIRSPY SN:26A464DC28874393=131.525",
+        )
+        .unwrap_err();
+        assert!(err.contains("Airspy Mini"), "{err}");
+        // An RTL-SDR holds AIS and VDES.
+        let rtl = vec![dev("usb-1-1", SdrType::RtlSdr, Some("00000001"))];
+        assert_eq!(sessions_with_channels(&rtl, "00000001=ais+vdes", "").unwrap().len(), 2);
+        // But not ACARS and VDL2.
+        assert!(sessions_with_channels(&rtl, "00000001=acars+vdl2", "00000001=131.550").is_err());
+    }
+
+    #[test]
+    fn shared_radios_need_a_new_enough_xng() {
+        assert!(!image_shares_radios("ghcr.io/airframesio/xng:0.30.1"));
+        assert!(image_shares_radios("ghcr.io/airframesio/xng:0.31.0"));
+        assert!(image_shares_radios("ghcr.io/airframesio/xng:v1.2.0"));
+        assert!(image_shares_radios("ghcr.io/airframesio/xng:latest"));
+    }
+
+    #[test]
+    fn whole_capture_and_off_modes_never_share() {
+        let d = vec![dev("usb-1-1", SdrType::RtlSdr, Some("1"))];
+        assert!(sessions(&d, "1=adsb+uat").unwrap_err().contains("own"));
+        assert!(sessions(&d, "1=off+acars").unwrap_err().contains("off"));
+        assert!(sessions(&d, "1=acars+vdl2+ais+vdes+sonde").unwrap_err().contains("at most"));
     }
 
     #[test]
