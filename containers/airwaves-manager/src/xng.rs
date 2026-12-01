@@ -213,6 +213,9 @@ struct Override {
     gain: Option<f64>,
 }
 
+/// Room left spare in a shared capture for xng's 25 kHz DC offset.
+pub const SHARED_DC_SLACK_MHZ: f64 = 0.05;
+
 /// Most modes one radio runs at once.
 pub const MAX_MODES_PER_RADIO: usize = 4;
 
@@ -468,8 +471,9 @@ pub fn sessions_with_channels<'a>(
         }
         if radio_sessions.len() > 1 {
             // Airband shares one capture with the other modes: its channels
-            // go in the room they leave (`assign_airband`).
-            let usable = crate::sdr_models::usable_mhz(d);
+            // go in the room they leave (`assign_airband`). xng moves the
+            // centre 25 kHz off DC, so leave 50 kHz spare.
+            let usable = crate::sdr_models::usable_mhz(d) - SHARED_DC_SLACK_MHZ;
             for s in radio_sessions.iter_mut().filter(|s| s.mode == "airband") {
                 s.airband_span_mhz = s.airband_span_mhz.min(usable);
             }
