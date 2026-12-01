@@ -21,7 +21,8 @@
 //! - Airband voice: set one or more SDRs to `airband` in `XNG_MODES` and
 //!   list the channels in `XNG_AIRBAND_CHANNELS` (`120.500=SFO Tower,
 //!   121.800`). The channels are shared out across the airband SDRs, each
-//!   hearing channels within [`AIRBAND_MAX_SPAN_MHZ`] (see
+//!   hearing channels within its own span ([`airband_span_mhz`]: RTL-SDR 2 MHz,
+//!   Airspy Mini 4.8, R2 8; xng picks the rate to match; see
 //!   [`allocate_airband`]). When
 //!   the device is signed in to Airframes (`atc.json`, written by the
 //!   manager's device sign-in) and `XNG_ATC_FEED` isn't `false`, the channels
@@ -114,6 +115,9 @@ pub struct Session {
     /// The serial as the radio list shows it (`AIRSPY SN:...`), which the
     /// control app keys radios by; `sdr` carries the driver's form.
     pub key: String,
+    /// Widest spread of airband channels this radio hears at once, in MHz
+    /// ([`airband_span_mhz`]); 0 means [`AIRBAND_MAX_SPAN_MHZ`].
+    pub airband_span_mhz: f64,
 }
 
 /// Frequency range (MHz) a radio type can tune, roughly; used to offer only
@@ -459,9 +463,18 @@ pub fn sessions_with_channels<'a>(
                 device_id: d.id.clone(),
                 airband_channels: Vec::new(),
                 key: key.clone(),
+                airband_span_mhz: if mode == "airband" { airband_span_mhz(d) } else { 0.0 },
             });
         }
         if radio_sessions.len() > 1 {
+            // Airband shares one capture with the other modes: its channels
+            // go in the room they leave (`assign_airband`). xng moves the
+            // centre 25 kHz off DC, so leave the same margin as
+            // check_shared_fit.
+            let usable = crate::sdr_models::usable_mhz(d) - SHARED_DC_MARGIN_MHZ;
+            for s in radio_sessions.iter_mut().filter(|s| s.mode == "airband") {
+                s.airband_span_mhz = s.airband_span_mhz.min(usable);
+            }
             check_shared_fit(d, &radio_sessions)?;
         }
         out.extend(radio_sessions);
@@ -617,10 +630,23 @@ pub struct Airband {
     pub atc_precision_m: u32,
 }
 
-/// Widest spread of airband channels one radio is set up for. xng captures
-/// 2.4 MHz around the middle of the channels; 2 MHz keeps every channel
-/// clear of the band edges on RTL-SDR and Airspy alike.
+/// Widest spread of airband channels an RTL-SDR (and any radio we know
+/// nothing better about) is set up for. xng captures 2.4 MHz around the
+/// middle of the channels; 2 MHz keeps every channel clear of the edges.
 pub const AIRBAND_MAX_SPAN_MHZ: f64 = 2.0;
+
+/// Widest spread of airband channels `d` hears at once, in MHz: the usable
+/// width of its fastest rate from the SDR catalog ([`crate::sdr_models`]),
+/// since xng picks the sample rate from the channels (an Airspy Mini takes
+/// 6 MS/s, an R2 10 MS/s). RTL-SDRs keep [`AIRBAND_MAX_SPAN_MHZ`], and wide
+/// radios are held to 8 MHz, which twelve channels never need more of.
+/// The control app mirrors this (`airbandAllocation.ts`).
+pub fn airband_span_mhz(d: &SdrDevice) -> f64 {
+    match d.device_type {
+        SdrType::RtlSdr | SdrType::Unknown => AIRBAND_MAX_SPAN_MHZ,
+        _ => ((crate::sdr_models::usable_mhz(d) * 10.0).round() / 10.0).clamp(0.1, 8.0),
+    }
+}
 
 /// Parse `XNG_AIRBAND_CHANNELS`: `freq[=label]` separated by commas or
 /// newlines. Frequencies are MHz between 108 and 400; how they fit the
@@ -675,13 +701,23 @@ fn session_key(s: &Session) -> &str {
         .unwrap_or(&s.device_id)
 }
 
-/// Give each airband session its share of `channels`. Lower channel groups
-/// go to the radio whose key sorts first (byte order), so the control app,
-/// which lists radios in its own order, can show the same split.
+/// Give each airband session its share of `channels`. Radios are taken in
+/// the order of their keys (byte order) so the control app, which lists
+/// radios in its own order, can show the same split.
 pub fn assign_airband(sessions: &mut [Session], channels: &[AirbandChannel]) -> Result<(), String> {
+    let mut order: Vec<usize> = (0..sessions.len()).filter(|&i| sessions[i].mode == "airband").collect();
+    order.sort_by(|&a, &b| session_key(&sessions[a]).cmp(session_key(&sessions[b])));
+    let rooms: Vec<AirbandRoom> = order
+        .iter()
+        .map(|&i| {
+            let s = &sessions[i];
+            let span = if s.airband_span_mhz > 0.0 { s.airband_span_mhz } else { AIRBAND_MAX_SPAN_MHZ };
+            AirbandRoom::beside(span, sessions.iter().filter(|o| o.device_id == s.device_id && o.sdr == s.sdr && o.mode != "airband"))
+        })
+        .collect();
+    let shares = allocate_airband_rooms(channels, &rooms)?;
     let mut airband: Vec<&mut Session> = sessions.iter_mut().filter(|s| s.mode == "airband").collect();
     airband.sort_by(|a, b| session_key(a).cmp(session_key(b)));
-    let shares = allocate_airband(channels, airband.len())?;
     for (s, share) in airband.into_iter().zip(shares) {
         s.airband_channels = share;
     }
@@ -692,64 +728,220 @@ pub fn assign_airband(sessions: &mut [Session], channels: &[AirbandChannel]) -> 
 /// page uses the same limit).
 pub const AIRBAND_MAX_CHANNELS_PER_RADIO: usize = 12;
 
-/// Share airband channels out across `radios` airband radios, lowest
-/// frequencies first. Channels are packed into the fewest groups that each
-/// fit one radio ([`AIRBAND_MAX_SPAN_MHZ`], at most
-/// [`AIRBAND_MAX_CHANNELS_PER_RADIO`] channels); spare radios then take half
-/// of the largest group, so every airband radio has work and the load is
-/// spread. The control app (`airbandAllocation.ts`) does the same, so the
-/// page shows the split the manager writes.
+/// Share airband channels out across airband radios that hear `spans[i]`
+/// MHz each (in radio key order). Each radio takes a run of neighbouring
+/// channels within its span, at most [`AIRBAND_MAX_CHANNELS_PER_RADIO`],
+/// using as few radios as possible (wide radios where the channels are
+/// spread out); spare radios then take the upper part of the largest share
+/// that fits them, so every airband radio has work. Returns one share per
+/// radio, in the order of `spans`. The control app (`airbandAllocation.ts`)
+/// does the same, so the page shows the split the manager writes.
+#[cfg_attr(not(test), allow(dead_code))]
 pub fn allocate_airband(
     channels: &[AirbandChannel],
-    radios: usize,
+    spans: &[f64],
 ) -> Result<Vec<Vec<AirbandChannel>>, String> {
+    let rooms: Vec<AirbandRoom> = spans.iter().map(|&s| AirbandRoom::alone(s)).collect();
+    allocate_airband_rooms(channels, &rooms)
+}
+
+/// Room for airband channels on one radio: its span, plus where the other
+/// modes on the same radio sit, which have to stay in the same capture.
+#[derive(Debug, Clone, PartialEq)]
+pub struct AirbandRoom {
+    /// What one capture of the radio holds (MHz).
+    pub span: f64,
+    /// Listed channels of the other modes on the radio (lowest, highest).
+    pub fixed: Option<(f64, f64)>,
+    /// Bands of the other plan modes without a list; xng tunes the plan
+    /// channels nearest the rest ([`mode_extent`]).
+    pub plan_bands: Vec<(f64, f64)>,
+}
+
+impl AirbandRoom {
+    /// A radio that runs airband only.
+    pub fn alone(span: f64) -> Self {
+        Self { span, fixed: None, plan_bands: Vec::new() }
+    }
+
+    /// A radio that also runs `others` (its non-airband sessions).
+    pub fn beside<'a>(span: f64, others: impl IntoIterator<Item = &'a Session>) -> Self {
+        let mut room = Self::alone(span);
+        for o in others {
+            let listed: Vec<f64> = o.channels.iter().filter_map(|c| c.parse().ok()).collect();
+            if listed.is_empty() {
+                if let Some(band) = mode_band_mhz(&o.mode) {
+                    room.plan_bands.push(band);
+                }
+                continue;
+            }
+            let lo = listed.iter().copied().fold(f64::INFINITY, f64::min);
+            let hi = listed.iter().copied().fold(f64::NEG_INFINITY, f64::max);
+            room.fixed = Some(room.fixed.map_or((lo, hi), |(a, b)| (a.min(lo), b.max(hi))));
+        }
+        room
+    }
+
+    /// True when airband channels from `lo` to `hi` MHz fit with the other
+    /// modes, placed the way [`check_shared_fit`] places them.
+    fn fits(&self, lo: f64, hi: f64) -> bool {
+        let (mut a, mut b) = self.fixed.map_or((lo, hi), |(x, y)| (x.min(lo), y.max(hi)));
+        for &(blo, bhi) in &self.plan_bands {
+            let p = ((a + b) / 2.0).clamp(blo, bhi);
+            a = a.min(p);
+            b = b.max(p);
+        }
+        b - a <= self.span + 1e-9
+    }
+}
+
+/// [`allocate_airband`] for radios that may share their capture with other
+/// modes: each radio's share fits beside them.
+pub fn allocate_airband_rooms(
+    channels: &[AirbandChannel],
+    rooms: &[AirbandRoom],
+) -> Result<Vec<Vec<AirbandChannel>>, String> {
+    let spans: Vec<f64> = rooms.iter().map(|r| r.span).collect();
+    let radios = spans.len();
     if radios == 0 {
         return Ok(Vec::new());
     }
     let mhz = |c: &AirbandChannel| c.0.parse::<f64>().unwrap_or(0.0);
     let mut sorted = channels.to_vec();
     sorted.sort_by(|a, b| mhz(a).total_cmp(&mhz(b)));
-    let mut groups: Vec<Vec<AirbandChannel>> = Vec::new();
-    for c in sorted {
-        match groups.last_mut() {
-            Some(g)
-                if g.len() < AIRBAND_MAX_CHANNELS_PER_RADIO
-                    && mhz(&c) - mhz(&g[0]) <= AIRBAND_MAX_SPAN_MHZ + 1e-9 =>
-            {
-                g.push(c)
+    let f: Vec<f64> = sorted.iter().map(mhz).collect();
+    let ranges = match airband_cover(&f, rooms) {
+        Some(r) => r,
+        None => {
+            return Err(format!(
+                "the airband channels need {} radios but {radios} {} set to airband; each hears channels within its own span ({}) and at most {AIRBAND_MAX_CHANNELS_PER_RADIO}. Add a radio or drop channels",
+                airband_needed(&f, rooms).max(radios + 1),
+                if radios == 1 { "is" } else { "are" },
+                spans.iter().map(|s| format!("{s} MHz")).collect::<Vec<_>>().join(", ")
+            ))
+        }
+    };
+    let mut shares: Vec<Vec<AirbandChannel>> = ranges
+        .iter()
+        .map(|r| r.map(|(a, b)| sorted[a..b].to_vec()).unwrap_or_default())
+        .collect();
+    // Spare radios (key order) take the upper part of the largest share
+    // that fits them, at most half of it.
+    for i in 0..radios {
+        if !shares[i].is_empty() {
+            continue;
+        }
+        let mut order: Vec<usize> = (0..radios).filter(|&j| shares[j].len() > 1).collect();
+        order.sort_by(|&a, &b| shares[b].len().cmp(&shares[a].len()).then(a.cmp(&b)));
+        for j in order {
+            let g = &shares[j];
+            let top = mhz(&g[g.len() - 1]);
+            let mut k = g.len() / 2;
+            while k > 1 && !rooms[i].fits(mhz(&g[g.len() - k]), top) {
+                k -= 1;
             }
-            _ => groups.push(vec![c]),
+            if k >= 1 && rooms[i].fits(mhz(&g[g.len() - k]), top) {
+                let at = shares[j].len() - k;
+                shares[i] = shares[j].split_off(at);
+                break;
+            }
         }
     }
-    if groups.len() > radios {
+    if let Some(n) = (channels.len() < radios).then_some(channels.len()) {
         return Err(format!(
-            "the airband channels need {} radios (each hears channels within {AIRBAND_MAX_SPAN_MHZ} MHz, at most {AIRBAND_MAX_CHANNELS_PER_RADIO}) but {radios} {} set to airband; add a radio or drop channels",
-            groups.len(),
-            if radios == 1 { "is" } else { "are" }
+            "{radios} radios are set to airband but there are only {n} channels; add channels or use a radio for another mode"
         ));
     }
-    while groups.len() < radios {
-        // The largest group (lowest frequency first on a tie) gives up its
-        // upper half.
-        let Some((i, _)) = groups
+    Ok(shares)
+}
+
+/// The end of the run of channels a radio with `room` takes from index
+/// `i`; `i` itself when channel `i` doesn't fit it.
+fn airband_run(f: &[f64], i: usize, room: &AirbandRoom) -> usize {
+    let mut j = i;
+    while j < f.len() && j - i < AIRBAND_MAX_CHANNELS_PER_RADIO && room.fits(f[i], f[j]) {
+        j += 1;
+    }
+    j
+}
+
+/// Fewest radios covering the sorted frequencies `f`, each radio a run of
+/// neighbours within its span: for each radio, the `[start, end)` of its
+/// run, or None when unused. None when the radios can't cover them.
+/// Radios are tried in order, so ties go to the earlier key.
+fn airband_cover(f: &[f64], rooms: &[AirbandRoom]) -> Option<Vec<Option<(usize, usize)>>> {
+    use std::collections::HashMap;
+    let n = rooms.len().min(20);
+    fn best(
+        f: &[f64],
+        rooms: &[AirbandRoom],
+        i: usize,
+        used: u32,
+        memo: &mut HashMap<(usize, u32), Option<(usize, usize)>>,
+    ) -> Option<(usize, usize)> {
+        // (radios needed, first radio to use)
+        if i >= f.len() {
+            return Some((0, usize::MAX));
+        }
+        if let Some(v) = memo.get(&(i, used)) {
+            return *v;
+        }
+        let mut out: Option<(usize, usize)> = None;
+        for r in 0..rooms.len() {
+            if used & (1 << r) != 0 {
+                continue;
+            }
+            let j = airband_run(f, i, &rooms[r]);
+            if j == i {
+                continue;
+            }
+            if let Some((k, _)) = best(f, rooms, j, used | (1 << r), memo) {
+                if out.is_none_or(|(b, _)| k + 1 < b) {
+                    out = Some((k + 1, r));
+                }
+            }
+        }
+        memo.insert((i, used), out);
+        out
+    }
+    let rooms = &rooms[..n];
+    let mut memo = HashMap::new();
+    let mut ranges = vec![None; rooms.len()];
+    let (mut i, mut used) = (0usize, 0u32);
+    while i < f.len() {
+        let (_, r) = best(f, rooms, i, used, &mut memo)?;
+        let j = airband_run(f, i, &rooms[r]);
+        ranges[r] = Some((i, j));
+        used |= 1 << r;
+        i = j;
+    }
+    Some(ranges)
+}
+
+/// How many radios the channels would need: the radios set to airband
+/// first (the widest run each time), then more radios of the narrowest
+/// span among them.
+fn airband_needed(f: &[f64], rooms: &[AirbandRoom]) -> usize {
+    let mut left: Vec<&AirbandRoom> = rooms.iter().collect();
+    let extra = AirbandRoom::alone(
+        rooms.iter().map(|r| r.span).fold(f64::INFINITY, f64::min).min(AIRBAND_MAX_SPAN_MHZ),
+    );
+    let (mut i, mut n) = (0, 0);
+    while i < f.len() {
+        let (k, j) = left
             .iter()
             .enumerate()
-            .filter(|(_, g)| g.len() > 1)
-            .max_by(|(ia, a), (ib, b)| a.len().cmp(&b.len()).then(ib.cmp(ia)))
-        else {
-            break;
-        };
-        let half = groups[i].len().div_ceil(2);
-        let upper = groups[i].split_off(half);
-        groups.insert(i + 1, upper);
+            .map(|(k, r)| (k, airband_run(f, i, r)))
+            .filter(|&(_, j)| j > i)
+            .max_by(|a, b| a.1.cmp(&b.1).then(b.0.cmp(&a.0)))
+            .unwrap_or((usize::MAX, airband_run(f, i, &extra).max(i + 1)));
+        if k != usize::MAX {
+            left.remove(k);
+        }
+        i = j;
+        n += 1;
     }
-    if groups.len() < radios {
-        return Err(format!(
-            "{radios} radios are set to airband but there are only {} channels; add channels or use a radio for another mode",
-            groups.iter().map(Vec::len).sum::<usize>()
-        ));
-    }
-    Ok(groups)
+    n
 }
 
 #[derive(Serialize)]
@@ -1321,30 +1513,110 @@ mod tests {
     #[test]
     fn airband_channels_are_shared_across_radios() {
         // Two clusters need two radios, lowest first; labels travel along.
-        let g = allocate_airband(&ch("124.350=App, 118.700=Twr, 119.100, 125.300"), 2).unwrap();
+        let g = allocate_airband(&ch("124.350=App, 118.700=Twr, 119.100, 125.300"), &[2.0, 2.0]).unwrap();
         assert_eq!(
             freqs(&g),
             vec![vec!["118.700", "119.100"], vec!["124.350", "125.300"]]
         );
         assert_eq!(g[0][0].1.as_deref(), Some("Twr"));
         // Too spread out for one radio.
-        let e = allocate_airband(&ch("118.700, 124.350"), 1).unwrap_err();
+        let e = allocate_airband(&ch("118.700, 124.350"), &[2.0]).unwrap_err();
         assert!(e.contains("need 2 radios") && e.contains("1 is set"), "{e}");
         // One cluster, two radios: the second takes the upper half.
-        let g = allocate_airband(&ch("118.1, 118.3, 118.5, 118.7, 119.0"), 2).unwrap();
+        let g = allocate_airband(&ch("118.1, 118.3, 118.5, 118.7, 119.0"), &[2.0, 2.0]).unwrap();
         assert_eq!(
             freqs(&g),
             vec![vec!["118.100", "118.300", "118.500"], vec!["118.700", "119.000"]]
         );
         // More radios than channels.
-        assert!(allocate_airband(&ch("118.1"), 2)
+        assert!(allocate_airband(&ch("118.1"), &[2.0, 2.0])
             .unwrap_err()
             .contains("only 1 channels"));
         // At most 12 per radio, even inside 2 MHz.
         let many: Vec<String> = (0..14).map(|i| format!("{:.3}", 118.0 + i as f64 * 0.025)).collect();
-        let g = allocate_airband(&ch(&many.join(",")), 2).unwrap();
+        let g = allocate_airband(&ch(&many.join(",")), &[2.0, 2.0]).unwrap();
         assert_eq!((g[0].len(), g[1].len()), (12, 2));
-        assert!(allocate_airband(&ch(&many.join(",")), 1).is_err());
+        assert!(allocate_airband(&ch(&many.join(",")), &[2.0]).is_err());
+    }
+
+    #[test]
+    fn wide_radios_take_the_spread_out_channels() {
+        // KSMF Clearance 121.100, Ground 121.700, Tower 125.700 and ATIS
+        // 126.750 with KMHR Tower 120.650: 6.1 MHz, too wide for one Mini.
+        let list = ch("120.650, 121.100, 121.700, 125.700, 126.750");
+        assert!(allocate_airband(&list, &[4.8]).is_err());
+        // A Mini and an RTL-SDR: the RTL-SDR (first key) takes the low
+        // three, the Mini the rest.
+        let g = allocate_airband(&list, &[2.0, 4.8]).unwrap();
+        assert_eq!(freqs(&g), vec![vec!["120.650", "121.100", "121.700"], vec!["125.700", "126.750"]]);
+        // 4.3 MHz fits one Mini; a spare RTL-SDR takes the upper part that
+        // fits its 2 MHz.
+        let list = ch("119.400, 120.650, 121.100, 121.700, 123.700");
+        let g = allocate_airband(&list, &[4.8]).unwrap();
+        assert_eq!(g[0].len(), 5);
+        let g = allocate_airband(&list, &[4.8, 2.0]).unwrap();
+        assert_eq!(freqs(&g), vec![vec!["119.400", "120.650", "121.100"], vec!["121.700", "123.700"]]);
+        // Too many for the radios: the count assumes RTL-SDR spans after
+        // the Mini is used.
+        let e = allocate_airband(&ch("118.0, 123.0, 128.0, 133.0"), &[4.8]).unwrap_err();
+        assert!(e.contains("need 4 radios"), "{e}");
+    }
+
+    #[test]
+    fn airband_beside_other_modes_stays_in_their_capture() {
+        // A Mini runs ACARS on 131.525/131.725 and airband; an RTL-SDR
+        // runs airband alone. The Mini's key sorts first.
+        let mut mini = dev("usb-1-4", SdrType::Airspy, Some("AIRSPY SN:26A464DC28874393"));
+        (mini.vendor_id, mini.product_id) = (0x1d50, 0x60a1);
+        let devices = vec![dev("usb-1-1", SdrType::RtlSdr, Some("Z0000001")), mini];
+        let mut s = sessions_with_channels(
+            &devices,
+            "Z0000001=airband, AIRSPY SN:26A464DC28874393=acars+airband",
+            "AIRSPY SN:26A464DC28874393=131.525/131.725",
+        )
+        .unwrap();
+        let list = ch("124.000, 125.000, 128.000, 130.000");
+        // Alone, the Mini would take the low three (4 MHz).
+        let alone = allocate_airband(&list, &[4.8, 2.0]).unwrap();
+        assert_eq!(freqs(&alone)[0], vec!["124.000", "125.000", "128.000"]);
+        // Beside ACARS it takes the ones near 131.5 MHz.
+        assign_airband(&mut s, &list).unwrap();
+        let share = |dev: &str| -> Vec<String> {
+            s.iter()
+                .find(|x| x.device_id == dev && x.mode == "airband")
+                .unwrap()
+                .airband_channels
+                .iter()
+                .map(|c| c.0.clone())
+                .collect()
+        };
+        assert_eq!(share("usb-1-4"), vec!["128.000", "130.000"]);
+        assert_eq!(share("usb-1-1"), vec!["124.000", "125.000"]);
+        let shared: Vec<Session> = s.iter().filter(|x| x.device_id == "usb-1-4").cloned().collect();
+        check_shared_fit(&devices[1], &shared).unwrap();
+        // Channels that don't fit beside ACARS are refused, not handed to
+        // the Mini.
+        let rooms = [AirbandRoom { span: 4.8, fixed: Some((131.525, 131.725)), plan_bands: vec![] }];
+        let e = allocate_airband_rooms(&ch("124.000, 125.000"), &rooms).unwrap_err();
+        assert!(e.contains("need 2 radios"), "{e}");
+        assert!(allocate_airband(&ch("124.000, 125.000"), &[4.8]).is_ok());
+        // A plan mode without a list (VDL2, 136-137 MHz) pulls the share up.
+        let rooms = [AirbandRoom { span: 4.8, fixed: None, plan_bands: vec![(136.6, 137.0)] }];
+        let g = allocate_airband_rooms(&ch("128.000, 132.000, 134.500"), &rooms).unwrap_err();
+        assert!(g.contains("need 2"), "{g}");
+        let g = allocate_airband_rooms(&ch("132.000, 134.500"), &rooms).unwrap();
+        assert_eq!(g[0].len(), 2);
+    }
+
+    #[test]
+    fn airband_span_follows_the_radio_model() {
+        let mut d = dev("a", SdrType::Airspy, Some("AIRSPY SN:26A464DC28874393"));
+        (d.vendor_id, d.product_id, d.name) = (0x1d50, 0x60a1, "AIRSPY".into());
+        // Airspys report the same strings: a Mini unless named R2.
+        assert_eq!(airband_span_mhz(&d), 4.8);
+        d.configured_name = Some("Airspy R2 roof".into());
+        assert_eq!(airband_span_mhz(&d), 8.0);
+        assert_eq!(airband_span_mhz(&dev("b", SdrType::RtlSdr, Some("1"))), 2.0);
     }
 
     #[test]
