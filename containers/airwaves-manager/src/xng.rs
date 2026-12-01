@@ -106,6 +106,9 @@ pub struct Session {
     /// Airband sessions: this radio's share of XNG_AIRBAND_CHANNELS
     /// (frequency, label), from [`allocate_airband`].
     pub airband_channels: Vec<(String, Option<String>)>,
+    /// The serial as the radio list shows it (`AIRSPY SN:...`), which the
+    /// control app keys radios by; `sdr` carries the driver's form.
+    pub key: String,
 }
 
 /// Frequency range (MHz) a radio type can tune, roughly; used to offer only
@@ -415,7 +418,7 @@ pub fn sessions_with_channels<'a>(
             ));
         }
         let sdr = match serial {
-            Some(s) => format!("driver={drv},serial={s}"),
+            Some(s) => format!("driver={drv},serial={}", crate::sdr::driver_serial(s)),
             None => format!("driver={drv}"),
         };
         out.push(Session {
@@ -425,6 +428,7 @@ pub fn sessions_with_channels<'a>(
             channels,
             device_id: d.id.clone(),
             airband_channels: Vec::new(),
+            key: serial.unwrap_or(&d.id).to_string(),
         });
     }
     Ok(out)
@@ -533,6 +537,9 @@ pub type AirbandChannel = (String, Option<String>);
 /// The key a radio is known by in the settings: its serial, else the
 /// manager's device id (the control app's `XngRadio.key`).
 fn session_key(s: &Session) -> &str {
+    if !s.key.is_empty() {
+        return &s.key;
+    }
     s.sdr
         .split(',')
         .find_map(|p| p.strip_prefix("serial="))
@@ -937,6 +944,15 @@ mod tests {
     }
 
     #[test]
+    fn airspy_opens_by_hex_serial_but_keeps_its_key() {
+        let devices = vec![dev("usb-1-4", SdrType::Airspy, Some("AIRSPY SN:26A464DC28874393"))];
+        let s = sessions(&devices, "AIRSPY SN:26A464DC28874393=airband").unwrap();
+        assert_eq!(s[0].sdr, "driver=airspy,serial=26A464DC28874393");
+        assert_eq!(s[0].mode, "airband");
+        assert_eq!(session_key(&s[0]), "AIRSPY SN:26A464DC28874393");
+    }
+
+    #[test]
     fn overrides_pick_mode_gain_or_off() {
         let devices = vec![
             dev("a", SdrType::RtlSdr, Some("00000001")),
@@ -952,6 +968,7 @@ mod tests {
                     mode: "adsb".into(),
                     gain: Some(42.1),
                     device_id: "a".into(),
+                    key: "00000001".into(),
                     ..Default::default()
                 },
                 Session {
@@ -959,6 +976,7 @@ mod tests {
                     mode: "ais".into(),
                     gain: None,
                     device_id: "usb-1-3".into(),
+                    key: "usb-1-3".into(),
                     ..Default::default()
                 },
             ]
