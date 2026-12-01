@@ -54,6 +54,15 @@ SUBSYSTEM=="usb", ATTR{idVendor}=="04d8", ATTR{idProduct}=="fb31", MODE="0666", 
 SUBSYSTEM=="usb", ATTR{idVendor}=="04d8", ATTR{idProduct}=="fb56", MODE="0666", GROUP="plugdev", TAG+="uaccess"
 UDEV_EOF
 
+	# usbfs buffer memory: the kernel's 16 MB default runs out with several
+	# SDRs (libusb falls back from zero-copy buffers, then transfers fail).
+	# 0 removes the limit; the manager also sets it at start for older images.
+	display_alert "Raising the usbfs buffer limit" "${EXTENSION}" "info"
+	cat > "${SDCARD}/etc/tmpfiles.d/airwaves-usbfs.conf" << 'USBFS_EOF'
+# Airwaves OS - no usbfs buffer limit, so many SDRs can stream at once
+w /sys/module/usbcore/parameters/usbfs_memory_mb - - - - 0
+USBFS_EOF
+
 	# Blacklist kernel modules that conflict with SDR usage
 	display_alert "Installing SDR kernel module blacklist" "${EXTENSION}" "info"
 	cat > "${SDCARD}/etc/modprobe.d/airwaves-sdr-blacklist.conf" << 'BLACKLIST_EOF'

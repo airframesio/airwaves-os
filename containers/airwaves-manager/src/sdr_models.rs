@@ -143,8 +143,27 @@ pub fn identify(
     fallback(device_type)
 }
 
-/// The model of a listed radio (its `model` field, else worked out again).
+/// The model of a listed radio: a model its user-given name points to (an
+/// Airspy named "Airspy R2"), else the one found when it was detected, else
+/// worked out again from what the list has.
 pub fn for_device(d: &SdrDevice) -> &'static SdrModel {
+    if let Some(name) = d.configured_name.as_deref() {
+        let named = identify(
+            d.vendor_id,
+            d.product_id,
+            None,
+            &[name],
+            None,
+            &d.device_type,
+        );
+        if named
+            .matches
+            .as_ref()
+            .is_some_and(|m| !m.product.is_empty())
+        {
+            return named;
+        }
+    }
     if let Some(m) = d.model.as_deref().and_then(by_id) {
         return m;
     }
@@ -163,7 +182,6 @@ pub fn for_device(d: &SdrDevice) -> &'static SdrModel {
 }
 
 /// Widest spread of channels one capture of this radio holds (MHz).
-#[allow(dead_code)] // used by the channel planners as they move to the catalog
 pub fn usable_mhz(d: &SdrDevice) -> f64 {
     for_device(d).usable_mhz()
 }

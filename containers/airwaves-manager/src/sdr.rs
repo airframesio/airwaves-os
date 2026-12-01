@@ -13,6 +13,27 @@ pub struct SdrReference {
     pub device_id: Option<String>,
 }
 
+const USBFS_MEMORY_MB: &str = "/sys/module/usbcore/parameters/usbfs_memory_mb";
+
+/// The kernel's usbfs buffer limit in MB (0 = none), when readable.
+pub fn usbfs_memory_mb() -> Option<u32> {
+    std::fs::read_to_string(USBFS_MEMORY_MB).ok()?.trim().parse().ok()
+}
+
+/// Lift the usbfs buffer limit. The 16 MB default runs out with several
+/// SDRs (libusb loses its zero-copy buffers, then transfers fail). Images
+/// set it at boot (tmpfiles.d); this covers older ones. Needs the manager's
+/// privileged container.
+pub fn raise_usbfs_limit() {
+    match usbfs_memory_mb() {
+        Some(0) | None => {}
+        Some(mb) => match std::fs::write(USBFS_MEMORY_MB, "0") {
+            Ok(()) => tracing::info!("usbfs buffer limit lifted (was {mb} MB)"),
+            Err(e) => tracing::warn!("couldn't lift the usbfs buffer limit ({mb} MB): {e}"),
+        },
+    }
+}
+
 pub fn sdr_id_env_key(field_key: &str) -> String {
     format!("{SDR_ID_ENV_PREFIX}{field_key}")
 }

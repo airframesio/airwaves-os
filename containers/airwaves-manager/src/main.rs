@@ -232,6 +232,8 @@ async fn main() -> anyhow::Result<()> {
     remote::spawn(state.clone());
     // Opt-in hardware profiling: does nothing until the owner turns it on.
     profiling::spawn(state.clone());
+    // Several SDRs need more usbfs buffer memory than the kernel default.
+    sdr::raise_usbfs_limit();
 
     // Spawn message forwarding service
     forwarding::spawn_forwarding_service(
