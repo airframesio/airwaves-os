@@ -28,7 +28,7 @@ use crate::ws::Event;
 
 /// xng's HTTP output inside the Docker network; `AIRWAVES_XNG_URL`
 /// overrides it (development outside Docker).
-fn base_url() -> String {
+pub(crate) fn base_url() -> String {
     std::env::var("AIRWAVES_XNG_URL")
         .ok()
         .filter(|s| !s.is_empty())
@@ -71,6 +71,31 @@ pub fn vehicles() -> Option<Vec<Vehicle>> {
             .filter_map(|i| iridium_vehicle(i, now)),
     );
     Some(out)
+}
+
+/// xng's start time as last seen, and when it was seen to change (kept
+/// across the follower's resets, so a crash between polls still counts).
+type Starts = (Option<u64>, VecDeque<chrono::DateTime<chrono::Utc>>);
+static STARTS: LazyLock<Mutex<Starts>> =
+    LazyLock::new(|| Mutex::new((None, VecDeque::new())));
+
+fn note_start(started: Option<u64>) {
+    let Some(started) = started else { return };
+    let mut s = STARTS.lock().unwrap_or_else(|e| e.into_inner());
+    if s.0.is_some_and(|before| before != started) {
+        s.1.push_back(chrono::Utc::now());
+        while s.1.len() > 500 {
+            s.1.pop_front();
+        }
+    }
+    s.0 = Some(started);
+}
+
+/// How often xng restarted within `window`, and when it last did.
+pub fn restarts(window: chrono::Duration) -> (usize, Option<chrono::DateTime<chrono::Utc>>) {
+    let s = STARTS.lock().unwrap_or_else(|e| e.into_inner());
+    let since = chrono::Utc::now() - window;
+    (s.1.iter().filter(|t| **t >= since).count(), s.1.back().copied())
 }
 
 #[derive(Default)]
@@ -138,6 +163,7 @@ async fn poll(
 ) -> Result<(), String> {
     let state = get_json(client, "/api/state?messages=0").await?;
     let started = state["started"].as_u64();
+    note_start(started);
     if f.started.is_some() && started != f.started {
         tracing::info!("xng follower: xng restarted");
         *f = Follower {

@@ -79,12 +79,17 @@ pub fn budget_for(speed: u32) -> f64 {
 /// The bus a radio is on: its USB port (`1-1.4`), else its id
 /// (`rtl_sdr-...-bus001-dev005`).
 pub fn radio_bus(d: &SdrDevice) -> Option<u16> {
-    if let Some(port) = d.usb_port.as_deref() {
+    radio_bus_of(&d.id, d.usb_port.as_deref())
+}
+
+/// [`radio_bus`] from a radio's id and USB port.
+pub fn radio_bus_of(id: &str, usb_port: Option<&str>) -> Option<u16> {
+    if let Some(port) = usb_port {
         if let Some(bus) = port.split('-').next().and_then(|b| b.parse().ok()) {
             return Some(bus);
         }
     }
-    let (before_dev, _) = d.id.rsplit_once("-dev")?;
+    let (before_dev, _) = id.rsplit_once("-dev")?;
     let (_, bus) = before_dev.rsplit_once("-bus")?;
     bus.parse().ok()
 }

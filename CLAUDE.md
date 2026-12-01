@@ -57,6 +57,14 @@ Every SDR in the lists carries its `model`; xng radios carry `capture`
 its name says Airspy R2. Anything that packs channels onto radios uses it; the
 control app's `lib/sdrCapabilities.ts` only holds the per-type fallbacks.
 
+SDR diagnostics (`src/sdr_diagnostics.rs`, `GET /api/v1/hardware/sdr/diagnostics`)
+joins the radio list, the USB buses and xng's per-radio health (`/api/radios`,
+xng 0.32+: overflows, lost samples, decoder CPU, noise floor, signals heard;
+`fetch_radio_health()`), and marks radios `over`/`ok`/`under`/`unused` with
+suggestions. Bus load = sum of rate x `bytes_per_sample` (live rate from xng,
+else RTL 2.4 MS/s / catalog max) against `budget_mbps`. xng restarts come from
+`xng_live::restarts`. The control app shows it on the Diagnostics page.
+
 ## Conventions
 
 - **Naming**: `airwaves` prefix everywhere. Config: `/etc/airwaves/`. Containers: `airwaves-*`.
