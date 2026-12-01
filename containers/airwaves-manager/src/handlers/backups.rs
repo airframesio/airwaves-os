@@ -2,7 +2,8 @@
 //! (paid plans, only when the owner linked the device), plus restore.
 //!
 //! Routes (under /api/v1/backups):
-//! - GET    /                     -> settings, job status, cloud list (when linked)
+//! - GET    /[?refresh=true]      -> settings, job status, cloud list (when linked;
+//!                                   reused for a minute, `refresh` asks Airframes now)
 //! - PUT    /settings             -> { encryption: account|passphrase, passphrase?, schedule }
 //! - POST   /cloud                -> start a manual cloud backup (runs in the background)
 //! - POST   /local                -> { passphrase } -> the encrypted backup file (download)
@@ -13,7 +14,7 @@
 //! - DELETE /cloud/{id}           -> remove a cloud backup
 
 use axum::body::Body;
-use axum::extract::{Path, State};
+use axum::extract::{Path, Query, State};
 use axum::http::{header, HeaderMap};
 use axum::response::IntoResponse;
 use axum::Json;
@@ -21,7 +22,7 @@ use futures::StreamExt;
 use serde::Deserialize;
 use serde_json::{json, Value};
 use std::path::PathBuf;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use tokio::io::AsyncWriteExt;
 use tokio::sync::Mutex;
 
@@ -101,6 +102,7 @@ async fn set_job(f: impl FnOnce(&mut Job)) {
 }
 
 async fn device_get(path: &str) -> Result<Value, AppError> {
+    check_slow_down().await?;
     let token = crate::netinstall::device_token().await.ok_or_else(|| {
         AppError::BadRequest("This device is not linked to an Airframes account".into())
     })?;
@@ -118,6 +120,7 @@ async fn device_send(
     path: &str,
     body: Option<Value>,
 ) -> Result<Value, AppError> {
+    check_slow_down().await?;
     let token = crate::netinstall::device_token().await.ok_or_else(|| {
         AppError::BadRequest("This device is not linked to an Airframes account".into())
     })?;
@@ -134,8 +137,83 @@ async fn device_send(
     answer(resp).await
 }
 
+/// How long the account's backup list is reused. The Backups page asks the
+/// manager every 30 s (every 2 s during a backup); Airframes allows a device
+/// 12 list calls a minute, so the page must not reach Airframes each time.
+const CLOUD_TTL: Duration = Duration::from_secs(60);
+/// Wait used when Airframes says "too many requests" without a Retry-After.
+const DEFAULT_RETRY_AFTER: u64 = 60;
+
+/// The last good cloud list and when it was fetched (None: out of date, but
+/// still shown if Airframes can't be asked).
+static CLOUD: Mutex<Option<(Option<Instant>, Value)>> = Mutex::const_new(None);
+/// Until when Airframes asked this device to slow down (429).
+static SLOW_DOWN: Mutex<Option<Instant>> = Mutex::const_new(None);
+
+/// Text the Backups page shows (with a retry) when Airframes throttles.
+fn rate_limited_message(secs: u64) -> String {
+    format!("Airframes is busy right now. Cloud backups will try again in {secs} seconds.")
+}
+
+/// Seconds left on a 429 from Airframes, if one is in force.
+async fn slow_down_left() -> Option<u64> {
+    let mut until = SLOW_DOWN.lock().await;
+    match *until {
+        Some(t) if t > Instant::now() => Some((t - Instant::now()).as_secs().max(1)),
+        Some(_) => {
+            *until = None;
+            None
+        }
+        None => None,
+    }
+}
+
+/// Fails fast while Airframes asked to slow down, so retries don't extend it.
+async fn check_slow_down() -> Result<(), AppError> {
+    match slow_down_left().await {
+        Some(secs) => Err(AppError::BadRequest(rate_limited_message(secs))),
+        None => Ok(()),
+    }
+}
+
+/// Mark the list out of date so the next page load shows a change at once.
+async fn forget_cloud_list() {
+    if let Some((at, _)) = CLOUD.lock().await.as_mut() {
+        *at = None;
+    }
+}
+
+/// The account's backups, reused for CLOUD_TTL unless `fresh`.
+async fn cloud_list(fresh: bool) -> Result<Value, AppError> {
+    if !fresh {
+        if let Some((Some(at), v)) = CLOUD.lock().await.as_ref() {
+            if at.elapsed() < CLOUD_TTL {
+                return Ok(v.clone());
+            }
+        }
+    }
+    let v = device_get("/devices/self/backups").await?;
+    *CLOUD.lock().await = Some((Some(Instant::now()), v.clone()));
+    Ok(v)
+}
+
+fn retry_after_secs(headers: &reqwest::header::HeaderMap) -> u64 {
+    headers
+        .get(reqwest::header::RETRY_AFTER)
+        .and_then(|v| v.to_str().ok())
+        .and_then(|v| v.trim().parse::<u64>().ok())
+        .map(|s| s.clamp(1, 3600))
+        .unwrap_or(DEFAULT_RETRY_AFTER)
+}
+
 async fn answer(resp: reqwest::Response) -> Result<Value, AppError> {
     let code = resp.status();
+    if code == reqwest::StatusCode::TOO_MANY_REQUESTS {
+        let secs = retry_after_secs(resp.headers());
+        *SLOW_DOWN.lock().await = Some(Instant::now() + Duration::from_secs(secs));
+        tracing::warn!("Airframes asked this device to slow down for {secs} s (429)");
+        return Err(AppError::BadRequest(rate_limited_message(secs)));
+    }
     let v = resp.json::<Value>().await.unwrap_or(Value::Null);
     if code.is_success() {
         return Ok(v);
@@ -150,6 +228,13 @@ async fn answer(resp: reqwest::Response) -> Result<Value, AppError> {
     } else {
         AppError::Internal(msg)
     })
+}
+
+/// Error text for the page, without the "Bad request:" prefix.
+fn plain(e: &AppError) -> String {
+    e.to_string()
+        .replace("Bad request: ", "")
+        .replace("Internal error: ", "")
 }
 
 /// Everything for one archive except the encryption.
@@ -212,7 +297,7 @@ async fn build(contents: Contents, enc: Encryption) -> Result<backup::Built, App
 
 /// One cloud backup: gather, encrypt, upload, complete. Returns a summary.
 pub async fn cloud_backup(state: &AppState, kind: &str) -> Result<Value, AppError> {
-    let list = device_get("/devices/self/backups").await?;
+    let list = cloud_list(false).await?;
     if list.get("available").and_then(|v| v.as_bool()) != Some(true) {
         return Err(AppError::BadRequest(
             if list.get("configured").and_then(|v| v.as_bool()) == Some(false) {
@@ -330,6 +415,7 @@ where
         };
     }
     let result = work().await;
+    forget_cloud_list().await;
     set_job(|j| {
         j.running = false;
         j.finished_at = Some(chrono::Utc::now().to_rfc3339());
@@ -345,11 +431,7 @@ where
             }
             Err(e) => {
                 j.ok = Some(false);
-                j.message = Some(
-                    e.to_string()
-                        .replace("Bad request: ", "")
-                        .replace("Internal error: ", ""),
-                );
+                j.message = Some(plain(e));
             }
         }
     })
@@ -362,15 +444,61 @@ where
     true
 }
 
-pub async fn get_backups(State(state): State<AppState>) -> Result<Json<Value>, AppError> {
+#[derive(Deserialize, Default)]
+pub struct BackupsQuery {
+    /// Ask Airframes now instead of reusing the list (the page's Retry).
+    #[serde(default)]
+    refresh: bool,
+}
+
+/// The cloud part of GET /backups. The list is reused for a minute and while
+/// a backup runs. When Airframes can't be asked, the last list (if any) comes
+/// back with `stale` set; otherwise `{ error, code, retry_after }`.
+async fn cloud_status(refresh: bool) -> Value {
+    let running = JOB.lock().await.running;
+    if running {
+        if let Some((_, v)) = CLOUD.lock().await.as_ref() {
+            return v.clone();
+        }
+    }
+    match cloud_list(refresh).await {
+        Ok(v) => v,
+        Err(e) => {
+            let retry_after = slow_down_left().await;
+            let code = if retry_after.is_some() {
+                "rate_limited"
+            } else if matches!(e, AppError::BadRequest(_)) {
+                "refused"
+            } else {
+                "unreachable"
+            };
+            let message = plain(&e);
+            let last = CLOUD.lock().await.as_ref().map(|(_, v)| v.clone());
+            match last {
+                Some(mut v) if v.is_object() => {
+                    v["stale"] = json!({
+                        "message": message,
+                        "code": code,
+                        "retry_after": retry_after,
+                    });
+                    v
+                }
+                _ => json!({ "error": message, "code": code, "retry_after": retry_after }),
+            }
+        }
+    }
+}
+
+pub async fn get_backups(
+    State(state): State<AppState>,
+    Query(query): Query<BackupsQuery>,
+) -> Result<Json<Value>, AppError> {
+    let refresh = query.refresh;
     let config = state.config.read_config().await?;
     let settings = settings_of(&config);
     let linked = crate::netinstall::device_token().await.is_some();
     let cloud = if linked {
-        match device_get("/devices/self/backups").await {
-            Ok(v) => v,
-            Err(e) => json!({ "error": e.to_string() }),
-        }
+        cloud_status(refresh).await
     } else {
         Value::Null
     };
@@ -788,6 +916,7 @@ pub async fn delete_cloud(Path(id): Path<String>) -> Result<Json<Value>, AppErro
         None,
     )
     .await?;
+    forget_cloud_list().await;
     Ok(Json(json!({ "deleted": true })))
 }
 
@@ -846,6 +975,42 @@ pub fn spawn_scheduler(state: AppState) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn retry_after_comes_from_the_header_within_bounds() {
+        let mut h = reqwest::header::HeaderMap::new();
+        assert_eq!(retry_after_secs(&h), DEFAULT_RETRY_AFTER);
+        h.insert(reqwest::header::RETRY_AFTER, "17".parse().unwrap());
+        assert_eq!(retry_after_secs(&h), 17);
+        h.insert(reqwest::header::RETRY_AFTER, "0".parse().unwrap());
+        assert_eq!(retry_after_secs(&h), 1);
+        h.insert(reqwest::header::RETRY_AFTER, "99999".parse().unwrap());
+        assert_eq!(retry_after_secs(&h), 3600);
+    }
+
+    #[tokio::test]
+    async fn a_throttled_list_keeps_the_last_one_and_says_when_it_retries() {
+        *CLOUD.lock().await = Some((None, json!({ "backups": [], "available": true })));
+        *SLOW_DOWN.lock().await = Some(Instant::now() + Duration::from_secs(30));
+        let v = cloud_status(true).await;
+        assert_eq!(v["available"], json!(true));
+        assert_eq!(v["stale"]["code"], json!("rate_limited"));
+        let secs = v["stale"]["retry_after"].as_u64().unwrap();
+        assert!((1..=30).contains(&secs));
+        assert!(!v["stale"]["message"]
+            .as_str()
+            .unwrap()
+            .contains("Throttler"));
+
+        *CLOUD.lock().await = None;
+        let v = cloud_status(false).await;
+        assert_eq!(v["code"], json!("rate_limited"));
+        assert!(v["error"]
+            .as_str()
+            .unwrap()
+            .starts_with("Airframes is busy"));
+        *SLOW_DOWN.lock().await = None;
+    }
 
     #[test]
     fn image_tags() {
