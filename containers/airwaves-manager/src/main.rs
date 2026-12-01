@@ -89,6 +89,7 @@ fn api_router(state: AppState) -> Router {
         .route("/api/v1/hardware/sdr/models", axum::routing::get(sdr_models::list_models))
         .route("/api/v1/hardware/usb/buses", axum::routing::get(usb_buses::get_buses))
         .route("/api/v1/hardware/sdr/{id}", axum::routing::put(handlers::hardware::update_sdr))
+        .route("/api/v1/hardware/sdr/{id}/model", axum::routing::put(handlers::hardware::set_sdr_model))
         // Network endpoints
         .route("/api/v1/network/interfaces", axum::routing::get(handlers::network::list_interfaces))
         // WiFi endpoints
@@ -236,6 +237,10 @@ async fn main() -> anyhow::Result<()> {
     profiling::spawn(state.clone());
     // Several SDRs need more usbfs buffer memory than the kernel default.
     sdr::raise_usbfs_limit();
+    // Models the user picked for radios USB can't tell apart.
+    if let Ok(config) = ports::ConfigPort::read_config(state.config.as_ref()).await {
+        sdr_models::load_choices(&config);
+    }
 
     // Spawn message forwarding service
     forwarding::spawn_forwarding_service(

@@ -141,3 +141,64 @@ pub async fn update_sdr(
 
     Ok(Json(device))
 }
+
+#[derive(Debug, Deserialize)]
+pub struct SetSdrModelRequest {
+    /// A catalog model id sharing the radio's USB ids; null or "" goes back
+    /// to detection.
+    #[serde(default)]
+    model: Option<String>,
+}
+
+/// PUT /api/v1/hardware/sdr/{id}/model: say which model a radio is, for
+/// models USB can't tell apart (Airspy R2 and Mini). Kept by serial, so it
+/// follows the radio to another port.
+pub async fn set_sdr_model(
+    State(state): State<AppState>,
+    Path(device_id): Path<String>,
+    Json(request): Json<SetSdrModelRequest>,
+) -> Result<Json<SdrDevice>, AppError> {
+    let physical = state.hardware.list_sdr_devices()?;
+    let device = physical
+        .iter()
+        .find(|d| d.id == device_id)
+        .ok_or_else(|| AppError::NotFound(format!("SDR device {device_id} is not currently connected")))?;
+    let model = clean_optional(request.model);
+    if let Some(m) = model.as_deref() {
+        let fits = crate::sdr_models::alternatives(device.vendor_id, device.product_id)
+            .iter()
+            .any(|a| a.id == m);
+        if !fits {
+            return Err(AppError::BadRequest(format!(
+                "{m} isn't a model with this radio's USB id"
+            )));
+        }
+    }
+    let key = crate::sdr_models::choice_key(device.serial.as_deref(), &device.id);
+
+    let mut config = state.config.read_config().await?;
+    let hardware = ensure_object(&mut config.hardware);
+    let models = hardware
+        .entry("sdr_models".to_string())
+        .or_insert_with(|| Value::Object(Map::new()));
+    let models = ensure_object(models);
+    set_or_remove_string(models, &key, model);
+    if models.is_empty() {
+        hardware.remove("sdr_models");
+    }
+    state.config.write_config(&config).await?;
+    crate::sdr_models::load_choices(&config);
+
+    let mut devices = state.hardware.list_sdr_devices()?;
+    crate::sdr::annotate_sdr_devices(&mut devices, &config);
+    apply_sdr_overrides(&mut devices, &config);
+    let device = devices
+        .into_iter()
+        .find(|d| d.id == device_id)
+        .ok_or_else(|| AppError::NotFound(format!("SDR device {device_id} disappeared")))?;
+    let _ = state.events_tx.send(crate::ws::Event::SdrDeviceChanged {
+        action: "updated".to_string(),
+        device_id,
+    });
+    Ok(Json(device))
+}

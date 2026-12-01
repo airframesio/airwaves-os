@@ -235,6 +235,14 @@ impl HardwarePort for HardwareAdapter {
                         usb.serial.as_deref(),
                         &sdr_type,
                     );
+                    // The user's pick wins where USB can't tell models apart.
+                    let model = crate::sdr_models::chosen(
+                        usb.vendor_id,
+                        usb.product_id,
+                        usb.serial.as_deref(),
+                        &id,
+                    )
+                    .unwrap_or(model);
                     SdrDevice {
                         id,
                         name: product,
