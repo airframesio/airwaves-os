@@ -2,8 +2,8 @@
 //! (paid plans, only when the owner linked the device), plus restore.
 //!
 //! Routes (under /api/v1/backups):
-//! - GET    /[?refresh=true]      -> settings, job status, cloud list (when linked;
-//!                                   reused for a minute, `refresh` asks Airframes now)
+//! - GET    /[?refresh=true]      -> settings, job status, cloud list (when linked; reused
+//!   for a minute, `refresh` asks Airframes now)
 //! - PUT    /settings             -> { encryption: account|passphrase, passphrase?, schedule }
 //! - POST   /cloud                -> start a manual cloud backup (runs in the background)
 //! - POST   /local                -> { passphrase } -> the encrypted backup file (download)
