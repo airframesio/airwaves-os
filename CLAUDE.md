@@ -71,8 +71,9 @@ else RTL 2.4 MS/s / catalog max) against `budget_mbps`. xng restarts come from
 Signal check (`src/signal_check.rs`): `POST /hardware/sdr/{id}/signal-check`
 samples a free RTL-SDR with `rtl_sdr` (FM 98, 131 and 1090 MHz, half a second
 each) and says "heard" (signals 50 kHz+ wide 10 dB over the floor, or power
-bursts) or "quiet"; narrow spurs don't count. Radios in use come back
-"unavailable" (xng reports the same numbers for its radios).
+bursts) or "quiet"; narrow spurs don't count. Radios xng runs are judged from
+xng's own `signal` numbers (`fetch_radio_health`, xng 0.32+, same rule); other
+radios in use come back "unavailable".
 `GET /hardware/sdr/signal-checks` lists the latest results.
 
 ## Conventions

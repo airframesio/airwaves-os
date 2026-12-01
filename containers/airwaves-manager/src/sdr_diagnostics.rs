@@ -326,7 +326,7 @@ fn health_for<'a>(r: &Radio, health: &'a [RadioHealth], all: &[Radio]) -> Option
 }
 
 /// One `key=value` of an SDR selector, compared whole.
-fn selector_value(selector: &str, key: &str) -> Option<String> {
+pub fn selector_value(selector: &str, key: &str) -> Option<String> {
     selector.split(',').find_map(|kv| {
         let (k, v) = kv.split_once('=')?;
         (k.trim() == key).then(|| v.trim().to_string())

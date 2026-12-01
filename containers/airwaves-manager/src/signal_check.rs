@@ -123,7 +123,7 @@ async fn capture(serial: &str, mhz: f64) -> Result<Vec<u8>, String> {
     .map_err(|e| format!("Couldn't run rtl_sdr: {e}"))?;
     let stderr = String::from_utf8_lossy(&out.stderr);
     if stderr.contains("usb_claim_interface") || stderr.contains("Failed to open") {
-        return Err("The radio is in use by an app.".into());
+        return Err("The radio is in use by an app. Radios xng runs are checked by xng 0.32 or later.".into());
     }
     if stderr.contains("No supported devices") || stderr.contains("No matching devices") {
         return Err("The radio wasn't found.".into());
@@ -222,8 +222,68 @@ pub fn analyze(band: &str, center_mhz: f64, iq: &[u8], rate: u32) -> BandReport 
     }
 }
 
+/// A check made from xng's numbers for a radio it runs: one "band", the
+/// span xng captures, judged with the same rule.
+pub fn from_xng(radio_id: &str, center_hz: u64, s: &crate::sdr_diagnostics::SignalHealth) -> SignalCheck {
+    let heard = s.heard();
+    SignalCheck {
+        radio_id: radio_id.to_string(),
+        status: if heard { "heard" } else { "quiet" }.into(),
+        reason: None,
+        bands: vec![BandReport {
+            band: "What xng is receiving".into(),
+            center_mhz: (center_hz as f64 / 1e4).round() / 100.0,
+            noise_floor_dbfs: s.noise_floor_dbfs,
+            peak_dbfs: s.peak_dbfs,
+            signal_margin_db: s.signal_margin_db,
+            wide_signals: s.wide_signals,
+            bursts_per_s: s.bursts_per_s,
+            heard,
+        }],
+        checked_at: s.updated_at.clone().unwrap_or_else(|| chrono::Utc::now().to_rfc3339()),
+    }
+}
+
+/// xng's health entry for a radio, matched by its serial.
+fn xng_health_for<'a>(
+    serial: Option<&str>,
+    health: &'a [crate::sdr_diagnostics::RadioHealth],
+) -> Option<&'a crate::sdr_diagnostics::RadioHealth> {
+    let want = crate::sdr::driver_serial(serial?).to_ascii_lowercase();
+    if want.is_empty() {
+        return None;
+    }
+    health.iter().find(|h| {
+        h.serial
+            .clone()
+            .or_else(|| crate::sdr_diagnostics::selector_value(&h.sdr, "serial"))
+            .is_some_and(|s| s.trim().to_ascii_lowercase() == want)
+    })
+}
+
+/// Checks from xng for every radio it runs and reports signal numbers for.
+async fn xng_checks(devices: &[crate::domain::SdrDevice]) -> Vec<SignalCheck> {
+    let crate::sdr_diagnostics::XngHealth::Radios(health) = crate::sdr_diagnostics::fetch_radio_health().await else {
+        return Vec::new();
+    };
+    devices
+        .iter()
+        .filter_map(|d| {
+            let h = xng_health_for(d.serial.as_deref(), &health)?;
+            Some(from_xng(&d.id, h.center_hz, h.signal.as_ref()?))
+        })
+        .collect()
+}
+
 /// GET /api/v1/hardware/sdr/signal-checks: the latest check of each radio.
-pub async fn list_checks() -> axum::Json<serde_json::Value> {
+/// Radios xng runs are listed from xng's live numbers (xng 0.32+).
+pub async fn list_checks(
+    axum::extract::State(state): axum::extract::State<crate::AppState>,
+) -> axum::Json<serde_json::Value> {
+    let devices = state.hardware.list_sdr_devices().unwrap_or_default();
+    for c in xng_checks(&devices).await {
+        remember(&c);
+    }
     axum::Json(serde_json::json!({ "checks": latest() }))
 }
 
@@ -241,8 +301,13 @@ pub async fn run_check(
         .iter()
         .find(|d| d.id == radio_id)
         .ok_or_else(|| crate::error::AppError::NotFound(format!("SDR device {radio_id} is not currently connected")))?;
+    // A radio xng runs: use xng's own numbers.
+    if let Some(c) = xng_checks(std::slice::from_ref(radio)).await.pop() {
+        remember(&c);
+        return Ok(axum::Json(c));
+    }
     let check = if !matches!(radio.device_type, SdrType::RtlSdr) {
-        unavailable(&radio_id, "Only RTL-SDR radios can be checked when free. xng checks the radios it uses.")
+        unavailable(&radio_id, "Only RTL-SDR radios can be checked when free. Radios xng runs are checked by xng 0.32 or later.")
     } else {
         match radio.serial.as_deref().filter(|s| !s.is_empty()) {
             None => unavailable(&radio_id, "The radio has no serial to pick it by."),
@@ -334,6 +399,25 @@ mod tests {
     }
 
     const N: usize = 240_000;
+
+    #[test]
+    fn xng_numbers_use_the_same_rule() {
+        let mut s = crate::sdr_diagnostics::SignalHealth {
+            noise_floor_dbfs: -60.0,
+            peak_dbfs: -40.0,
+            signal_margin_db: 20.0,
+            wide_signals: 0,
+            bursts_per_s: 0.5,
+            clipped_percent: 0.0,
+            seconds: 10,
+            updated_at: None,
+        };
+        let c = from_xng("r1", 131_550_000, &s);
+        assert_eq!(c.status, "quiet");
+        assert_eq!(c.bands[0].center_mhz, 131.55);
+        s.bursts_per_s = 12.0;
+        assert_eq!(from_xng("r1", 131_550_000, &s).status, "heard");
+    }
 
     #[test]
     fn bare_noise_is_quiet() {
