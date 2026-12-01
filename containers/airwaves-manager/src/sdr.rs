@@ -39,7 +39,25 @@ pub fn requires_full_usb_bus_access(env: &HashMap<String, String>) -> bool {
 }
 
 pub fn serial_key(serial: &str) -> String {
-    serial.trim().to_ascii_lowercase()
+    driver_serial(serial).to_ascii_lowercase()
+}
+
+/// The serial a driver opens the radio by. Airspy and Airspy HF+ report
+/// their USB serial string as `AIRSPY SN:26A464DC28874393`; libairspy and
+/// SoapyAirspy want only the hex number after `SN:` (given the whole string
+/// they read `A` and open nothing). Other serials are returned trimmed.
+pub fn driver_serial(serial: &str) -> &str {
+    let s = serial.trim();
+    let upper = s.to_ascii_uppercase();
+    if upper.starts_with("AIRSPY") {
+        if let Some(i) = upper.find("SN:") {
+            let rest = s[i + 3..].trim();
+            if !rest.is_empty() {
+                return rest;
+            }
+        }
+    }
+    s
 }
 
 pub fn driver_from_sdr_value(value: &str) -> Option<String> {
@@ -610,6 +628,16 @@ mod tests {
             refs[0].device_id.as_deref(),
             Some("0bda:2838-unknown-bus009-dev011")
         );
+    }
+
+    #[test]
+    fn airspy_serial_drops_usb_prefix() {
+        assert_eq!(driver_serial("AIRSPY SN:26A464DC28874393"), "26A464DC28874393");
+        assert_eq!(driver_serial(" AIRSPYHF SN: 3B52AB5DADA8F1FC "), "3B52AB5DADA8F1FC");
+        assert_eq!(driver_serial("00000001"), "00000001");
+        assert_eq!(driver_serial("AIRSPY-MINI"), "AIRSPY-MINI");
+        // The full USB string and the bare hex name the same radio.
+        assert_eq!(serial_key("AIRSPY SN:26A464DC28874393"), serial_key("26a464dc28874393"));
     }
 
     #[test]
