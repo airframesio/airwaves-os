@@ -81,7 +81,7 @@
       "max_rate_msps": 10,
       "tuning_mhz": [[24, 1800]],
       "bytes_per_sample": 3,
-      "notes": "Shares its USB id with the Mini and reports the same strings, so it is only told apart when its name on the Radios page says Airspy R2."
+      "notes": "Shares its USB id with the Mini and reports the same strings, so the manager asks the radio for its sample rates (10/2.5 MS/s here, 6/3 on a Mini); the user can also pick the model on the Radios page."
     },
     {
       "id": "airspy-mini",

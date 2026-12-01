@@ -222,6 +222,23 @@ pub const SHARED_RADIO_XNG: (u32, u32, u32) = (0, 31, 0);
 /// True when the xng image can run several modes on one radio. Images
 /// without a version tag (`latest`, digests) are assumed to.
 pub fn image_shares_radios(image: &str) -> bool {
+    image_at_least(image, SHARED_RADIO_XNG)
+}
+
+/// First xng release that picks the sample rate from an airband radio's
+/// channel spread (xng #262). Older ones capture at the mode's plan rate
+/// (2.4 to 3 MS/s) and exit when a channel falls outside it, so airband
+/// radios stay at [`AIRBAND_MAX_SPAN_MHZ`] with them.
+pub const WIDE_AIRBAND_XNG: (u32, u32, u32) = (0, 31, 0);
+
+/// True when the xng image hears each airband radio's full width.
+pub fn image_hears_wide_airband(image: &str) -> bool {
+    image_at_least(image, WIDE_AIRBAND_XNG)
+}
+
+/// True when the image's version tag is at least `v`. Images without a
+/// version tag (`latest`, digests) are assumed to be.
+fn image_at_least(image: &str, v: (u32, u32, u32)) -> bool {
     let tag = image.rsplit_once(':').map(|(_, t)| t).unwrap_or("");
     let nums: Vec<u32> = tag
         .trim_start_matches('v')
@@ -230,7 +247,7 @@ pub fn image_shares_radios(image: &str) -> bool {
         .map_while(|p| p.parse().ok())
         .collect();
     match nums.as_slice() {
-        [a, b, c] => (*a, *b, *c) >= SHARED_RADIO_XNG,
+        [a, b, c] => (*a, *b, *c) >= v,
         _ => true,
     }
 }
@@ -1170,6 +1187,11 @@ pub async fn prepare(
     }
 
     let mut sessions = sessions;
+    if !image_hears_wide_airband(&app.image) {
+        for s in sessions.iter_mut().filter(|s| s.mode == "airband") {
+            s.airband_span_mhz = s.airband_span_mhz.min(AIRBAND_MAX_SPAN_MHZ);
+        }
+    }
     let mut airband = Airband::default();
     let airband_sessions = sessions.iter().filter(|s| s.mode == "airband").count();
     if airband_sessions > 0 {
@@ -1318,6 +1340,9 @@ mod tests {
         assert!(image_shares_radios("ghcr.io/airframesio/xng:0.31.0"));
         assert!(image_shares_radios("ghcr.io/airframesio/xng:v1.2.0"));
         assert!(image_shares_radios("ghcr.io/airframesio/xng:latest"));
+        // xng 0.30.1 captures airband at its plan rate: 2 MHz per radio.
+        assert!(!image_hears_wide_airband("ghcr.io/airframesio/xng:0.30.1"));
+        assert!(image_hears_wide_airband("ghcr.io/airframesio/xng:0.31.0"));
     }
 
     #[test]

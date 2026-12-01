@@ -5,7 +5,8 @@
 //! `GET /api/v1/hardware/sdr/models`; each radio in the lists carries its
 //! model id.
 
-use std::sync::OnceLock;
+use std::collections::HashMap;
+use std::sync::{OnceLock, RwLock};
 
 use serde::{Deserialize, Serialize};
 
@@ -143,10 +144,67 @@ pub fn identify(
     fallback(device_type)
 }
 
+// ---------------------------------------------------------------------------
+// Models the user picked. Some models can't be told apart over USB (an
+// Airspy R2 and a Mini share ids and strings), so the user says which one a
+// radio is. Kept in `config.hardware.sdr_models` by serial (else radio id),
+// and held here so every radio list uses it, including the one xng is
+// planned from.
+
+fn choices() -> &'static RwLock<HashMap<String, String>> {
+    static CHOICES: OnceLock<RwLock<HashMap<String, String>>> = OnceLock::new();
+    CHOICES.get_or_init(|| RwLock::new(HashMap::new()))
+}
+
+/// The key a model choice is kept under: the serial, else the radio id.
+pub fn choice_key(serial: Option<&str>, id: &str) -> String {
+    serial
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(|s| s.to_ascii_lowercase())
+        .unwrap_or_else(|| id.to_string())
+}
+
+/// Read the choices from the config (`hardware.sdr_models`).
+pub fn load_choices(config: &crate::domain::AirwavesConfig) {
+    let map: HashMap<String, String> = config
+        .hardware
+        .get("sdr_models")
+        .and_then(|v| v.as_object())
+        .map(|o| {
+            o.iter()
+                .filter_map(|(k, v)| v.as_str().map(|m| (k.to_ascii_lowercase(), m.to_string())))
+                .collect()
+        })
+        .unwrap_or_default();
+    if let Ok(mut c) = choices().write() {
+        *c = map;
+    }
+}
+
+/// Models that share this radio's USB ids (more than one: the user picks).
+pub fn alternatives(vendor_id: u16, product_id: u16) -> Vec<&'static SdrModel> {
+    catalog()
+        .models
+        .iter()
+        .filter(|m| m.has_usb(vendor_id, product_id))
+        .collect()
+}
+
+/// The model the user picked for this radio, when it fits its USB ids.
+pub fn chosen(vendor_id: u16, product_id: u16, serial: Option<&str>, id: &str) -> Option<&'static SdrModel> {
+    let key = choice_key(serial, id).to_ascii_lowercase();
+    let picked = choices().read().ok()?.get(&key).cloned()?;
+    by_id(&picked).filter(|m| m.has_usb(vendor_id, product_id))
+}
+
 /// The model of a listed radio: a model its user-given name points to (an
 /// Airspy named "Airspy R2"), else the one found when it was detected, else
 /// worked out again from what the list has.
 pub fn for_device(d: &SdrDevice) -> &'static SdrModel {
+    if let Some(m) = chosen(d.vendor_id, d.product_id, d.serial.as_deref(), &d.id) {
+        return m;
+    }
     if let Some(name) = d.configured_name.as_deref() {
         let named = identify(
             d.vendor_id,
@@ -310,5 +368,20 @@ mod tests {
             (identify(0x1234, 0x5678, None, &[], None, &SdrType::RtlSdr).usable_mhz() - 1.92).abs()
                 < 1e-9
         );
+    }
+
+    #[test]
+    fn a_picked_model_wins_for_that_serial_only() {
+        choices().write().unwrap().insert(
+            "airspy sn:b8b067dc2542bd1f".into(),
+            "airspy-r2".into(),
+        );
+        let r2 = chosen(0x1d50, 0x60a1, Some("AIRSPY SN:B8B067DC2542BD1F"), "x");
+        assert_eq!(r2.map(|m| m.id.as_str()), Some("airspy-r2"));
+        assert!(chosen(0x1d50, 0x60a1, Some("AIRSPY SN:26A464DC28874393"), "y").is_none());
+        // A pick that doesn't fit the radio's USB ids is ignored.
+        assert!(chosen(0x0bda, 0x2838, Some("AIRSPY SN:B8B067DC2542BD1F"), "z").is_none());
+        assert_eq!(alternatives(0x1d50, 0x60a1).len(), 2);
+        choices().write().unwrap().clear();
     }
 }
