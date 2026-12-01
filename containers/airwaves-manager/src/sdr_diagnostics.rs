@@ -86,8 +86,12 @@ pub struct ModeHealth {
     pub mode: String,
     #[serde(default)]
     pub cpu_percent: Option<f64>,
+    /// Since xng started.
     #[serde(default)]
     pub behind_samples: u64,
+    /// Over xng's last few seconds: what says whether it keeps up now.
+    #[serde(default)]
+    pub behind_samples_recent: u64,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
@@ -147,7 +151,10 @@ pub async fn fetch_radio_health() -> XngHealth {
                 Err(_) => XngHealth::Unsupported,
             }
         }
-        Ok(_) => XngHealth::Unsupported,
+        // Only a missing route means an older release; 5xx and the like are
+        // a passing failure.
+        Ok(r) if r.status() == reqwest::StatusCode::NOT_FOUND => XngHealth::Unsupported,
+        Ok(_) => XngHealth::Unreachable,
         Err(_) => XngHealth::Unreachable,
     }
 }
@@ -294,10 +301,10 @@ pub struct Inputs {
 fn health_for<'a>(r: &Radio, health: &'a [RadioHealth], all: &[Radio]) -> Option<&'a RadioHealth> {
     let serial = crate::sdr::driver_serial(&r.key).to_ascii_lowercase();
     let by_serial = health.iter().find(|h| {
-        h.serial.as_deref().map(|s| s.to_ascii_lowercase()) == Some(serial.clone())
-            || h.sdr
-                .to_ascii_lowercase()
-                .contains(&format!("serial={serial}"))
+        h.serial
+            .clone()
+            .or_else(|| selector_value(&h.sdr, "serial"))
+            .is_some_and(|s| s.trim().to_ascii_lowercase() == serial)
     });
     if by_serial.is_some() {
         return by_serial;
@@ -311,9 +318,19 @@ fn health_for<'a>(r: &Radio, health: &'a [RadioHealth], all: &[Radio]) -> Option
     if same_kind != 1 {
         return None;
     }
-    health
-        .iter()
-        .find(|h| h.serial.is_none() && h.sdr.contains(&format!("driver={drv}")))
+    health.iter().find(|h| {
+        h.serial.is_none()
+            && selector_value(&h.sdr, "serial").is_none()
+            && selector_value(&h.sdr, "driver").is_some_and(|d| d.eq_ignore_ascii_case(drv))
+    })
+}
+
+/// One `key=value` of an SDR selector, compared whole.
+fn selector_value(selector: &str, key: &str) -> Option<String> {
+    selector.split(',').find_map(|kv| {
+        let (k, v) = kv.split_once('=')?;
+        (k.trim() == key).then(|| v.trim().to_string())
+    })
 }
 
 /// The rate a radio runs at when xng doesn't say (MS/s).
@@ -390,18 +407,19 @@ fn radio_diag(r: &Radio, all: &[Radio], health: &XngHealth, xng_running: bool) -
             match modes.iter_mut().find(|d| d.mode == m.mode) {
                 Some(d) => {
                     d.cpu_percent = m.cpu_percent;
-                    d.behind_samples = m.behind_samples;
+                    d.behind_samples = m.behind_samples_recent;
                 }
                 None => modes.push(ModeDiag {
                     mode: m.mode.clone(),
                     channels: Vec::new(),
                     cpu_percent: m.cpu_percent,
-                    behind_samples: m.behind_samples,
+                    behind_samples: m.behind_samples_recent,
                 }),
             }
         }
     }
-    let in_use = matches!(r.usage.state, "xng" | "in_use");
+    // A stopped xng streams nothing, whatever radios it keeps.
+    let in_use = r.usage.state == "in_use" || (r.usage.state == "xng" && xng_running);
     let (rate, live) = match &h {
         Some(h) if h.sample_rate > 0.0 => (h.sample_rate / 1e6, true),
         _ if in_use => (planned_rate(r), false),
@@ -572,7 +590,9 @@ fn radio_diag(r: &Radio, all: &[Radio], health: &XngHealth, xng_running: bool) -
         _ if over => "over",
         "xng" => {
             let wide = r.capture.usable_mhz >= 4.0;
-            if wide && modes.len() <= 1 && used.is_none_or(|u| u < UNDER_USE * 100.0) {
+            // Only a measured span: airband channels can be spread wide
+            // without being in the saved channel lists.
+            if wide && modes.len() <= 1 && used.is_some_and(|u| u < UNDER_USE * 100.0) {
                 suggestions.push(format!(
                     "Room for more: this {} captures {:.1} MHz. Add another mode or more channels here instead of using a second radio.",
                     r.capture.model_name, r.capture.usable_mhz
@@ -721,7 +741,9 @@ pub fn evaluate(inputs: Inputs) -> DiagnosticsResponse {
         .collect();
 
     // Bus suggestions: move radios to a USB 2.0 bus on another controller.
-    let spare: Vec<(u16, String, f64)> = bus_diags
+    // Headroom (MB/s) below the busy line on each USB 2.0 bus; a move
+    // suggested for one bus uses it up for the next.
+    let mut spare: Vec<(u16, String, f64)> = bus_diags
         .iter()
         .filter(|b| b.bus.speed_mbps <= 480 && b.bus.speed_mbps > 12)
         .map(|b| {
@@ -737,30 +759,32 @@ pub fn evaluate(inputs: Inputs) -> DiagnosticsResponse {
         .filter(|b| b.status == "over" || (b.status == "busy" && b.overflows_recent > 0))
     {
         let excess = (b.load_mbps - b.bus.budget_mbps * BUS_BUSY).max(0.0);
-        let elsewhere: Vec<&(u16, String, f64)> = spare
-            .iter()
-            .filter(|(n, c, room)| {
-                *n != b.bus.bus && *room > 2.0 && (c.is_empty() || *c != b.bus.controller)
-            })
-            .collect();
         let on: Vec<&RadioDiag> = diags.iter().filter(|d| d.bus == Some(b.bus.bus)).collect();
-        let typical = on
-            .iter()
-            .map(|d| d.usb_mbps)
-            .filter(|m| *m > 0.0)
-            .fold(f64::INFINITY, f64::min);
-        let count = if typical.is_finite() && typical > 0.0 {
-            (excess / typical).ceil().max(1.0) as usize
-        } else {
-            1
-        };
-        match elsewhere.first() {
-            Some((n, _, room)) => b.suggestions.push(format!(
-                "Move {count} radio{} to bus {n} (another USB controller, {room:.0} MB/s free). A hub on the same port doesn't add bandwidth.",
-                if count == 1 { "" } else { "s" }
-            )),
+        // The fewest radios that free enough, biggest streams first.
+        let mut streams: Vec<f64> = on.iter().map(|d| d.usb_mbps).filter(|m| *m > 0.0).collect();
+        streams.sort_by(|a, b| b.total_cmp(a));
+        let (mut count, mut moved) = (0usize, 0.0f64);
+        for m in &streams {
+            if moved >= excess && count > 0 {
+                break;
+            }
+            count += 1;
+            moved += m;
+        }
+        let count = count.max(1);
+        let dest = spare.iter_mut().find(|(n, c, room)| {
+            *n != b.bus.bus && (c.is_empty() || *c != b.bus.controller) && *room >= moved
+        });
+        match dest {
+            Some((n, _, room)) => {
+                b.suggestions.push(format!(
+                    "Move {count} radio{} ({moved:.0} MB/s) to bus {n}, on another USB controller with {room:.0} MB/s free. A hub on the same port doesn't add bandwidth.",
+                    if count == 1 { "" } else { "s" }
+                ));
+                *room -= moved;
+            }
             None => b.suggestions.push(format!(
-                "All radios share one USB controller, and hubs and blue USB 3 ports don't add room for USB 2.0 radios. Free about {excess:.0} MB/s: run fewer radios here, lower wideband radios' sample rate, or put {count} radio{} on another device.",
+                "No other USB controller here has room, and hubs and blue USB 3 ports don't add any for USB 2.0 radios. Free about {excess:.0} MB/s: run fewer radios here, lower wideband radios' sample rate, or put {count} radio{} on another device.",
                 if count == 1 { "" } else { "s" }
             )),
         }
@@ -1004,6 +1028,7 @@ mod tests {
                 mode: "acars".into(),
                 cpu_percent: Some(12.0),
                 behind_samples: 0,
+                behind_samples_recent: 0,
             }],
             signal: Some(SignalHealth {
                 noise_floor_dbfs: -45.0,
@@ -1083,7 +1108,7 @@ mod tests {
         assert_eq!(b.status, "over");
         assert_eq!(b.overflows_recent, 60);
         assert!(
-            b.suggestions[0].contains("one USB controller"),
+            b.suggestions[0].contains("put 4 radios on another device"),
             "{:?}",
             b.suggestions
         );
@@ -1126,7 +1151,7 @@ mod tests {
         // 8 x 4.8 MB/s planned.
         assert_eq!(b.status, "over");
         assert!(
-            b.suggestions[0].starts_with("Move 3 radios to bus 3"),
+            b.suggestions[0].starts_with("Move 3 radios (14 MB/s) to bus 3"),
             "{:?}",
             b.suggestions
         );
@@ -1186,6 +1211,43 @@ mod tests {
             .issues
             .iter()
             .any(|i| i.text.contains("can't keep up")));
+    }
+
+    #[test]
+    fn serials_match_whole() {
+        let radios = vec![
+            radio("a", "101", "1-1", "rtl-sdr-blog-v3", Some("acars")),
+            radio("b", "1010", "1-2", "rtl-sdr-blog-v3", Some("acars")),
+        ];
+        let mut h1010 = health("1010", 2_400_000.0, 30, true);
+        h1010.serial = None;
+        let h101 = health("101", 2_400_000.0, 0, true);
+        let out = evaluate(inputs(radios, XngHealth::Radios(vec![h1010, h101])));
+        let a = out.radios.iter().find(|r| r.id == "a").unwrap();
+        assert_eq!(a.health.as_ref().unwrap().overflows_recent, 0);
+        let b = out.radios.iter().find(|r| r.id == "b").unwrap();
+        assert_eq!(b.health.as_ref().unwrap().overflows_recent, 30);
+        assert_eq!(out.buses[0].overflows_recent, 30);
+    }
+
+    #[test]
+    fn stopped_xng_streams_nothing() {
+        let radios: Vec<Radio> = (1..=8)
+            .map(|i| {
+                radio(
+                    &format!("rtl{i}"),
+                    &format!("{i}"),
+                    &format!("1-1.{i}"),
+                    "rtl-sdr-blog-v3",
+                    Some("acars"),
+                )
+            })
+            .collect();
+        let mut i = inputs(radios, XngHealth::Unreachable);
+        i.xng.running = false;
+        let out = evaluate(i);
+        assert_eq!(out.buses[0].load_mbps, 0.0);
+        assert!(out.issues.iter().any(|i| i.text == "xng isn't running"));
     }
 
     #[test]

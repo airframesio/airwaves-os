@@ -83,7 +83,15 @@ fn note_start(started: Option<u64>) {
     let Some(started) = started else { return };
     let mut s = STARTS.lock().unwrap_or_else(|e| e.into_inner());
     if s.0.is_some_and(|before| before != started) {
-        s.1.push_back(chrono::Utc::now());
+        // xng's own start time (Unix seconds), so a late poll doesn't move
+        // the restart; the poll time if it doesn't look like one.
+        let now = chrono::Utc::now();
+        let at = i64::try_from(started)
+            .ok()
+            .and_then(|t| chrono::DateTime::from_timestamp(t, 0))
+            .filter(|t| *t <= now && t.timestamp() > 1_600_000_000)
+            .unwrap_or(now);
+        s.1.push_back(at);
         while s.1.len() > 500 {
             s.1.pop_front();
         }
