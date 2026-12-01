@@ -60,6 +60,13 @@ works while xng streams; R2 10/2.5 MS/s, Mini 6/3). A user pick
 with no answer an Airspy is a Mini unless its name says Airspy R2. Anything that packs channels onto radios uses it; the
 control app's `lib/sdrCapabilities.ts` only holds the per-type fallbacks.
 
+Signal check (`src/signal_check.rs`): `POST /hardware/sdr/{id}/signal-check`
+samples a free RTL-SDR with `rtl_sdr` (FM 98, 131 and 1090 MHz, half a second
+each) and says "heard" (signals 50 kHz+ wide 10 dB over the floor, or power
+bursts) or "quiet"; narrow spurs don't count. Radios in use come back
+"unavailable" (xng reports the same numbers for its radios).
+`GET /hardware/sdr/signal-checks` lists the latest results.
+
 ## Conventions
 
 - **Naming**: `airwaves` prefix everywhere. Config: `/etc/airwaves/`. Containers: `airwaves-*`.
