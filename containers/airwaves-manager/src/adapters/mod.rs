@@ -1,4 +1,4 @@
-mod docker;
+pub mod docker;
 mod system;
 mod hardware;
 mod config;
