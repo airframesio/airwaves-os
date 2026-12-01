@@ -531,8 +531,12 @@ fn mode_extent(s: &Session, near: Option<f64>) -> Option<(f64, f64)> {
 }
 
 /// Check that the modes sharing one radio fit one capture of it.
+/// xng moves a shared capture's center 25 kHz off a channel that sits on DC,
+/// so the channels must fit this much inside the usable width (MHz).
+pub const SHARED_DC_MARGIN_MHZ: f64 = 0.05;
+
 pub fn check_shared_fit(d: &SdrDevice, sessions: &[Session]) -> Result<(), String> {
-    let usable = crate::sdr_models::usable_mhz(d);
+    let usable = crate::sdr_models::usable_mhz(d) - SHARED_DC_MARGIN_MHZ;
     let name = d.configured_name.as_deref().unwrap_or(&d.name);
     // Listed channels first, then the plan modes beside them.
     let mut lo = f64::INFINITY;
