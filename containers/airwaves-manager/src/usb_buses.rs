@@ -105,9 +105,7 @@ pub fn read_buses(root: &Path) -> Vec<UsbBus> {
             let name = e.file_name().to_string_lossy().to_string();
             let n: u16 = name.strip_prefix("usb")?.parse().ok()?;
             let dir = e.path();
-            let bus = read(&dir, "busnum")
-                .and_then(|b| b.parse().ok())
-                .unwrap_or(n);
+            let bus = read(&dir, "busnum").and_then(|b| b.parse().ok()).unwrap_or(n);
             let speed = read(&dir, "speed")
                 .and_then(|s| s.parse::<f64>().ok())
                 .map(|s| s as u32)
@@ -115,22 +113,15 @@ pub fn read_buses(root: &Path) -> Vec<UsbBus> {
             // usbN links to .../<controller>/usbN.
             let controller = std::fs::canonicalize(&dir)
                 .ok()
-                .and_then(|p| {
-                    p.parent()
-                        .and_then(|c| c.file_name())
-                        .map(|c| c.to_string_lossy().to_string())
-                })
+                .and_then(|p| p.parent().and_then(|c| c.file_name()).map(|c| c.to_string_lossy().to_string()))
                 .unwrap_or_default();
             Some(UsbBus {
                 bus,
                 speed_mbps: speed,
                 version: version_for(speed).to_string(),
                 controller,
-                controller_name: read(&dir, "product")
-                    .unwrap_or_else(|| "USB host controller".into()),
-                ports: read(&dir, "maxchild")
-                    .and_then(|p| p.parse().ok())
-                    .unwrap_or(0),
+                controller_name: read(&dir, "product").unwrap_or_else(|| "USB host controller".into()),
+                ports: read(&dir, "maxchild").and_then(|p| p.parse().ok()).unwrap_or(0),
                 budget_mbps: budget_for(speed),
                 radios: Vec::new(),
             })
@@ -203,10 +194,7 @@ mod tests {
         let ctrl = tmp.join("pci/0000:01:00.0");
         let root = tmp.join("devices");
         std::fs::create_dir_all(&root).unwrap();
-        for (n, speed, product) in [
-            (1, "480", "xHCI Host Controller"),
-            (2, "5000", "xHCI Host Controller"),
-        ] {
+        for (n, speed, product) in [(1, "480", "xHCI Host Controller"), (2, "5000", "xHCI Host Controller")] {
             let hub = ctrl.join(format!("usb{n}"));
             std::fs::create_dir_all(&hub).unwrap();
             write(&hub, "busnum", &n.to_string());
@@ -236,10 +224,7 @@ mod tests {
                 device("rtl_sdr-0bda-2838-bus003-dev002", None),
             ],
         );
-        assert_eq!(
-            buses[0].radios,
-            vec!["rtl_sdr-0bda-2838-bus001-dev005".to_string()]
-        );
+        assert_eq!(buses[0].radios, vec!["rtl_sdr-0bda-2838-bus001-dev005".to_string()]);
         // Bus 3 isn't in sysfs: listed anyway as USB 2.0.
         assert_eq!(buses.len(), 3);
         assert_eq!(buses[2].bus, 3);

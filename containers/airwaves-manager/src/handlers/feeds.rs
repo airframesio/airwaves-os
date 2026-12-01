@@ -6,7 +6,9 @@ use crate::ports::ConfigPort;
 use crate::{AppError, AppState};
 
 /// List all configured feeds
-pub async fn list_feeds(State(state): State<AppState>) -> Result<Json<Vec<FeedConfig>>, AppError> {
+pub async fn list_feeds(
+    State(state): State<AppState>,
+) -> Result<Json<Vec<FeedConfig>>, AppError> {
     let config = state.config.read_config().await?;
     let feeds: Vec<FeedConfig> = config
         .aggregators

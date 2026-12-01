@@ -159,9 +159,10 @@ pub async fn set_sdr_model(
     Json(request): Json<SetSdrModelRequest>,
 ) -> Result<Json<SdrDevice>, AppError> {
     let physical = state.hardware.list_sdr_devices()?;
-    let device = physical.iter().find(|d| d.id == device_id).ok_or_else(|| {
-        AppError::NotFound(format!("SDR device {device_id} is not currently connected"))
-    })?;
+    let device = physical
+        .iter()
+        .find(|d| d.id == device_id)
+        .ok_or_else(|| AppError::NotFound(format!("SDR device {device_id} is not currently connected")))?;
     let model = clean_optional(request.model);
     if let Some(m) = model.as_deref() {
         let fits = crate::sdr_models::alternatives(device.vendor_id, device.product_id)

@@ -76,7 +76,8 @@ pub fn vehicles() -> Option<Vec<Vehicle>> {
 /// xng's start time as last seen, and when it was seen to change (kept
 /// across the follower's resets, so a crash between polls still counts).
 type Starts = (Option<u64>, VecDeque<chrono::DateTime<chrono::Utc>>);
-static STARTS: LazyLock<Mutex<Starts>> = LazyLock::new(|| Mutex::new((None, VecDeque::new())));
+static STARTS: LazyLock<Mutex<Starts>> =
+    LazyLock::new(|| Mutex::new((None, VecDeque::new())));
 
 fn note_start(started: Option<u64>) {
     let Some(started) = started else { return };
@@ -102,10 +103,7 @@ fn note_start(started: Option<u64>) {
 pub fn restarts(window: chrono::Duration) -> (usize, Option<chrono::DateTime<chrono::Utc>>) {
     let s = STARTS.lock().unwrap_or_else(|e| e.into_inner());
     let since = chrono::Utc::now() - window;
-    (
-        s.1.iter().filter(|t| **t >= since).count(),
-        s.1.back().copied(),
-    )
+    (s.1.iter().filter(|t| **t >= since).count(), s.1.back().copied())
 }
 
 #[derive(Default)]

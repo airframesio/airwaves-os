@@ -200,9 +200,7 @@ pub async fn install_app(
         crate::xng::clear_session_records(&mut app.env);
         crate::xng_radios::reclaim(&state, &req.reclaim).await?;
     } else if !req.reclaim.is_empty() {
-        return Err(AppError::BadRequest(
-            "Only xng can take radios from other apps.".into(),
-        ));
+        return Err(AppError::BadRequest("Only xng can take radios from other apps.".into()));
     }
 
     let config = state.config.read_config().await?;
@@ -236,10 +234,7 @@ pub async fn install_app(
         crate::xng::prepare(&mut app, &config, &devices).await?;
     }
 
-    let container = state
-        .docker
-        .install_app(&with_position(&app, &config))
-        .await?;
+    let container = state.docker.install_app(&with_position(&app, &config)).await?;
     // Record the install in config.json so the app set survives reboots and the
     // manager can reconcile (re-create) it if its container ever goes missing.
     if let Err(e) = record_installed_app(&state, &app, pinned).await {
@@ -248,11 +243,7 @@ pub async fn install_app(
 
     for bundled_app in bundled_apps {
         let bundled_id = bundled_app.id.clone();
-        match state
-            .docker
-            .install_app(&with_position(&bundled_app, &config))
-            .await
-        {
+        match state.docker.install_app(&with_position(&bundled_app, &config)).await {
             Ok(_) => {
                 if let Err(e) = record_installed_app(&state, &bundled_app, false).await {
                     tracing::warn!(
@@ -284,15 +275,11 @@ pub async fn update_app_config(
         .unwrap_or(id);
     if !req.reclaim.is_empty() {
         if requested_id != crate::xng::APP_ID {
-            return Err(AppError::BadRequest(
-                "Only xng can take radios from other apps.".into(),
-            ));
+            return Err(AppError::BadRequest("Only xng can take radios from other apps.".into()));
         }
         crate::xng_radios::reclaim(&state, &req.reclaim).await?;
     }
-    Ok(Json(
-        reapply_app(&state, &requested_id, req.env, req.image_tag).await?,
-    ))
+    Ok(Json(reapply_app(&state, &requested_id, req.env, req.image_tag).await?))
 }
 
 /// Recreate an installed app from the current catalog entry plus its recorded
@@ -351,21 +338,14 @@ pub async fn reapply_app(
         crate::xng::prepare(&mut app, &config, &devices).await?;
     }
 
-    let container = state
-        .docker
-        .install_app(&with_position(&app, &config))
-        .await?;
+    let container = state.docker.install_app(&with_position(&app, &config)).await?;
     if let Err(e) = record_installed_app(state, &app, pinned).await {
         tracing::warn!("Updated {} but failed to record new config: {}", app.id, e);
     }
 
     for bundled_app in bundled_apps {
         let bundled_id = bundled_app.id.clone();
-        match state
-            .docker
-            .install_app(&with_position(&bundled_app, &config))
-            .await
-        {
+        match state.docker.install_app(&with_position(&bundled_app, &config)).await {
             Ok(_) => {
                 if let Err(e) = record_installed_app(state, &bundled_app, false).await {
                     tracing::warn!(
@@ -389,9 +369,9 @@ pub async fn reapply_app(
 /// True when an explicit image tag selects a version other than the catalog's.
 /// Pinned apps keep their tag when auto-update runs.
 fn is_pinned_tag(app: &CatalogApp, image_tag: Option<&str>) -> bool {
-    image_tag.map(str::trim).is_some_and(|t| {
-        !t.is_empty() && t != app.version && retag_image(&app.image, t) != app.image
-    })
+    image_tag
+        .map(str::trim)
+        .is_some_and(|t| !t.is_empty() && t != app.version && retag_image(&app.image, t) != app.image)
 }
 
 fn env_enabled(env: &std::collections::HashMap<String, String>, key: &str) -> bool {
@@ -717,10 +697,7 @@ pub fn recorded_app_image(
         .iter()
         .find(|a| a.get("id").and_then(|v| v.as_str()) == Some(id))?;
     let image = record.get("image")?.as_str()?.to_string();
-    let pinned = record
-        .get("pinned")
-        .and_then(|v| v.as_bool())
-        .unwrap_or(false);
+    let pinned = record.get("pinned").and_then(|v| v.as_bool()).unwrap_or(false);
     Some((image, pinned))
 }
 

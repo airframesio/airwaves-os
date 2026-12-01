@@ -37,7 +37,9 @@ pub struct FleetStatus {
 }
 
 /// Get fleet status: this node + any configured peers
-pub async fn get_fleet(State(state): State<AppState>) -> Result<Json<FleetStatus>, AppError> {
+pub async fn get_fleet(
+    State(state): State<AppState>,
+) -> Result<Json<FleetStatus>, AppError> {
     let config = state.config.read_config().await?;
     let sys_info = {
         use crate::ports::SystemPort;
@@ -61,9 +63,7 @@ pub async fn get_fleet(State(state): State<AppState>) -> Result<Json<FleetStatus
         role: "primary".to_string(),
         mode: "standalone".to_string(),
         forwarding_target: None,
-        last_seen: chrono::Utc::now()
-            .format("%Y-%m-%d %H:%M:%S UTC")
-            .to_string(),
+        last_seen: chrono::Utc::now().format("%Y-%m-%d %H:%M:%S UTC").to_string(),
         overview,
         messages_per_minute: rate,
         message_series: series,
@@ -117,9 +117,7 @@ pub async fn pair_node(
         role: "secondary".to_string(),
         mode: "standalone".to_string(),
         forwarding_target: None,
-        last_seen: chrono::Utc::now()
-            .format("%Y-%m-%d %H:%M:%S UTC")
-            .to_string(),
+        last_seen: chrono::Utc::now().format("%Y-%m-%d %H:%M:%S UTC").to_string(),
         overview: None,
         messages_per_minute: None,
         message_series: None,
@@ -283,9 +281,7 @@ async fn refresh_peer(mut peer: FleetNode) -> FleetNode {
     let reachable = overview.is_some() || stats.is_some() || probe_peer(&peer.ip).await;
     peer.status = if reachable { "online" } else { "offline" }.to_string();
     if reachable {
-        peer.last_seen = chrono::Utc::now()
-            .format("%Y-%m-%d %H:%M:%S UTC")
-            .to_string();
+        peer.last_seen = chrono::Utc::now().format("%Y-%m-%d %H:%M:%S UTC").to_string();
     }
     peer.overview = overview;
     if let Some(stats) = stats {
@@ -314,12 +310,7 @@ async fn probe_peer(ip: &str) -> bool {
         .timeout(std::time::Duration::from_secs(3))
         .build();
     match client {
-        Ok(c) => c
-            .get(&url)
-            .send()
-            .await
-            .map(|r| r.status().is_success())
-            .unwrap_or(false),
+        Ok(c) => c.get(&url).send().await.map(|r| r.status().is_success()).unwrap_or(false),
         Err(_) => false,
     }
 }
@@ -382,9 +373,6 @@ mod tests {
         .unwrap();
         assert!(peer.overview.is_none());
         // Live fields are left out when absent, so saved peer lists stay small.
-        assert!(serde_json::to_value(&peer)
-            .unwrap()
-            .get("overview")
-            .is_none());
+        assert!(serde_json::to_value(&peer).unwrap().get("overview").is_none());
     }
 }

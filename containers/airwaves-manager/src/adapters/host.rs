@@ -115,16 +115,9 @@ impl HostAdapter {
     /// Writes a file on the host (a backup restore). Only paths a backup
     /// carries are accepted; the content travels base64 in argv, so files
     /// must be small (Wi-Fi connections, SSH keys).
-    pub async fn restore_host_file(
-        &self,
-        path: &str,
-        content: &[u8],
-        mode: u32,
-    ) -> Result<(), AppError> {
+    pub async fn restore_host_file(&self, path: &str, content: &[u8], mode: u32) -> Result<(), AppError> {
         if !crate::backup::host_path_allowed(path) || content.len() > 64 * 1024 {
-            return Err(AppError::BadRequest(format!(
-                "Not a host file a backup restores: {path}"
-            )));
+            return Err(AppError::BadRequest(format!("Not a host file a backup restores: {path}")));
         }
         use base64::Engine;
         let b64 = base64::engine::general_purpose::STANDARD.encode(content);
@@ -182,10 +175,7 @@ impl HostAdapter {
     /// updater unit is Type=oneshot without RemainAfterExit, so systemd
     /// reports "activating" (not "active") for its entire run.
     fn is_running_state(state: &str) -> bool {
-        matches!(
-            state,
-            "active" | "activating" | "reloading" | "deactivating"
-        )
+        matches!(state, "active" | "activating" | "reloading" | "deactivating")
     }
 
     pub async fn is_update_service_active(&self) -> bool {
@@ -259,14 +249,10 @@ impl HostAdapter {
                 ])
                 .await;
             if executable {
-                let _ = self
-                    .run(vec!["chmod".into(), "+x".into(), dest.into()])
-                    .await;
+                let _ = self.run(vec!["chmod".into(), "+x".into(), dest.into()]).await;
             }
         }
-        let _ = self
-            .run(vec!["systemctl".into(), "daemon-reload".into()])
-            .await;
+        let _ = self.run(vec!["systemctl".into(), "daemon-reload".into()]).await;
         Ok(())
     }
 
@@ -410,7 +396,8 @@ fn valid_hostname(name: &str) -> bool {
     if bytes[0] == b'-' || bytes[bytes.len() - 1] == b'-' {
         return false;
     }
-    n.chars().all(|c| c.is_ascii_alphanumeric() || c == '-')
+    n.chars()
+        .all(|c| c.is_ascii_alphanumeric() || c == '-')
 }
 
 /// Validate a timezone identifier (e.g. "America/New_York"). Conservative: no
@@ -580,31 +567,11 @@ mod ssh_status_tests {
 
     #[test]
     fn parses_systemctl_show() {
-        let s = SshStatus::parse(Some(
-            "LoadState=loaded\nUnitFileState=enabled\nActiveState=active\n",
-        ));
-        assert_eq!(
-            s,
-            SshStatus {
-                available: true,
-                enabled: true,
-                active: true
-            }
-        );
-        let s = SshStatus::parse(Some(
-            "LoadState=loaded\nUnitFileState=disabled\nActiveState=inactive\n",
-        ));
-        assert_eq!(
-            s,
-            SshStatus {
-                available: true,
-                enabled: false,
-                active: false
-            }
-        );
-        let s = SshStatus::parse(Some(
-            "LoadState=not-found\nUnitFileState=\nActiveState=inactive\n",
-        ));
+        let s = SshStatus::parse(Some("LoadState=loaded\nUnitFileState=enabled\nActiveState=active\n"));
+        assert_eq!(s, SshStatus { available: true, enabled: true, active: true });
+        let s = SshStatus::parse(Some("LoadState=loaded\nUnitFileState=disabled\nActiveState=inactive\n"));
+        assert_eq!(s, SshStatus { available: true, enabled: false, active: false });
+        let s = SshStatus::parse(Some("LoadState=not-found\nUnitFileState=\nActiveState=inactive\n"));
         assert!(!s.available);
         assert!(!SshStatus::parse(None).available);
     }
