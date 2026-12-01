@@ -148,7 +148,7 @@ pub fn analyze(band: &str, center_mhz: f64, iq: &[u8], rate: u32) -> BandReport 
     let mut frame_power = Vec::new();
     let mut re = vec![0f32; FFT];
     let mut im = vec![0f32; FFT];
-    for frame in iq.chunks_exact(FFT * 2) {
+    for frame in iq.as_chunks::<{ FFT * 2 }>().0 {
         for i in 0..FFT {
             re[i] = (frame[2 * i] as f32 - 127.5) / 127.5 * window[i];
             im[i] = (frame[2 * i + 1] as f32 - 127.5) / 127.5 * window[i];
