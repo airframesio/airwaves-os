@@ -813,7 +813,7 @@ pub fn allocate_airband_rooms(
         None => {
             return Err(format!(
                 "the airband channels need {} radios but {radios} {} set to airband; each hears channels within its own span ({}) and at most {AIRBAND_MAX_CHANNELS_PER_RADIO}. Add a radio or drop channels",
-                airband_needed(&f, rooms),
+                airband_needed(&f, rooms).max(radios + 1),
                 if radios == 1 { "is" } else { "are" },
                 spans.iter().map(|s| format!("{s} MHz")).collect::<Vec<_>>().join(", ")
             ))
@@ -1595,7 +1595,8 @@ mod tests {
         // Channels that don't fit beside ACARS are refused, not handed to
         // the Mini.
         let rooms = [AirbandRoom { span: 4.8, fixed: Some((131.525, 131.725)), plan_bands: vec![] }];
-        assert!(allocate_airband_rooms(&ch("124.000, 125.000"), &rooms).is_err());
+        let e = allocate_airband_rooms(&ch("124.000, 125.000"), &rooms).unwrap_err();
+        assert!(e.contains("need 2 radios"), "{e}");
         assert!(allocate_airband(&ch("124.000, 125.000"), &[4.8]).is_ok());
         // A plan mode without a list (VDL2, 136-137 MHz) pulls the share up.
         let rooms = [AirbandRoom { span: 4.8, fixed: None, plan_bands: vec![(136.6, 137.0)] }];
