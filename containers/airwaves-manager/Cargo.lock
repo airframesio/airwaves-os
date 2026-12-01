@@ -72,7 +72,7 @@ dependencies = [
 
 [[package]]
 name = "airwaves-manager"
-version = "1.0.52"
+version = "1.0.53"
 dependencies = [
  "age",
  "anyhow",
