@@ -8,7 +8,7 @@ const KNOWN_SDR_DEVICES: &[(u16, u16, &str, &str)] = &[
     (0x0bda, 0x2838, "RTL-SDR", "rtl_sdr"),
     (0x0bda, 0x2832, "RTL2832U", "rtl_sdr"),
     // Airspy
-    (0x1d50, 0x60a1, "Airspy R2/Mini", "airspy"),
+    (0x1d50, 0x60a1, "Airspy", "airspy"),
     (0x03eb, 0x800c, "Airspy HF+", "airspy_hf"),
     // HackRF
     (0x1d50, 0x6089, "HackRF One", "hackrf"),
