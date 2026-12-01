@@ -27,6 +27,7 @@ mod profiling;
 mod sdr;
 mod sdr_models;
 mod sdr_serials;
+mod usb_buses;
 mod xng;
 mod xng_live;
 mod xng_radios;
@@ -86,6 +87,7 @@ fn api_router(state: AppState) -> Router {
         .route("/api/v1/hardware/sdr", axum::routing::get(handlers::hardware::list_sdr))
         .route("/api/v1/hardware/sdr/serials", axum::routing::post(sdr_serials::write_serials))
         .route("/api/v1/hardware/sdr/models", axum::routing::get(sdr_models::list_models))
+        .route("/api/v1/hardware/usb/buses", axum::routing::get(usb_buses::get_buses))
         .route("/api/v1/hardware/sdr/{id}", axum::routing::put(handlers::hardware::update_sdr))
         // Network endpoints
         .route("/api/v1/network/interfaces", axum::routing::get(handlers::network::list_interfaces))
