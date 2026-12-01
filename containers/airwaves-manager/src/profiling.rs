@@ -1065,6 +1065,7 @@ mod tests {
             configured_name: Some("Roof antenna".into()),
             configured_serial: Some(serial.into()),
             usb_port: None,
+            model: None,
         }
     }
 

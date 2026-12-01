@@ -919,6 +919,7 @@ mod tests {
             configured_name: None,
             configured_serial: None,
             usb_port: None,
+            model: None,
         }
     }
 

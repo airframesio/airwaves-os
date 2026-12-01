@@ -553,6 +553,7 @@ mod tests {
             configured_name: None,
             configured_serial: None,
             usb_port: None,
+            model: None,
         }];
 
         assert!(enrich_app_sdr_metadata(&mut app, &devices));
@@ -584,6 +585,7 @@ mod tests {
                 configured_name: None,
                 configured_serial: None,
                 usb_port: None,
+                model: None,
             },
             SdrDevice {
                 id: "0bda:2838-001-bus009-dev012".to_string(),
@@ -597,6 +599,7 @@ mod tests {
                 configured_name: None,
                 configured_serial: None,
                 usb_port: None,
+                model: None,
             },
         ];
 
@@ -719,6 +722,7 @@ mod tests {
                 configured_name: None,
                 configured_serial: None,
                 usb_port: None,
+                model: None,
             },
             SdrDevice {
                 id: "0bda:2838-002-bus009-dev009".to_string(),
@@ -732,6 +736,7 @@ mod tests {
                 configured_name: None,
                 configured_serial: None,
                 usb_port: None,
+                model: None,
             },
         ];
         let hub = CatalogApp {

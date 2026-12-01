@@ -73,12 +73,39 @@ pub struct Radio {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub usb_port: Option<String>,
     pub modes: Vec<&'static str>,
+    /// What the radio's model can capture at once (SDR catalog).
+    pub capture: Capture,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub suggested_mode: Option<&'static str>,
     /// What xng runs on it now (from the saved settings), when xng has it.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub current: Option<Current>,
     pub usage: Usage,
+}
+
+/// A radio's model and capture width, from `sdr_models`.
+#[derive(Debug, Serialize, Clone, PartialEq)]
+pub struct Capture {
+    pub model: String,
+    pub model_name: String,
+    pub max_rate_msps: f64,
+    /// Widest spread of channels one capture holds (MHz).
+    pub usable_mhz: f64,
+    /// USB traffic at the max rate (MB/s).
+    pub usb_mbps: f64,
+}
+
+impl Capture {
+    pub fn of(d: &SdrDevice) -> Self {
+        let m = crate::sdr_models::for_device(d);
+        Capture {
+            model: m.id.clone(),
+            model_name: m.name.clone(),
+            max_rate_msps: m.max_rate_msps,
+            usable_mhz: (m.usable_mhz() * 1000.0).round() / 1000.0,
+            usb_mbps: (m.usb_mbps(m.max_rate_msps) * 10.0).round() / 10.0,
+        }
+    }
 }
 
 #[derive(Debug, Serialize)]
@@ -297,6 +324,7 @@ pub async fn list(state: &AppState) -> Result<RadiosResponse, AppError> {
                 usb: usb_label(&d.id),
                 usb_port: d.usb_port.clone(),
                 modes,
+                capture: Capture::of(d),
                 suggested_mode: suggested,
                 current,
                 usage,
@@ -472,6 +500,7 @@ mod tests {
             configured_name: None,
             configured_serial: None,
             usb_port: None,
+            model: None,
         }
     }
 

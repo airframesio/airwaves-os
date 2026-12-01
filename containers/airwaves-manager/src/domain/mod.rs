@@ -126,6 +126,9 @@ pub struct SdrDevice {
     /// again after its serial changes.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub usb_port: Option<String>,
+    /// Model id from the SDR catalog (`data/sdr-models.json`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model: Option<String>,
 }
 
 #[derive(Debug, Serialize, Deserialize, Clone)]
