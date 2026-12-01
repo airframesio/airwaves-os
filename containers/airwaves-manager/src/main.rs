@@ -219,7 +219,35 @@ async fn main() -> anyhow::Result<()> {
         message_buffer,
     };
 
-    // Spawn background event broadcasters
+    /// Join the apps network (see `DockerAdapter::join_apps_network`), retrying
+/// while Docker or the network isn't ready. Inside Docker the hostname is the
+/// container id; outside Docker (development) there is nothing to join.
+fn spawn_apps_network_join(docker: Arc<adapters::DockerAdapter>) {
+    if !std::path::Path::new("/.dockerenv").exists() {
+        return;
+    }
+    let me = std::env::var("HOSTNAME")
+        .ok()
+        .filter(|h| !h.is_empty())
+        .unwrap_or_else(|| "airwaves-manager".to_string());
+    tokio::spawn(async move {
+        for attempt in 1..=10u64 {
+            match docker.join_apps_network(&me).await {
+                Ok(true) => {
+                    tracing::info!("Joined the {} network", adapters::docker::APPS_NETWORK);
+                    return;
+                }
+                Ok(false) => return,
+                Err(e) => {
+                    tracing::warn!("Could not join the apps network (try {attempt}): {e}");
+                    tokio::time::sleep(std::time::Duration::from_secs(5 * attempt)).await;
+                }
+            }
+        }
+    });
+}
+
+// Spawn background event broadcasters
     spawn_stats_broadcaster(state.system.clone(), state.events_tx.clone());
     spawn_docker_event_watcher(state.docker.clone(), state.events_tx.clone());
     spawn_update_checker(state.updater.clone(), state.events_tx.clone());
@@ -236,6 +264,7 @@ async fn main() -> anyhow::Result<()> {
     profiling::spawn(state.clone());
     // Several SDRs need more usbfs buffer memory than the kernel default.
     sdr::raise_usbfs_limit();
+    spawn_apps_network_join(state.docker.clone());
 
     // Spawn message forwarding service
     forwarding::spawn_forwarding_service(

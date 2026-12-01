@@ -1,5 +1,5 @@
 use bollard::container::LogOutput;
-use bollard::models::{ContainerCreateBody, NetworkCreateRequest};
+use bollard::models::{ContainerCreateBody, NetworkConnectRequest, NetworkCreateRequest};
 use bollard::query_parameters::{
     CreateContainerOptions, CreateImageOptions, EventsOptions, ListContainersOptions, LogsOptions,
     RemoveContainerOptions, RestartContainerOptions, StartContainerOptions, StatsOptions,
@@ -79,7 +79,49 @@ impl DockerAdapter {
     }
 }
 
+/// The Docker network apps run on (`network_mode` of every app container).
+pub const APPS_NETWORK: &str = "airwaves-apps";
+
 impl DockerAdapter {
+    /// Put the manager's own container on the apps network, so it reaches
+    /// apps by name (xng's dashboard at `airwaves-xng:8080`) and they reach
+    /// its ingest. Compose names its networks after the project
+    /// (`airwaves_airwaves-apps`), while apps are created on the plain
+    /// `airwaves-apps` network, so the manager is not on it by default.
+    /// Returns true when it joined now; Ok(false) when it was already on it.
+    pub async fn join_apps_network(&self, container: &str) -> Result<bool, AppError> {
+        self.ensure_network(APPS_NETWORK).await?;
+        let info = self
+            .client
+            .inspect_container(container, None)
+            .await
+            .map_err(AppError::Docker)?;
+        let on_it = info
+            .network_settings
+            .and_then(|n| n.networks)
+            .is_some_and(|n| n.contains_key(APPS_NETWORK));
+        if on_it {
+            return Ok(false);
+        }
+        match self
+            .client
+            .connect_network(
+                APPS_NETWORK,
+                NetworkConnectRequest {
+                    container: container.to_string(),
+                    endpoint_config: None,
+                },
+            )
+            .await
+        {
+            Ok(()) => Ok(true),
+            // Already connected (raced with another start).
+            Err(bollard::errors::Error::DockerResponseServerError { status_code: 403, .. })
+            | Err(bollard::errors::Error::DockerResponseServerError { status_code: 409, .. }) => Ok(false),
+            Err(e) => Err(AppError::Docker(e)),
+        }
+    }
+
     /// Create a bridge network if it doesn't already exist (idempotent).
     async fn ensure_network(&self, name: &str) -> Result<(), AppError> {
         if self.client.inspect_network(name, None).await.is_ok() {
@@ -502,7 +544,7 @@ impl DockerPort for DockerAdapter {
 
         // Ensure the apps network exists (self-healing: devices provisioned via
         // bootstrap, or where the network was pruned, won't have it otherwise).
-        self.ensure_network("airwaves-apps").await?;
+        self.ensure_network(APPS_NETWORK).await?;
 
         // Create container
         let container_name = format!("airwaves-{}", app.id);
@@ -623,7 +665,7 @@ impl DockerPort for DockerAdapter {
                 name: Some(bollard::models::RestartPolicyNameEnum::UNLESS_STOPPED),
                 ..Default::default()
             }),
-            network_mode: Some("airwaves-apps".to_string()),
+            network_mode: Some(APPS_NETWORK.to_string()),
             port_bindings: if port_bindings.is_empty() {
                 None
             } else {
