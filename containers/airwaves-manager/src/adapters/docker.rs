@@ -127,7 +127,11 @@ impl DockerAdapter {
         while let Some(result) = stream.next().await {
             result.map_err(AppError::Docker)?;
         }
-        let inspected = self.client.inspect_image(image).await.map_err(AppError::Docker)?;
+        let inspected = self
+            .client
+            .inspect_image(image)
+            .await
+            .map_err(AppError::Docker)?;
         inspected
             .id
             .ok_or_else(|| AppError::Internal(format!("Pulled {image} but it has no image ID")))

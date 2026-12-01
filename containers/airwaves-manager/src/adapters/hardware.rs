@@ -238,8 +238,10 @@ impl HardwarePort for HardwareAdapter {
                     // USB can't tell an Airspy R2 from a Mini: ask the radio
                     // for its rates. The user's pick still wins.
                     let model = if (usb.vendor_id, usb.product_id)
-                        == (crate::airspy_probe::AIRSPY_VID, crate::airspy_probe::AIRSPY_PID)
-                    {
+                        == (
+                            crate::airspy_probe::AIRSPY_VID,
+                            crate::airspy_probe::AIRSPY_PID,
+                        ) {
                         crate::airspy_probe::model_for(usb.bus, usb.address).unwrap_or(model)
                     } else {
                         model

@@ -53,7 +53,9 @@ pub async fn restart_service(
     Json(req): Json<RestartServiceRequest>,
 ) -> Result<Json<serde_json::Value>, AppError> {
     state.host.restart_service(&req.service).await?;
-    Ok(Json(serde_json::json!({"status": "restarted", "service": req.service})))
+    Ok(Json(
+        serde_json::json!({"status": "restarted", "service": req.service}),
+    ))
 }
 
 #[derive(Deserialize)]
@@ -67,5 +69,7 @@ pub async fn set_timezone(
     Json(req): Json<SetTimezoneRequest>,
 ) -> Result<Json<serde_json::Value>, AppError> {
     state.host.set_timezone(&req.timezone).await?;
-    Ok(Json(serde_json::json!({"status": "ok", "timezone": req.timezone})))
+    Ok(Json(
+        serde_json::json!({"status": "ok", "timezone": req.timezone}),
+    ))
 }

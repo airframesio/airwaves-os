@@ -377,7 +377,9 @@ impl UpdatePort for UpdaterAdapter {
         let manifest = self.fetch_manifest().await?;
         let comp = |key: &str| manifest.components.get(key);
 
-        let want = |name: &str| components.iter().any(|c| c == name) || components.iter().any(|c| c == "all");
+        let want = |name: &str| {
+            components.iter().any(|c| c == name) || components.iter().any(|c| c == "all")
+        };
 
         let mut request = UpdateRequest {
             requested_at: Self::now(),
@@ -595,7 +597,10 @@ mod tests {
         assert_eq!(m.os_version, "1.1.0");
         assert_eq!(m.components.get("compose").unwrap().version, "4");
         assert_eq!(m.os.major_upgrade.as_ref().unwrap().to, "trixie");
-        assert_eq!(m.components.get("gateway").unwrap().severity, Severity::Required);
+        assert_eq!(
+            m.components.get("gateway").unwrap().severity,
+            Severity::Required
+        );
     }
 
     #[test]
@@ -607,7 +612,8 @@ mod tests {
             serde_json::from_str::<HostFile>(missing).is_err(),
             "HostFile without sha256 must be rejected"
         );
-        let ok = r#"{"url": "https://example/v1/x", "dest": "/opt/airwaves/x", "sha256": "deadbeef"}"#;
+        let ok =
+            r#"{"url": "https://example/v1/x", "dest": "/opt/airwaves/x", "sha256": "deadbeef"}"#;
         let hf: HostFile = serde_json::from_str(ok).expect("parse with sha256");
         assert_eq!(hf.sha256, "deadbeef");
     }

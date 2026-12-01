@@ -31,9 +31,7 @@ pub async fn apply(
     Json(req): Json<ApplyRequest>,
 ) -> Result<Json<serde_json::Value>, AppError> {
     if req.components.is_empty() {
-        return Err(AppError::BadRequest(
-            "No components specified".to_string(),
-        ));
+        return Err(AppError::BadRequest("No components specified".to_string()));
     }
     // A linked device on a plan with backups saves one first (at most five
     // minutes), so the update runs in the background after it.
@@ -52,7 +50,9 @@ pub async fn apply(
             tracing::warn!("Update after backup failed to start: {e}");
         }
     });
-    Ok(Json(serde_json::json!({"status": "started", "backup_first": true})))
+    Ok(Json(
+        serde_json::json!({"status": "started", "backup_first": true}),
+    ))
 }
 
 pub async fn progress(
@@ -64,9 +64,7 @@ pub async fn progress(
 /// Force-refresh the system at its current release (repair drift): sync current
 /// host repair files, re-pull the images already pinned in compose, and
 /// force-recreate containers. Does not perform a version upgrade.
-pub async fn refresh(
-    State(state): State<AppState>,
-) -> Result<Json<serde_json::Value>, AppError> {
+pub async fn refresh(State(state): State<AppState>) -> Result<Json<serde_json::Value>, AppError> {
     state.updater.refresh().await?;
     Ok(Json(serde_json::json!({"status": "started"})))
 }

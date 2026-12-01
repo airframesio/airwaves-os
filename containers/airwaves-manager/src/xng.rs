@@ -70,9 +70,33 @@ pub const CONTAINER_ATC_CREDENTIALS: &str = "/etc/xng/atc.json";
 /// its channels from XNG_AIRBAND_CHANNELS. xng's `aero-c` (C-band feeder
 /// bursts) is left out: it needs a C-band LNB in front of the radio.
 pub const MODES: &[&str] = &[
-    "airband", "acars", "vdl2", "hfdl", "adsb", "uat", "ads-l", "aero", "iridium", "std-c",
-    "ais", "vdes", "dsc", "navtex", "sonde", "sarsat", "vor", "ils", "dme", "aprs",
-    "meshtastic", "meshcore", "pocsag", "flex", "eot", "atcs", "time",
+    "airband",
+    "acars",
+    "vdl2",
+    "hfdl",
+    "adsb",
+    "uat",
+    "ads-l",
+    "aero",
+    "iridium",
+    "std-c",
+    "ais",
+    "vdes",
+    "dsc",
+    "navtex",
+    "sonde",
+    "sarsat",
+    "vor",
+    "ils",
+    "dme",
+    "aprs",
+    "meshtastic",
+    "meshcore",
+    "pocsag",
+    "flex",
+    "eot",
+    "atcs",
+    "time",
 ];
 
 /// Modes xng has no built-in channel plan for: the radio needs its own list.
@@ -182,9 +206,8 @@ pub fn supported_modes(device_type: &SdrType) -> Vec<&'static str> {
         .iter()
         .copied()
         .filter(|m| {
-            mode_band_mhz(m).is_some_and(|(lo, hi)| {
-                ranges.iter().any(|(a, b)| *a <= lo && hi <= *b)
-            })
+            mode_band_mhz(m)
+                .is_some_and(|(lo, hi)| ranges.iter().any(|(a, b)| *a <= lo && hi <= *b))
         })
         .collect()
 }
@@ -381,13 +404,17 @@ pub fn check_channels(mode: &str, channels: &[String]) -> Result<(), String> {
         return Err("airband channels are set in XNG_AIRBAND_CHANNELS".into());
     }
     if is_wideband(mode) {
-        return Err(format!("{mode} listens on one frequency and takes no channel list"));
+        return Err(format!(
+            "{mode} listens on one frequency and takes no channel list"
+        ));
     }
     let mhz: Vec<f64> = channels.iter().filter_map(|c| c.parse().ok()).collect();
     if let Some((lo, hi)) = mode_band_mhz(mode) {
         // A little slack around the band for channels at its edges.
         if let Some(f) = mhz.iter().find(|f| **f < lo - 0.5 || **f > hi + 0.5) {
-            return Err(format!("{f:.3} MHz is outside the {mode} band ({lo} to {hi} MHz)"));
+            return Err(format!(
+                "{f:.3} MHz is outside the {mode} band ({lo} to {hi} MHz)"
+            ));
         }
     }
     // ILS is two bands: localizers (108.1-111.95) and glide slopes
@@ -445,7 +472,10 @@ pub fn sessions_with_channels<'a>(
         let is_rtl = matches!(d.device_type, SdrType::RtlSdr);
         let (modes, gain) = match chosen {
             Some(o) => (o.modes.clone(), o.gain),
-            None => (vec![default_mode(&d.device_type, rtl_index).to_string()], None),
+            None => (
+                vec![default_mode(&d.device_type, rtl_index).to_string()],
+                None,
+            ),
         };
         if is_rtl {
             rtl_index += 1;
@@ -480,7 +510,11 @@ pub fn sessions_with_channels<'a>(
                 device_id: d.id.clone(),
                 airband_channels: Vec::new(),
                 key: key.clone(),
-                airband_span_mhz: if mode == "airband" { airband_span_mhz(d) } else { 0.0 },
+                airband_span_mhz: if mode == "airband" {
+                    airband_span_mhz(d)
+                } else {
+                    0.0
+                },
             });
         }
         if radio_sessions.len() > 1 {
@@ -516,7 +550,9 @@ fn check_radio_mode(
             let mhz: f64 = f.parse().unwrap_or(0.0);
             !ranges.iter().any(|(a, b)| *a <= mhz && mhz <= *b)
         }) {
-            return Err(format!("{name} can't tune {f} MHz; pick another channel or radio"));
+            return Err(format!(
+                "{name} can't tune {f} MHz; pick another channel or radio"
+            ));
         }
     } else if chosen && !supported_modes(&d.device_type).contains(&mode) {
         let (lo, hi) = mode_band_mhz(mode).unwrap_or_default();
@@ -537,7 +573,10 @@ fn check_radio_mode(
 /// channels, else (plan modes) the part of its band nearest `near`.
 fn mode_extent(s: &Session, near: Option<f64>) -> Option<(f64, f64)> {
     let listed: Vec<f64> = if s.mode == "airband" {
-        s.airband_channels.iter().filter_map(|(f, _)| f.parse().ok()).collect()
+        s.airband_channels
+            .iter()
+            .filter_map(|(f, _)| f.parse().ok())
+            .collect()
     } else {
         s.channels.iter().filter_map(|c| c.parse().ok()).collect()
     };
@@ -722,18 +761,32 @@ fn session_key(s: &Session) -> &str {
 /// the order of their keys (byte order) so the control app, which lists
 /// radios in its own order, can show the same split.
 pub fn assign_airband(sessions: &mut [Session], channels: &[AirbandChannel]) -> Result<(), String> {
-    let mut order: Vec<usize> = (0..sessions.len()).filter(|&i| sessions[i].mode == "airband").collect();
+    let mut order: Vec<usize> = (0..sessions.len())
+        .filter(|&i| sessions[i].mode == "airband")
+        .collect();
     order.sort_by(|&a, &b| session_key(&sessions[a]).cmp(session_key(&sessions[b])));
     let rooms: Vec<AirbandRoom> = order
         .iter()
         .map(|&i| {
             let s = &sessions[i];
-            let span = if s.airband_span_mhz > 0.0 { s.airband_span_mhz } else { AIRBAND_MAX_SPAN_MHZ };
-            AirbandRoom::beside(span, sessions.iter().filter(|o| o.device_id == s.device_id && o.sdr == s.sdr && o.mode != "airband"))
+            let span = if s.airband_span_mhz > 0.0 {
+                s.airband_span_mhz
+            } else {
+                AIRBAND_MAX_SPAN_MHZ
+            };
+            AirbandRoom::beside(
+                span,
+                sessions.iter().filter(|o| {
+                    o.device_id == s.device_id && o.sdr == s.sdr && o.mode != "airband"
+                }),
+            )
         })
         .collect();
     let shares = allocate_airband_rooms(channels, &rooms)?;
-    let mut airband: Vec<&mut Session> = sessions.iter_mut().filter(|s| s.mode == "airband").collect();
+    let mut airband: Vec<&mut Session> = sessions
+        .iter_mut()
+        .filter(|s| s.mode == "airband")
+        .collect();
     airband.sort_by(|a, b| session_key(a).cmp(session_key(b)));
     for (s, share) in airband.into_iter().zip(shares) {
         s.airband_channels = share;
@@ -778,7 +831,11 @@ pub struct AirbandRoom {
 impl AirbandRoom {
     /// A radio that runs airband only.
     pub fn alone(span: f64) -> Self {
-        Self { span, fixed: None, plan_bands: Vec::new() }
+        Self {
+            span,
+            fixed: None,
+            plan_bands: Vec::new(),
+        }
     }
 
     /// A radio that also runs `others` (its non-airband sessions).
@@ -941,7 +998,11 @@ fn airband_cover(f: &[f64], rooms: &[AirbandRoom]) -> Option<Vec<Option<(usize, 
 fn airband_needed(f: &[f64], rooms: &[AirbandRoom]) -> usize {
     let mut left: Vec<&AirbandRoom> = rooms.iter().collect();
     let extra = AirbandRoom::alone(
-        rooms.iter().map(|r| r.span).fold(f64::INFINITY, f64::min).min(AIRBAND_MAX_SPAN_MHZ),
+        rooms
+            .iter()
+            .map(|r| r.span)
+            .fold(f64::INFINITY, f64::min)
+            .min(AIRBAND_MAX_SPAN_MHZ),
     );
     let (mut i, mut n) = (0, 0);
     while i < f.len() {
@@ -1104,13 +1165,12 @@ pub fn record_sessions(env: &mut HashMap<String, String>, sessions: &[Session]) 
     clear_session_records(env);
     // One record per radio: several modes on one radio are one claim on it.
     let mut seen = std::collections::HashSet::new();
-    let radios = sessions.iter().filter(|s| seen.insert(s.device_id.as_str()));
+    let radios = sessions
+        .iter()
+        .filter(|s| seen.insert(s.device_id.as_str()));
     for (i, s) in radios.enumerate() {
         let key = format!("{SDR_RECORD_PREFIX}{}", i + 1);
-        env.insert(
-            crate::sdr::sdr_id_env_key(&key),
-            s.device_id.clone(),
-        );
+        env.insert(crate::sdr::sdr_id_env_key(&key), s.device_id.clone());
         env.insert(key, s.sdr.clone());
     }
 }
@@ -1171,7 +1231,9 @@ pub async fn prepare(
     )
     .map_err(AppError::BadRequest)?;
     let mut radios_seen = std::collections::HashSet::new();
-    if sessions.iter().any(|s| !radios_seen.insert(s.device_id.as_str()))
+    if sessions
+        .iter()
+        .any(|s| !radios_seen.insert(s.device_id.as_str()))
         && !image_shares_radios(&app.image)
     {
         return Err(AppError::BadRequest(format!(
@@ -1210,8 +1272,11 @@ pub async fn prepare(
         // An airband share on a radio that also runs another mode has to
         // fit one capture with it.
         for d in devices {
-            let shared: Vec<Session> =
-                sessions.iter().filter(|s| s.device_id == d.id).cloned().collect();
+            let shared: Vec<Session> = sessions
+                .iter()
+                .filter(|s| s.device_id == d.id)
+                .cloned()
+                .collect();
             if shared.len() > 1 && shared.iter().any(|s| s.mode == "airband") {
                 check_shared_fit(d, &shared).map_err(AppError::BadRequest)?;
             }
@@ -1290,7 +1355,11 @@ mod tests {
 
     #[test]
     fn several_modes_share_a_radio_when_they_fit() {
-        let mut airspy = dev("usb-1-4", SdrType::Airspy, Some("AIRSPY SN:26A464DC28874393"));
+        let mut airspy = dev(
+            "usb-1-4",
+            SdrType::Airspy,
+            Some("AIRSPY SN:26A464DC28874393"),
+        );
         (airspy.vendor_id, airspy.product_id) = (0x1d50, 0x60a1);
         airspy.model = Some("airspy-mini".into());
         airspy.configured_name = Some("Airspy R2 roof".into());
@@ -1309,7 +1378,12 @@ mod tests {
         // One record for the radio.
         let mut env = HashMap::new();
         record_sessions(&mut env, &s);
-        assert_eq!(env.keys().filter(|k| k.starts_with(SDR_RECORD_PREFIX) && !k.contains("__")).count(), 1);
+        assert_eq!(
+            env.keys()
+                .filter(|k| k.starts_with(SDR_RECORD_PREFIX) && !k.contains("__"))
+                .count(),
+            1
+        );
         // Both sessions name the same sdr in the station file.
         let v: toml::Value =
             toml::from_str(&render_station("XX", true, None, &s, &Airband::default())).unwrap();
@@ -1319,7 +1393,11 @@ mod tests {
     #[test]
     fn modes_that_dont_fit_one_capture_are_refused() {
         // An Airspy that isn't named R2 is planned as a Mini: 4.8 MHz.
-        let devices = vec![dev("usb-1-4", SdrType::Airspy, Some("AIRSPY SN:26A464DC28874393"))];
+        let devices = vec![dev(
+            "usb-1-4",
+            SdrType::Airspy,
+            Some("AIRSPY SN:26A464DC28874393"),
+        )];
         let err = sessions_with_channels(
             &devices,
             "AIRSPY SN:26A464DC28874393=acars+vdl2",
@@ -1329,7 +1407,12 @@ mod tests {
         assert!(err.contains("Airspy Mini"), "{err}");
         // An RTL-SDR holds AIS and VDES.
         let rtl = vec![dev("usb-1-1", SdrType::RtlSdr, Some("00000001"))];
-        assert_eq!(sessions_with_channels(&rtl, "00000001=ais+vdes", "").unwrap().len(), 2);
+        assert_eq!(
+            sessions_with_channels(&rtl, "00000001=ais+vdes", "")
+                .unwrap()
+                .len(),
+            2
+        );
         // But not ACARS and VDL2.
         assert!(sessions_with_channels(&rtl, "00000001=acars+vdl2", "00000001=131.550").is_err());
     }
@@ -1350,7 +1433,9 @@ mod tests {
         let d = vec![dev("usb-1-1", SdrType::RtlSdr, Some("1"))];
         assert!(sessions(&d, "1=adsb+uat").unwrap_err().contains("own"));
         assert!(sessions(&d, "1=off+acars").unwrap_err().contains("off"));
-        assert!(sessions(&d, "1=acars+vdl2+ais+vdes+sonde").unwrap_err().contains("at most"));
+        assert!(sessions(&d, "1=acars+vdl2+ais+vdes+sonde")
+            .unwrap_err()
+            .contains("at most"));
     }
 
     #[test]
@@ -1376,7 +1461,11 @@ mod tests {
 
     #[test]
     fn airspy_opens_by_hex_serial_but_keeps_its_key() {
-        let devices = vec![dev("usb-1-4", SdrType::Airspy, Some("AIRSPY SN:26A464DC28874393"))];
+        let devices = vec![dev(
+            "usb-1-4",
+            SdrType::Airspy,
+            Some("AIRSPY SN:26A464DC28874393"),
+        )];
         let s = sessions(&devices, "AIRSPY SN:26A464DC28874393=airband").unwrap();
         assert_eq!(s[0].sdr, "driver=airspy,serial=26A464DC28874393");
         assert_eq!(s[0].mode, "airband");
@@ -1538,7 +1627,11 @@ mod tests {
     #[test]
     fn airband_channels_are_shared_across_radios() {
         // Two clusters need two radios, lowest first; labels travel along.
-        let g = allocate_airband(&ch("124.350=App, 118.700=Twr, 119.100, 125.300"), &[2.0, 2.0]).unwrap();
+        let g = allocate_airband(
+            &ch("124.350=App, 118.700=Twr, 119.100, 125.300"),
+            &[2.0, 2.0],
+        )
+        .unwrap();
         assert_eq!(
             freqs(&g),
             vec![vec!["118.700", "119.100"], vec!["124.350", "125.300"]]
@@ -1551,14 +1644,19 @@ mod tests {
         let g = allocate_airband(&ch("118.1, 118.3, 118.5, 118.7, 119.0"), &[2.0, 2.0]).unwrap();
         assert_eq!(
             freqs(&g),
-            vec![vec!["118.100", "118.300", "118.500"], vec!["118.700", "119.000"]]
+            vec![
+                vec!["118.100", "118.300", "118.500"],
+                vec!["118.700", "119.000"]
+            ]
         );
         // More radios than channels.
         assert!(allocate_airband(&ch("118.1"), &[2.0, 2.0])
             .unwrap_err()
             .contains("only 1 channels"));
         // At most 12 per radio, even inside 2 MHz.
-        let many: Vec<String> = (0..14).map(|i| format!("{:.3}", 118.0 + i as f64 * 0.025)).collect();
+        let many: Vec<String> = (0..14)
+            .map(|i| format!("{:.3}", 118.0 + i as f64 * 0.025))
+            .collect();
         let g = allocate_airband(&ch(&many.join(",")), &[2.0, 2.0]).unwrap();
         assert_eq!((g[0].len(), g[1].len()), (12, 2));
         assert!(allocate_airband(&ch(&many.join(",")), &[2.0]).is_err());
@@ -1573,14 +1671,26 @@ mod tests {
         // A Mini and an RTL-SDR: the RTL-SDR (first key) takes the low
         // three, the Mini the rest.
         let g = allocate_airband(&list, &[2.0, 4.8]).unwrap();
-        assert_eq!(freqs(&g), vec![vec!["120.650", "121.100", "121.700"], vec!["125.700", "126.750"]]);
+        assert_eq!(
+            freqs(&g),
+            vec![
+                vec!["120.650", "121.100", "121.700"],
+                vec!["125.700", "126.750"]
+            ]
+        );
         // 4.3 MHz fits one Mini; a spare RTL-SDR takes the upper part that
         // fits its 2 MHz.
         let list = ch("119.400, 120.650, 121.100, 121.700, 123.700");
         let g = allocate_airband(&list, &[4.8]).unwrap();
         assert_eq!(g[0].len(), 5);
         let g = allocate_airband(&list, &[4.8, 2.0]).unwrap();
-        assert_eq!(freqs(&g), vec![vec!["119.400", "120.650", "121.100"], vec!["121.700", "123.700"]]);
+        assert_eq!(
+            freqs(&g),
+            vec![
+                vec!["119.400", "120.650", "121.100"],
+                vec!["121.700", "123.700"]
+            ]
+        );
         // Too many for the radios: the count assumes RTL-SDR spans after
         // the Mini is used.
         let e = allocate_airband(&ch("118.0, 123.0, 128.0, 133.0"), &[4.8]).unwrap_err();
@@ -1591,7 +1701,11 @@ mod tests {
     fn airband_beside_other_modes_stays_in_their_capture() {
         // A Mini runs ACARS on 131.525/131.725 and airband; an RTL-SDR
         // runs airband alone. The Mini's key sorts first.
-        let mut mini = dev("usb-1-4", SdrType::Airspy, Some("AIRSPY SN:26A464DC28874393"));
+        let mut mini = dev(
+            "usb-1-4",
+            SdrType::Airspy,
+            Some("AIRSPY SN:26A464DC28874393"),
+        );
         (mini.vendor_id, mini.product_id) = (0x1d50, 0x60a1);
         let devices = vec![dev("usb-1-1", SdrType::RtlSdr, Some("Z0000001")), mini];
         let mut s = sessions_with_channels(
@@ -1617,16 +1731,28 @@ mod tests {
         };
         assert_eq!(share("usb-1-4"), vec!["128.000", "130.000"]);
         assert_eq!(share("usb-1-1"), vec!["124.000", "125.000"]);
-        let shared: Vec<Session> = s.iter().filter(|x| x.device_id == "usb-1-4").cloned().collect();
+        let shared: Vec<Session> = s
+            .iter()
+            .filter(|x| x.device_id == "usb-1-4")
+            .cloned()
+            .collect();
         check_shared_fit(&devices[1], &shared).unwrap();
         // Channels that don't fit beside ACARS are refused, not handed to
         // the Mini.
-        let rooms = [AirbandRoom { span: 4.8, fixed: Some((131.525, 131.725)), plan_bands: vec![] }];
+        let rooms = [AirbandRoom {
+            span: 4.8,
+            fixed: Some((131.525, 131.725)),
+            plan_bands: vec![],
+        }];
         let e = allocate_airband_rooms(&ch("124.000, 125.000"), &rooms).unwrap_err();
         assert!(e.contains("need 2 radios"), "{e}");
         assert!(allocate_airband(&ch("124.000, 125.000"), &[4.8]).is_ok());
         // A plan mode without a list (VDL2, 136-137 MHz) pulls the share up.
-        let rooms = [AirbandRoom { span: 4.8, fixed: None, plan_bands: vec![(136.6, 137.0)] }];
+        let rooms = [AirbandRoom {
+            span: 4.8,
+            fixed: None,
+            plan_bands: vec![(136.6, 137.0)],
+        }];
         let g = allocate_airband_rooms(&ch("128.000, 132.000, 134.500"), &rooms).unwrap_err();
         assert!(g.contains("need 2"), "{g}");
         let g = allocate_airband_rooms(&ch("132.000, 134.500"), &rooms).unwrap();
@@ -1647,9 +1773,22 @@ mod tests {
     #[test]
     fn airband_shares_follow_the_radio_keys() {
         let mut s = vec![
-            Session { sdr: "driver=rtlsdr,serial=B".into(), mode: "airband".into(), ..Default::default() },
-            Session { sdr: "driver=rtlsdr,serial=X".into(), mode: "acars".into(), ..Default::default() },
-            Session { sdr: "driver=rtlsdr".into(), mode: "airband".into(), device_id: "A-usb".into(), ..Default::default() },
+            Session {
+                sdr: "driver=rtlsdr,serial=B".into(),
+                mode: "airband".into(),
+                ..Default::default()
+            },
+            Session {
+                sdr: "driver=rtlsdr,serial=X".into(),
+                mode: "acars".into(),
+                ..Default::default()
+            },
+            Session {
+                sdr: "driver=rtlsdr".into(),
+                mode: "airband".into(),
+                device_id: "A-usb".into(),
+                ..Default::default()
+            },
         ];
         assign_airband(&mut s, &ch("125.250, 118.700")).unwrap();
         assert_eq!(s[2].airband_channels[0].0, "118.700");
@@ -1675,15 +1814,39 @@ mod tests {
         ];
         let v: toml::Value =
             toml::from_str(&render_station("XX", true, None, &s, &Airband::default())).unwrap();
-        assert_eq!(v["session"][0]["airband"]["channel"][0]["freq"].as_str(), Some("118.700"));
-        assert_eq!(v["session"][1]["airband"]["channel"][0]["freq"].as_str(), Some("125.250"));
-        assert_eq!(v["session"][1]["airband"]["channel"].as_array().unwrap().len(), 1);
+        assert_eq!(
+            v["session"][0]["airband"]["channel"][0]["freq"].as_str(),
+            Some("118.700")
+        );
+        assert_eq!(
+            v["session"][1]["airband"]["channel"][0]["freq"].as_str(),
+            Some("125.250")
+        );
+        assert_eq!(
+            v["session"][1]["airband"]["channel"]
+                .as_array()
+                .unwrap()
+                .len(),
+            1
+        );
     }
 
     #[test]
     fn newer_modes_are_accepted_and_checked() {
-        let devices = vec![dev("a", SdrType::RtlSdr, Some("1")), dev("b", SdrType::AirspyHf, Some("2"))];
-        for m in ["aprs", "sarsat", "meshtastic", "pocsag", "navtex", "ads-l", "vdes", "time"] {
+        let devices = vec![
+            dev("a", SdrType::RtlSdr, Some("1")),
+            dev("b", SdrType::AirspyHf, Some("2")),
+        ];
+        for m in [
+            "aprs",
+            "sarsat",
+            "meshtastic",
+            "pocsag",
+            "navtex",
+            "ads-l",
+            "vdes",
+            "time",
+        ] {
             let s = sessions_with_channels(&devices[..1], &format!("1={m}"), "").unwrap();
             assert_eq!(s[0].mode, m);
         }
@@ -1708,9 +1871,11 @@ mod tests {
         // radio's 60-260 MHz range, glide slopes don't.
         let s = sessions_with_channels(&devices, "2=ils", "2=110.300").unwrap();
         assert_eq!(s[1].channels, vec!["110.300"]);
-        assert!(sessions_with_channels(&devices, "2=ils", "2=110.300/335.000")
-            .unwrap_err()
-            .contains("can't tune 335.000 MHz"));
+        assert!(
+            sessions_with_channels(&devices, "2=ils", "2=110.300/335.000")
+                .unwrap_err()
+                .contains("can't tune 335.000 MHz")
+        );
         assert!(sessions_with_channels(&devices, "1=ils", "1=200.000")
             .unwrap_err()
             .contains("between the ILS localizer"));
@@ -1765,9 +1930,11 @@ mod tests {
         let v: toml::Value = toml::from_str(&toml).unwrap();
         assert_eq!(v["session"][0]["channels"][0].as_str(), Some("131.550M"));
         // Too wide for one capture.
-        assert!(sessions_with_channels(&devices, "1=acars", "1=129.125/131.850")
-            .unwrap_err()
-            .contains("within 1.9 MHz"));
+        assert!(
+            sessions_with_channels(&devices, "1=acars", "1=129.125/131.850")
+                .unwrap_err()
+                .contains("within 1.9 MHz")
+        );
         assert!(sessions_with_channels(&devices, "2=hfdl", "2=8.927/10.027")
             .unwrap_err()
             .contains("within 0.6 MHz"));
@@ -1810,7 +1977,9 @@ mod tests {
                 operator: String::new(),
                 ..Default::default()
             },
-            network: crate::domain::NetworkConfig { mode: "dhcp".into() },
+            network: crate::domain::NetworkConfig {
+                mode: "dhcp".into(),
+            },
             services: crate::domain::ServicesConfig {
                 gateway: crate::domain::ServiceState { enabled: true },
                 manager: crate::domain::ServiceState { enabled: true },

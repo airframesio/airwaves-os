@@ -192,7 +192,12 @@ pub fn alternatives(vendor_id: u16, product_id: u16) -> Vec<&'static SdrModel> {
 }
 
 /// The model the user picked for this radio, when it fits its USB ids.
-pub fn chosen(vendor_id: u16, product_id: u16, serial: Option<&str>, id: &str) -> Option<&'static SdrModel> {
+pub fn chosen(
+    vendor_id: u16,
+    product_id: u16,
+    serial: Option<&str>,
+    id: &str,
+) -> Option<&'static SdrModel> {
     let key = choice_key(serial, id).to_ascii_lowercase();
     let picked = choices().read().ok()?.get(&key).cloned()?;
     by_id(&picked).filter(|m| m.has_usb(vendor_id, product_id))
@@ -372,10 +377,10 @@ mod tests {
 
     #[test]
     fn a_picked_model_wins_for_that_serial_only() {
-        choices().write().unwrap().insert(
-            "airspy sn:b8b067dc2542bd1f".into(),
-            "airspy-r2".into(),
-        );
+        choices()
+            .write()
+            .unwrap()
+            .insert("airspy sn:b8b067dc2542bd1f".into(), "airspy-r2".into());
         let r2 = chosen(0x1d50, 0x60a1, Some("AIRSPY SN:B8B067DC2542BD1F"), "x");
         assert_eq!(r2.map(|m| m.id.as_str()), Some("airspy-r2"));
         assert!(chosen(0x1d50, 0x60a1, Some("AIRSPY SN:26A464DC28874393"), "y").is_none());

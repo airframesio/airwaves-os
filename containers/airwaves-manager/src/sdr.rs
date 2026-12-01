@@ -17,7 +17,11 @@ const USBFS_MEMORY_MB: &str = "/sys/module/usbcore/parameters/usbfs_memory_mb";
 
 /// The kernel's usbfs buffer limit in MB (0 = none), when readable.
 pub fn usbfs_memory_mb() -> Option<u32> {
-    std::fs::read_to_string(USBFS_MEMORY_MB).ok()?.trim().parse().ok()
+    std::fs::read_to_string(USBFS_MEMORY_MB)
+        .ok()?
+        .trim()
+        .parse()
+        .ok()
 }
 
 /// Lift the usbfs buffer limit. The 16 MB default runs out with several
@@ -656,12 +660,21 @@ mod tests {
 
     #[test]
     fn airspy_serial_drops_usb_prefix() {
-        assert_eq!(driver_serial("AIRSPY SN:26A464DC28874393"), "26A464DC28874393");
-        assert_eq!(driver_serial(" AIRSPYHF SN: 3B52AB5DADA8F1FC "), "3B52AB5DADA8F1FC");
+        assert_eq!(
+            driver_serial("AIRSPY SN:26A464DC28874393"),
+            "26A464DC28874393"
+        );
+        assert_eq!(
+            driver_serial(" AIRSPYHF SN: 3B52AB5DADA8F1FC "),
+            "3B52AB5DADA8F1FC"
+        );
         assert_eq!(driver_serial("00000001"), "00000001");
         assert_eq!(driver_serial("AIRSPY-MINI"), "AIRSPY-MINI");
         // The full USB string and the bare hex name the same radio.
-        assert_eq!(serial_key("AIRSPY SN:26A464DC28874393"), serial_key("26a464dc28874393"));
+        assert_eq!(
+            serial_key("AIRSPY SN:26A464DC28874393"),
+            serial_key("26a464dc28874393")
+        );
     }
 
     #[test]

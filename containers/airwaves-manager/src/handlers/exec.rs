@@ -25,14 +25,31 @@ pub struct ExecResponse {
 /// Allowed commands. Each entry is a base command that can optionally
 /// accept additional flags (but NOT shell metacharacters).
 const ALLOWED_BASES: &[&str] = &[
-    "uname", "hostname", "uptime", "date", "whoami", "id",
-    "free", "df", "top", "ps",
-    "ip", "ss",
-    "docker ps", "docker stats", "docker images", "docker network", "docker version",
-    "systemctl status", "systemctl list-units",
+    "uname",
+    "hostname",
+    "uptime",
+    "date",
+    "whoami",
+    "id",
+    "free",
+    "df",
+    "top",
+    "ps",
+    "ip",
+    "ss",
+    "docker ps",
+    "docker stats",
+    "docker images",
+    "docker network",
+    "docker version",
+    "systemctl status",
+    "systemctl list-units",
     "journalctl",
-    "lsusb", "lsblk", "lscpu",
-    "ls", "pwd",
+    "lsusb",
+    "lsblk",
+    "lscpu",
+    "ls",
+    "pwd",
 ];
 
 /// Commands allowed with exact match only (contain paths/pipes)
@@ -47,9 +64,7 @@ const ALLOWED_EXACT: &[&str] = &[
 ];
 
 /// Shell metacharacters that are NEVER allowed in non-exact commands
-const BLOCKED_CHARS: &[&str] = &[
-    ";", "&&", "||", "`", "$(", "${", ">", "<", "\n", "\r", "\\",
-];
+const BLOCKED_CHARS: &[&str] = &[";", "&&", "||", "`", "$(", "${", ">", "<", "\n", "\r", "\\"];
 
 fn is_command_allowed(input: &str) -> bool {
     let trimmed = input.trim();
@@ -136,21 +151,22 @@ pub async fn exec_command(Json(req): Json<ExecRequest>) -> Result<Json<ExecRespo
     }
 
     // Execute with spawn_blocking to avoid blocking the async runtime
-    let output = tokio::task::spawn_blocking(move || {
-        Command::new("sh")
-            .args(["-c", &input])
-            .output()
-    })
-    .await
-    .map_err(|e| AppError::Internal(format!("Task failed: {}", e)))?
-    .map_err(|e| AppError::Internal(format!("Exec failed: {}", e)))?;
+    let output =
+        tokio::task::spawn_blocking(move || Command::new("sh").args(["-c", &input]).output())
+            .await
+            .map_err(|e| AppError::Internal(format!("Task failed: {}", e)))?
+            .map_err(|e| AppError::Internal(format!("Exec failed: {}", e)))?;
 
     // Truncate output if too large
     let stdout = String::from_utf8_lossy(&output.stdout);
     let stderr = String::from_utf8_lossy(&output.stderr);
 
     let stdout = if stdout.len() > MAX_OUTPUT_SIZE {
-        format!("{}...\n[truncated at {} bytes]", &stdout[..MAX_OUTPUT_SIZE], MAX_OUTPUT_SIZE)
+        format!(
+            "{}...\n[truncated at {} bytes]",
+            &stdout[..MAX_OUTPUT_SIZE],
+            MAX_OUTPUT_SIZE
+        )
     } else {
         stdout.to_string()
     };

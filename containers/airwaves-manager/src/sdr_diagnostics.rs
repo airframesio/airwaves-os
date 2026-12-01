@@ -761,30 +761,39 @@ pub fn evaluate(inputs: Inputs) -> DiagnosticsResponse {
         let excess = (b.load_mbps - b.bus.budget_mbps * BUS_BUSY).max(0.0);
         let on: Vec<&RadioDiag> = diags.iter().filter(|d| d.bus == Some(b.bus.bus)).collect();
         // The fewest radios that free enough, biggest streams first.
-        let mut streams: Vec<f64> = on.iter().map(|d| d.usb_mbps).filter(|m| *m > 0.0).collect();
-        streams.sort_by(|a, b| b.total_cmp(a));
-        let (mut count, mut moved) = (0usize, 0.0f64);
-        for m in &streams {
-            if moved >= excess && count > 0 {
+        let mut streams: Vec<(f64, &str)> = on
+            .iter()
+            .filter(|d| d.usb_mbps > 0.0)
+            .map(|d| (d.usb_mbps, d.name.as_str()))
+            .collect();
+        streams.sort_by(|a, b| b.0.total_cmp(&a.0));
+        let (mut picked, mut moved) = (Vec::<&str>::new(), 0.0f64);
+        for (m, name) in &streams {
+            if moved >= excess && !picked.is_empty() {
                 break;
             }
-            count += 1;
+            picked.push(name);
             moved += m;
         }
-        let count = count.max(1);
+        let count = picked.len().max(1);
+        let which = if picked.is_empty() {
+            String::new()
+        } else {
+            format!(" ({})", picked.join(", "))
+        };
         let dest = spare.iter_mut().find(|(n, c, room)| {
             *n != b.bus.bus && (c.is_empty() || *c != b.bus.controller) && *room >= moved
         });
         match dest {
             Some((n, _, room)) => {
                 b.suggestions.push(format!(
-                    "Move {count} radio{} ({moved:.0} MB/s) to bus {n}, on another USB controller with {room:.0} MB/s free. A hub on the same port doesn't add bandwidth.",
+                    "Move {count} radio{}{which}, {moved:.0} MB/s, to bus {n}, on another USB controller with {room:.0} MB/s free. A hub on the same port doesn't add bandwidth.",
                     if count == 1 { "" } else { "s" }
                 ));
                 *room -= moved;
             }
             None => b.suggestions.push(format!(
-                "No other USB controller here has room, and hubs and blue USB 3 ports don't add any for USB 2.0 radios. Free about {excess:.0} MB/s: run fewer radios here, lower wideband radios' sample rate, or put {count} radio{} on another device.",
+                "No other USB controller here has room, and hubs and blue USB 3 ports don't add any for USB 2.0 radios. Free about {excess:.0} MB/s: run fewer radios here, lower wideband radios' sample rate, or put {count} radio{}{which} on another device.",
                 if count == 1 { "" } else { "s" }
             )),
         }
@@ -1108,7 +1117,7 @@ mod tests {
         assert_eq!(b.status, "over");
         assert_eq!(b.overflows_recent, 60);
         assert!(
-            b.suggestions[0].contains("put 4 radios on another device"),
+            b.suggestions[0].contains("put 4 radios ("),
             "{:?}",
             b.suggestions
         );
@@ -1151,7 +1160,8 @@ mod tests {
         // 8 x 4.8 MB/s planned.
         assert_eq!(b.status, "over");
         assert!(
-            b.suggestions[0].starts_with("Move 3 radios (14 MB/s) to bus 3"),
+            b.suggestions[0].starts_with("Move 3 radios (")
+                && b.suggestions[0].contains(", 14 MB/s, to bus 3"),
             "{:?}",
             b.suggestions
         );

@@ -552,7 +552,9 @@ pub fn build_report(settings: &ProfilingSettings, w: &Window, f: &Facts, now: i6
         .take(32)
         .map(|(id, a)| {
             let running = if w.samples > 0 {
-                (a.seen as f64 / w.samples as f64 * 100.0).min(100.0).round()
+                (a.seen as f64 / w.samples as f64 * 100.0)
+                    .min(100.0)
+                    .round()
             } else {
                 0.0
             };
@@ -681,7 +683,11 @@ fn settings_for_send(
 
 /// Send one report. `None` when profiling was turned off or reset after
 /// `generation` and `settings` were read, so nothing is sent.
-async fn send(state: &AppState, generation: u64, settings: ProfilingSettings) -> Option<LastResult> {
+async fn send(
+    state: &AppState,
+    generation: u64,
+    settings: ProfilingSettings,
+) -> Option<LastResult> {
     let _sending = SEND_LOCK.lock().await;
     // Read the settings again under the send lock: a change that finished
     // while this send waited (turned off, deleted, or "attach to my linked
@@ -785,8 +791,7 @@ pub fn next_due(settings: &ProfilingSettings) -> Option<i64> {
     let interval = settings.interval_hours as i64 * 3600;
     match parse_time(&settings.last_sent_at) {
         Some(last) => Some(last + interval),
-        None => parse_time(&settings.enabled_at)
-            .map(|on| on + interval.min(FIRST_REPORT_SECS)),
+        None => parse_time(&settings.enabled_at).map(|on| on + interval.min(FIRST_REPORT_SECS)),
     }
 }
 
@@ -848,7 +853,12 @@ async fn status_of(state: &AppState) -> Result<ProfilingStatus, AppError> {
     let settings = load_settings(state).await?;
     let (started, samples, last_result, retry_at) = {
         let rt = runtime();
-        (rt.window.started, rt.window.samples, rt.last_result.clone(), rt.retry_at)
+        (
+            rt.window.started,
+            rt.window.samples,
+            rt.last_result.clone(),
+            rt.retry_at,
+        )
     };
     let next = next_due(&settings).map(|d| d.max(retry_at.unwrap_or(0)).max(now()));
     Ok(ProfilingStatus {
@@ -939,9 +949,13 @@ pub async fn send_now(State(state): State<AppState>) -> Result<Json<Value>, AppE
         add_sample(generation, &sample);
     }
     let Some(result) = send(&state, generation, settings).await else {
-        return Err(AppError::BadRequest("Hardware profiling was turned off".into()));
+        return Err(AppError::BadRequest(
+            "Hardware profiling was turned off".into(),
+        ));
     };
-    Ok(Json(json!({ "result": result, "status": status_of(&state).await? })))
+    Ok(Json(
+        json!({ "result": result, "status": status_of(&state).await? }),
+    ))
 }
 
 /// Delete the reports sent with this profile id and start a new one.
@@ -978,7 +992,9 @@ pub async fn forget(State(state): State<AppState>) -> Result<Json<Value>, AppErr
     runtime().reset();
     save_settings(&state, &s).await?;
     drop(guard);
-    Ok(Json(json!({ "deleted": deleted.unwrap_or(0), "status": status_of(&state).await? })))
+    Ok(Json(
+        json!({ "deleted": deleted.unwrap_or(0), "status": status_of(&state).await? }),
+    ))
 }
 
 #[cfg(test)]
@@ -1025,7 +1041,11 @@ mod tests {
         assert!(!change.is_finished(), "a change must wait for the send");
         // The settings lock stays free meanwhile, so the scheduler and
         // send_now can still read the settings.
-        drop(SETTINGS_LOCK.try_lock().expect("settings lock free during a send"));
+        drop(
+            SETTINGS_LOCK
+                .try_lock()
+                .expect("settings lock free during a send"),
+        );
         drop(sending);
         tokio::time::timeout(std::time::Duration::from_secs(1), change)
             .await
@@ -1076,7 +1096,10 @@ mod tests {
             disk_total: 32_000_000_000,
             cpu_max_mhz: Some(1800),
             throttling: throttle_flags("0x50000"),
-            sdrs: vec![sdr("00000101", Some("xng")), sdr("00000102", Some("my-secret-app"))],
+            sdrs: vec![
+                sdr("00000101", Some("xng")),
+                sdr("00000102", Some("my-secret-app")),
+            ],
             versions: [("xng".to_string(), "0.30.0".to_string())].into(),
             known_apps: vec!["xng".into(), "manager".into()],
         }
@@ -1111,7 +1134,14 @@ mod tests {
         for v in 1..=100 {
             s.push(v as f32);
         }
-        assert_eq!(s.stat(), Some(Stat { avg: 50.5, p95: 95.0, max: 100.0 }));
+        assert_eq!(
+            s.stat(),
+            Some(Stat {
+                avg: 50.5,
+                p95: 95.0,
+                max: 100.0
+            })
+        );
         assert_eq!(Series::default().stat(), None);
     }
 
@@ -1221,7 +1251,11 @@ mod tests {
         let after_off = runtime().generation;
         add_sample(after_off, &sample(1_800_000_060, 10.0));
         assert!(take_window(before_off).is_none());
-        assert_eq!(runtime().window.samples, 1, "the current window is left alone");
+        assert_eq!(
+            runtime().window.samples,
+            1,
+            "the current window is left alone"
+        );
         let current = runtime().generation;
         assert_eq!(take_window(current).map(|w| w.samples), Some(1));
         runtime().reset();
@@ -1259,7 +1293,14 @@ mod tests {
         let mut w = Window::default();
         w.add(&sample(1_800_000_000, 20.0));
         let body = build_report(&settings(), &w, &facts(), 1_800_000_100).to_string();
-        for secret in ["kitchen-pi", "d-123", "00000101", "00000102", "Roof antenna", "my-secret-app"] {
+        for secret in [
+            "kitchen-pi",
+            "d-123",
+            "00000101",
+            "00000102",
+            "Roof antenna",
+            "my-secret-app",
+        ] {
             assert!(!body.contains(secret), "report contains {secret}: {body}");
         }
     }
