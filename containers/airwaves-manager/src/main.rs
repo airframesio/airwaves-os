@@ -10,6 +10,7 @@ use tracing_subscriber::{layer::SubscriberExt, util::SubscriberInitExt};
 
 mod adapters;
 mod airframes;
+mod airspy_probe;
 mod link;
 mod location;
 mod auto_update;

@@ -53,9 +53,11 @@ Known SDR models (USB ids, identifying strings, sample rates, usable capture
 width, tuning range, USB traffic) are in `containers/airwaves-manager/data/sdr-models.json`,
 read by `src/sdr_models.rs` and served at `GET /api/v1/hardware/sdr/models`.
 Every SDR in the lists carries its `model`; xng radios carry `capture`
-(`usable_mhz` = 80% of the planned rate). An Airspy is a Mini (6 MS/s) unless
-the user picks Airspy R2 for it (`PUT /hardware/sdr/{id}/model`, kept by serial
-in `hardware.sdr_models`) or its name says Airspy R2: USB can't tell them apart. Anything that packs channels onto radios uses it; the
+(`usable_mhz` = 80% of the planned rate). USB can't tell an Airspy R2 from a Mini, so
+`src/airspy_probe.rs` asks each Airspy for its sample rates (vendor request 25,
+works while xng streams; R2 10/2.5 MS/s, Mini 6/3). A user pick
+(`PUT /hardware/sdr/{id}/model`, kept by serial in `hardware.sdr_models`) wins;
+with no answer an Airspy is a Mini unless its name says Airspy R2. Anything that packs channels onto radios uses it; the
 control app's `lib/sdrCapabilities.ts` only holds the per-type fallbacks.
 
 ## Conventions
