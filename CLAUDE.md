@@ -49,6 +49,14 @@ Rust project with hexagonal architecture:
 
 24 endpoints total. Config stored at `/etc/airwaves/config.json`. Catalog at `/etc/airwaves/catalog.json`.
 
+Known SDR models (USB ids, identifying strings, sample rates, usable capture
+width, tuning range, USB traffic) are in `containers/airwaves-manager/data/sdr-models.json`,
+read by `src/sdr_models.rs` and served at `GET /api/v1/hardware/sdr/models`.
+Every SDR in the lists carries its `model`; xng radios carry `capture`
+(`usable_mhz` = 80% of the planned rate). An Airspy is a Mini (6 MS/s) unless
+its name says Airspy R2. Anything that packs channels onto radios uses it; the
+control app's `lib/sdrCapabilities.ts` only holds the per-type fallbacks.
+
 ## Conventions
 
 - **Naming**: `airwaves` prefix everywhere. Config: `/etc/airwaves/`. Containers: `airwaves-*`.

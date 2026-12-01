@@ -50,9 +50,19 @@ pub struct Usage {
 
 #[derive(Debug, Serialize, Clone)]
 pub struct Current {
+    /// The first (or only) mode.
     pub mode: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub gain: Option<f64>,
+    pub channels: Vec<String>,
+    /// More modes sharing the radio (`XNG_MODES` `acars+vdl2`).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub extra: Vec<ExtraMode>,
+}
+
+#[derive(Debug, Serialize, Clone)]
+pub struct ExtraMode {
+    pub mode: String,
     pub channels: Vec<String>,
 }
 
@@ -73,12 +83,39 @@ pub struct Radio {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub usb_port: Option<String>,
     pub modes: Vec<&'static str>,
+    /// What the radio's model can capture at once (SDR catalog).
+    pub capture: Capture,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub suggested_mode: Option<&'static str>,
     /// What xng runs on it now (from the saved settings), when xng has it.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub current: Option<Current>,
     pub usage: Usage,
+}
+
+/// A radio's model and capture width, from `sdr_models`.
+#[derive(Debug, Serialize, Clone, PartialEq)]
+pub struct Capture {
+    pub model: String,
+    pub model_name: String,
+    pub max_rate_msps: f64,
+    /// Widest spread of channels one capture holds (MHz).
+    pub usable_mhz: f64,
+    /// USB traffic at the max rate (MB/s).
+    pub usb_mbps: f64,
+}
+
+impl Capture {
+    pub fn of(d: &SdrDevice) -> Self {
+        let m = crate::sdr_models::for_device(d);
+        Capture {
+            model: m.id.clone(),
+            model_name: m.name.clone(),
+            max_rate_msps: m.max_rate_msps,
+            usable_mhz: (m.usable_mhz() * 1000.0).round() / 1000.0,
+            usb_mbps: (m.usb_mbps(m.max_rate_msps) * 10.0).round() / 10.0,
+        }
+    }
 }
 
 #[derive(Debug, Serialize)]
@@ -89,6 +126,43 @@ pub struct RadiosResponse {
     /// Minutes the manager has been counting messages; idle detection
     /// needs an hour.
     pub counting_minutes: i64,
+    /// What the host can take, for planning several modes per radio.
+    pub host: Host,
+    /// The xng image can run several modes on one radio.
+    pub shared_radios: bool,
+}
+
+/// The host's resources, as the setup sizes decoding against them.
+#[derive(Debug, Serialize, Clone, PartialEq)]
+pub struct Host {
+    pub cpus: usize,
+    pub memory_mb: u64,
+    /// The kernel's usbfs buffer limit (MB, 0 = none). 16 MB, the default,
+    /// runs out with several SDRs streaming.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub usbfs_memory_mb: Option<u32>,
+}
+
+impl Host {
+    pub fn read() -> Self {
+        let memory_mb = std::fs::read_to_string("/proc/meminfo")
+            .ok()
+            .and_then(|m| {
+                m.lines()
+                    .find(|l| l.starts_with("MemTotal:"))
+                    .and_then(|l| l.split_whitespace().nth(1))
+                    .and_then(|kb| kb.parse::<u64>().ok())
+            })
+            .map(|kb| kb / 1024)
+            .unwrap_or(0);
+        Host {
+            cpus: std::thread::available_parallelism()
+                .map(|n| n.get())
+                .unwrap_or(1),
+            memory_mb,
+            usbfs_memory_mb: crate::sdr::usbfs_memory_mb(),
+        }
+    }
 }
 
 fn usb_label(id: &str) -> Option<String> {
@@ -222,12 +296,29 @@ fn current_settings(config: &AirwavesConfig) -> HashMap<String, Current> {
             None => (value, None),
         };
         let key = key.trim().to_string();
+        let mut modes = mode.split('+').map(|m| m.trim().to_ascii_lowercase());
+        let first = modes.next().unwrap_or_default();
+        let extra = modes
+            .filter(|m| !m.is_empty())
+            .map(|m| ExtraMode {
+                channels: lists
+                    .get(&format!("{key}+{m}"))
+                    .cloned()
+                    .unwrap_or_default(),
+                mode: m,
+            })
+            .collect();
         out.insert(
             key.clone(),
             Current {
-                mode: mode.trim().to_ascii_lowercase(),
+                channels: lists
+                    .get(&format!("{key}+{first}"))
+                    .or_else(|| lists.get(&key))
+                    .cloned()
+                    .unwrap_or_default(),
+                mode: first,
                 gain,
-                channels: lists.get(&key).cloned().unwrap_or_default(),
+                extra,
             },
         );
     }
@@ -284,6 +375,7 @@ pub async fn list(state: &AppState) -> Result<RadiosResponse, AppError> {
                         mode: suggested.unwrap_or("off").to_string(),
                         gain: None,
                         channels: Vec::new(),
+                        extra: Vec::new(),
                     })
                 });
             Radio {
@@ -297,6 +389,7 @@ pub async fn list(state: &AppState) -> Result<RadiosResponse, AppError> {
                 usb: usb_label(&d.id),
                 usb_port: d.usb_port.clone(),
                 modes,
+                capture: Capture::of(d),
                 suggested_mode: suggested,
                 current,
                 usage,
@@ -307,6 +400,11 @@ pub async fn list(state: &AppState) -> Result<RadiosResponse, AppError> {
         radios,
         installed,
         counting_minutes,
+        host: Host::read(),
+        shared_radios: catalog
+            .iter()
+            .find(|a| a.id == crate::xng::APP_ID)
+            .is_none_or(|a| crate::xng::image_shares_radios(&a.image)),
     })
 }
 
@@ -472,6 +570,7 @@ mod tests {
             configured_name: None,
             configured_serial: None,
             usb_port: None,
+            model: None,
         }
     }
 

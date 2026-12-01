@@ -8,7 +8,7 @@ const KNOWN_SDR_DEVICES: &[(u16, u16, &str, &str)] = &[
     (0x0bda, 0x2838, "RTL-SDR", "rtl_sdr"),
     (0x0bda, 0x2832, "RTL2832U", "rtl_sdr"),
     // Airspy
-    (0x1d50, 0x60a1, "Airspy R2/Mini", "airspy"),
+    (0x1d50, 0x60a1, "Airspy", "airspy"),
     (0x03eb, 0x800c, "Airspy HF+", "airspy_hf"),
     // HackRF
     (0x1d50, 0x6089, "HackRF One", "hackrf"),
@@ -51,6 +51,7 @@ impl HardwareAdapter {
                 configured_name: None,
                 configured_serial: None,
                 usb_port: Some("1-1.1".to_string()),
+                model: None,
             },
             SdrDevice {
                 id: "0bda:2838-00000102-bus001-dev005".to_string(),
@@ -64,6 +65,7 @@ impl HardwareAdapter {
                 configured_name: None,
                 configured_serial: None,
                 usb_port: Some("1-1.2".to_string()),
+                model: None,
             },
             SdrDevice {
                 id: "1d50:60a1-AIRSPY-MINI-bus002-dev003".to_string(),
@@ -77,6 +79,7 @@ impl HardwareAdapter {
                 configured_name: None,
                 configured_serial: None,
                 usb_port: Some("2-1".to_string()),
+                model: None,
             },
         ]
     }
@@ -223,9 +226,18 @@ impl HardwarePort for HardwareAdapter {
                         usb.address
                     );
 
+                    let product = usb.product_name.clone().unwrap_or_else(|| name.to_string());
+                    let model = crate::sdr_models::identify(
+                        usb.vendor_id,
+                        usb.product_id,
+                        usb.vendor_name.as_deref(),
+                        &[product.as_str()],
+                        usb.serial.as_deref(),
+                        &sdr_type,
+                    );
                     SdrDevice {
                         id,
-                        name: usb.product_name.clone().unwrap_or_else(|| name.to_string()),
+                        name: product,
                         device_type: sdr_type,
                         vendor_id: usb.vendor_id,
                         product_id: usb.product_id,
@@ -235,6 +247,7 @@ impl HardwarePort for HardwareAdapter {
                         configured_name: None,
                         configured_serial: None,
                         usb_port: usb.port.clone(),
+                        model: Some(model.id.clone()),
                     }
                 })
             })

@@ -7,6 +7,7 @@ WORKDIR /build
 FROM chef AS planner
 COPY Cargo.toml Cargo.lock ./
 COPY src/ src/
+COPY data/ data/
 RUN cargo chef prepare --recipe-path recipe.json
 
 # Stage 3: Build dependencies (cached across code changes)
@@ -18,6 +19,7 @@ RUN cargo chef cook --release --recipe-path recipe.json
 FROM deps AS builder
 COPY Cargo.toml Cargo.lock ./
 COPY src/ src/
+COPY data/ data/
 RUN cargo build --release
 
 # Stage 5: Runtime image

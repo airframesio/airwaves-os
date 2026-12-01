@@ -1,0 +1,211 @@
+{
+  "version": 1,
+  "about": "Known SDR models for Airwaves OS. A radio matches the first model whose usb ids match and whose match strings (when given) appear in its USB manufacturer, product or serial string (case-insensitive). Otherwise it takes its driver's fallback. max_rate_msps is the highest rate Airwaves plans the radio at; usable MHz is 80% of it (the part of a capture clear of the anti-alias roll-off, as xng uses). rates_msps lists the only rates a radio can run; rate_range_msps gives the span of the others. bytes_per_sample is USB traffic per complex sample in the radio's native format.",
+  "models": [
+    {
+      "id": "rtl-sdr-blog-v4",
+      "name": "RTL-SDR Blog V4",
+      "driver": "rtl_sdr",
+      "usb": [["0bda", "2838"]],
+      "match": { "product": ["Blog V4"] },
+      "rate_range_msps": [[0.225, 0.3], [0.9, 3.2]],
+      "max_rate_msps": 2.4,
+      "tuning_mhz": [[0.5, 1766]],
+      "bytes_per_sample": 2,
+      "notes": "R828D tuner with a built-in HF upconverter: HF and MF without direct sampling."
+    },
+    {
+      "id": "rtl-sdr-blog-v3",
+      "name": "RTL-SDR Blog V3",
+      "driver": "rtl_sdr",
+      "usb": [["0bda", "2838"]],
+      "match": { "manufacturer": ["RTLSDRBlog"], "product": ["Blog V3"] },
+      "rate_range_msps": [[0.225, 0.3], [0.9, 3.2]],
+      "max_rate_msps": 2.4,
+      "tuning_mhz": [[0.5, 1766]],
+      "bytes_per_sample": 2,
+      "notes": "R820T2 tuner; below 24 MHz only in direct sampling mode."
+    },
+    {
+      "id": "nooelec-nesdr-smart",
+      "name": "Nooelec NESDR SMArt",
+      "driver": "rtl_sdr",
+      "usb": [["0bda", "2838"]],
+      "match": { "manufacturer": ["NooElec", "Nooelec"], "product": ["SMArt"] },
+      "rate_range_msps": [[0.225, 0.3], [0.9, 3.2]],
+      "max_rate_msps": 2.4,
+      "tuning_mhz": [[24, 1766]],
+      "bytes_per_sample": 2
+    },
+    {
+      "id": "nooelec-nesdr",
+      "name": "Nooelec NESDR",
+      "driver": "rtl_sdr",
+      "usb": [["0bda", "2838"]],
+      "match": { "manufacturer": ["NooElec", "Nooelec"] },
+      "rate_range_msps": [[0.225, 0.3], [0.9, 3.2]],
+      "max_rate_msps": 2.4,
+      "tuning_mhz": [[24, 1766]],
+      "bytes_per_sample": 2
+    },
+    {
+      "id": "flightaware-prostick",
+      "name": "FlightAware Pro Stick",
+      "driver": "rtl_sdr",
+      "usb": [["0bda", "2838"]],
+      "match": { "product": ["ProStick", "Pro Stick"] },
+      "rate_range_msps": [[0.225, 0.3], [0.9, 3.2]],
+      "max_rate_msps": 2.4,
+      "tuning_mhz": [[24, 1766]],
+      "bytes_per_sample": 2,
+      "notes": "Built-in 1090 MHz LNA (Pro Stick Plus also a 1090 MHz filter): best kept on ADS-B."
+    },
+    {
+      "id": "rtl-sdr",
+      "name": "RTL-SDR",
+      "driver": "rtl_sdr",
+      "usb": [["0bda", "2838"], ["0bda", "2832"]],
+      "rate_range_msps": [[0.225, 0.3], [0.9, 3.2]],
+      "max_rate_msps": 2.4,
+      "tuning_mhz": [[24, 1766]],
+      "bytes_per_sample": 2,
+      "notes": "Any RTL2832U dongle. Advertises up to 3.2 MS/s but drops samples above 2.4 on most hosts and hubs."
+    },
+    {
+      "id": "airspy-r2",
+      "name": "Airspy R2",
+      "driver": "airspy",
+      "usb": [["1d50", "60a1"]],
+      "match": { "product": ["Airspy R2", "AirspyR2"] },
+      "rates_msps": [2.5, 10],
+      "max_rate_msps": 10,
+      "tuning_mhz": [[24, 1800]],
+      "bytes_per_sample": 3,
+      "notes": "Shares its USB id with the Mini and reports the same strings, so it is only told apart when its name on the Radios page says Airspy R2."
+    },
+    {
+      "id": "airspy-mini",
+      "name": "Airspy Mini",
+      "driver": "airspy",
+      "usb": [["1d50", "60a1"]],
+      "rates_msps": [3, 6],
+      "max_rate_msps": 6,
+      "tuning_mhz": [[24, 1700]],
+      "bytes_per_sample": 3,
+      "notes": "Also the fallback for an Airspy that can't be told apart: 10 MS/s fails to open on a Mini."
+    },
+    {
+      "id": "airspy-hf-plus",
+      "name": "Airspy HF+ Discovery",
+      "driver": "airspy_hf",
+      "usb": [["03eb", "800c"]],
+      "rates_msps": [0.192, 0.256, 0.384, 0.456, 0.768, 0.912],
+      "max_rate_msps": 0.768,
+      "tuning_mhz": [[0.0005, 31], [60, 260]],
+      "bytes_per_sample": 4
+    },
+    {
+      "id": "hackrf-one",
+      "name": "HackRF One",
+      "driver": "hack_rf",
+      "usb": [["1d50", "6089"]],
+      "rate_range_msps": [[2, 20]],
+      "max_rate_msps": 20,
+      "tuning_mhz": [[1, 6000]],
+      "bytes_per_sample": 2,
+      "notes": "20 MS/s is 40 MB/s, a whole USB 2.0 controller."
+    },
+    {
+      "id": "sdrplay-rsp1",
+      "name": "SDRplay RSP1",
+      "driver": "sdr_play",
+      "usb": [["1df7", "2500"]],
+      "rate_range_msps": [[2, 10]],
+      "max_rate_msps": 8,
+      "tuning_mhz": [[0.01, 2000]],
+      "bytes_per_sample": 4
+    },
+    {
+      "id": "sdrplay-rsp1a",
+      "name": "SDRplay RSP1A",
+      "driver": "sdr_play",
+      "usb": [["1df7", "3000"]],
+      "rate_range_msps": [[2, 10]],
+      "max_rate_msps": 10,
+      "tuning_mhz": [[0.001, 2000]],
+      "bytes_per_sample": 4
+    },
+    {
+      "id": "sdrplay-rsp2",
+      "name": "SDRplay RSP2",
+      "driver": "sdr_play",
+      "usb": [["1df7", "3010"]],
+      "rate_range_msps": [[2, 10]],
+      "max_rate_msps": 10,
+      "tuning_mhz": [[0.001, 2000]],
+      "bytes_per_sample": 4
+    },
+    {
+      "id": "sdrplay-rspduo",
+      "name": "SDRplay RSPduo",
+      "driver": "sdr_play",
+      "usb": [["1df7", "3020"]],
+      "rate_range_msps": [[2, 10]],
+      "max_rate_msps": 10,
+      "tuning_mhz": [[0.001, 2000]],
+      "bytes_per_sample": 4,
+      "notes": "Two tuners; at 2 MS/s each when both run."
+    },
+    {
+      "id": "sdrplay-rspdx",
+      "name": "SDRplay RSPdx",
+      "driver": "sdr_play",
+      "usb": [["1df7", "3030"], ["1df7", "3060"]],
+      "rate_range_msps": [[2, 10]],
+      "max_rate_msps": 10,
+      "tuning_mhz": [[0.001, 2000]],
+      "bytes_per_sample": 4
+    },
+    {
+      "id": "sdrplay-rsp1b",
+      "name": "SDRplay RSP1B",
+      "driver": "sdr_play",
+      "usb": [["1df7", "3050"]],
+      "rate_range_msps": [[2, 10]],
+      "max_rate_msps": 10,
+      "tuning_mhz": [[0.001, 2000]],
+      "bytes_per_sample": 4
+    },
+    {
+      "id": "funcube-pro",
+      "name": "FUNcube Dongle Pro",
+      "driver": "funcube_dongle",
+      "usb": [["04d8", "fb31"]],
+      "rates_msps": [0.096],
+      "max_rate_msps": 0.096,
+      "tuning_mhz": [[64, 1700]],
+      "bytes_per_sample": 4,
+      "notes": "Sound card interface; xng has no driver for it."
+    },
+    {
+      "id": "funcube-pro-plus",
+      "name": "FUNcube Dongle Pro+",
+      "driver": "funcube_dongle",
+      "usb": [["04d8", "fb56"]],
+      "rates_msps": [0.192],
+      "max_rate_msps": 0.192,
+      "tuning_mhz": [[0.15, 260], [410, 2050]],
+      "bytes_per_sample": 4,
+      "notes": "Sound card interface; xng has no driver for it."
+    }
+  ],
+  "fallbacks": {
+    "rtl_sdr": "rtl-sdr",
+    "airspy": "airspy-mini",
+    "airspy_hf": "airspy-hf-plus",
+    "hack_rf": "hackrf-one",
+    "sdr_play": "sdrplay-rsp1a",
+    "funcube_dongle": "funcube-pro",
+    "unknown": "rtl-sdr"
+  }
+}

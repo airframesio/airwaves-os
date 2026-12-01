@@ -25,6 +25,7 @@ mod remote;
 mod ports;
 mod profiling;
 mod sdr;
+mod sdr_models;
 mod sdr_serials;
 mod xng;
 mod xng_live;
@@ -84,6 +85,7 @@ fn api_router(state: AppState) -> Router {
         .route("/api/v1/hardware/devices", axum::routing::get(handlers::hardware::list_devices))
         .route("/api/v1/hardware/sdr", axum::routing::get(handlers::hardware::list_sdr))
         .route("/api/v1/hardware/sdr/serials", axum::routing::post(sdr_serials::write_serials))
+        .route("/api/v1/hardware/sdr/models", axum::routing::get(sdr_models::list_models))
         .route("/api/v1/hardware/sdr/{id}", axum::routing::put(handlers::hardware::update_sdr))
         // Network endpoints
         .route("/api/v1/network/interfaces", axum::routing::get(handlers::network::list_interfaces))
@@ -230,6 +232,8 @@ async fn main() -> anyhow::Result<()> {
     remote::spawn(state.clone());
     // Opt-in hardware profiling: does nothing until the owner turns it on.
     profiling::spawn(state.clone());
+    // Several SDRs need more usbfs buffer memory than the kernel default.
+    sdr::raise_usbfs_limit();
 
     // Spawn message forwarding service
     forwarding::spawn_forwarding_service(
