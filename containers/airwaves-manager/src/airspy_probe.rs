@@ -126,10 +126,7 @@ fn read_rates(path: &str) -> std::io::Result<Vec<u32>> {
     }
     let mut list = vec![0u8; n * 4];
     let got = control_in(&f, n as u16, &mut list)?;
-    Ok(list[..got - got % 4]
-        .chunks_exact(4)
-        .map(|c| u32::from_le_bytes([c[0], c[1], c[2], c[3]]))
-        .collect())
+    Ok(list[..got].as_chunks::<4>().0.iter().map(|c| u32::from_le_bytes(*c)).collect())
 }
 
 #[cfg(test)]
