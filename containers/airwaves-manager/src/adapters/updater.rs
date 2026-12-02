@@ -322,10 +322,13 @@ impl UpdaterAdapter {
                 c
             }
         };
-        let installed: Vec<serde_json::Value> = std::fs::read_to_string(INSTALLED_CATALOG)
+        // An unreadable installed catalog would list every app as new: skip.
+        let Some(installed) = std::fs::read_to_string(INSTALLED_CATALOG)
             .ok()
-            .and_then(|c| serde_json::from_str(&c).ok())
-            .unwrap_or_default();
+            .and_then(|c| serde_json::from_str::<Vec<serde_json::Value>>(&c).ok())
+        else {
+            return Vec::new();
+        };
         Self::diff_catalog(&installed, &target, &Self::installed_app_ids())
     }
 
