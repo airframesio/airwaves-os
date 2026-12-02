@@ -155,7 +155,7 @@
           "true"
         ],
         "required": false,
-        "help": "Each sonde in the air as an APRS object, plus a station beacon. Needs an amateur radio callsign."
+        "help": "Each sonde in the air as an APRS object, plus a station beacon. Needs an amateur radio callsign and xng 0.35 or newer."
       },
       {
         "key": "XNG_APRS_CALLSIGN",

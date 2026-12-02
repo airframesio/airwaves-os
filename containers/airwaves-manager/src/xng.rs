@@ -261,6 +261,8 @@ pub fn image_has_sonde_outputs(image: &str) -> bool {
 /// True when the image's version tag is at least `v`. Images without a
 /// version tag (`latest`, digests) are assumed to be.
 fn image_at_least(image: &str, v: (u32, u32, u32)) -> bool {
+    // The version is in the tag, not in a digest after '@'.
+    let image = image.split_once('@').map_or(image, |(name, _)| name);
     let tag = image.rsplit_once(':').map(|(_, t)| t).unwrap_or("");
     let nums: Vec<u32> = tag
         .trim_start_matches('v')
@@ -689,11 +691,14 @@ pub fn sonde_outputs(
             .map(|c| c.to_ascii_uppercase())
             .or_else(|| callsign.clone())
             .unwrap_or_default();
-        let base = call.split('-').next().unwrap_or("");
+        // APRS-IS takes CALL or CALL-SSID, the SSID one or two letters or digits.
+        let (base, ssid) = call.split_once('-').unwrap_or((&call, "A"));
         let looks_amateur = (3..=6).contains(&base.len())
             && base.chars().all(|c| c.is_ascii_alphanumeric())
             && base.chars().any(|c| c.is_ascii_digit())
-            && base != "N0CALL";
+            && (1..=2).contains(&ssid.len())
+            && ssid.chars().all(|c| c.is_ascii_alphanumeric())
+            && !matches!(base, "N0CALL" | "NOCALL" | "MYCALL");
         if !looks_amateur {
             return Err(format!(
                 "APRS needs an amateur radio callsign, for example KE7ABC-11 (got \"{call}\")."
@@ -1963,6 +1968,12 @@ mod tests {
         assert_eq!(s.aprs.as_ref().unwrap().callsign, "KE7ABC-11");
         env.insert(APRS_CALLSIGN_KEY.into(), "MYSTATION".into());
         assert!(sonde_outputs(&env, None).is_err(), "APRS needs an amateur callsign");
+        for bad in ["KE7ABC-123", "KE7ABC-", "KE7ABC-1/"] {
+            env.insert(APRS_CALLSIGN_KEY.into(), bad.into());
+            assert!(sonde_outputs(&env, None).is_err(), "bad SSID {bad}");
+        }
+        env.insert(APRS_CALLSIGN_KEY.into(), "KE7ABC".into());
+        assert_eq!(sonde_outputs(&env, None).unwrap().aprs.unwrap().callsign, "KE7ABC");
         env.remove(APRS_CALLSIGN_KEY);
         env.insert(APRS_KEY.into(), "false".into());
         let s = sonde_outputs(&env, Some([47.6, -122.3, 120.0])).unwrap();
@@ -1976,5 +1987,9 @@ mod tests {
         assert_eq!(so["position"].as_array().unwrap().len(), 3);
         assert!(image_has_sonde_outputs("ghcr.io/airframesio/xng:0.35.0"));
         assert!(!image_has_sonde_outputs("ghcr.io/airframesio/xng:0.34.3"));
+        let digest = "@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+        assert!(!image_has_sonde_outputs(&format!("ghcr.io/airframesio/xng:0.34.3{digest}")));
+        assert!(image_has_sonde_outputs(&format!("ghcr.io/airframesio/xng:0.35.0{digest}")));
+        assert!(image_has_sonde_outputs(&format!("ghcr.io/airframesio/xng{digest}")));
     }
 }
