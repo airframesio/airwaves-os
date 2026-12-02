@@ -4,7 +4,6 @@ use std::sync::{Arc, Mutex};
 
 use axum::Router;
 use tokio::sync::broadcast;
-use tower_http::cors::CorsLayer;
 use tower_http::trace::TraceLayer;
 use tracing_subscriber::{layer::SubscriberExt, util::SubscriberInitExt};
 
@@ -23,6 +22,7 @@ mod handlers;
 mod message_stats;
 mod netinstall;
 mod remote;
+mod same_origin;
 mod ports;
 mod profiling;
 mod sdr;
@@ -188,7 +188,9 @@ fn api_router(state: AppState) -> Router {
         .layer(axum::extract::DefaultBodyLimit::max(1024 * 1024)) // 1MB max request body
         // Relayed requests stop here once remote control is off.
         .layer(axum::middleware::from_fn(remote::guard))
-        .layer(CorsLayer::permissive())
+        // Same origin only: the control app is served from this address, and
+        // no CORS headers means other sites can't read the answers.
+        .layer(axum::middleware::from_fn(same_origin::guard))
         .layer(TraceLayer::new_for_http())
         .with_state(state)
 }
