@@ -30,6 +30,7 @@ mod sdr_diagnostics;
 mod sdr_models;
 mod sdr_serials;
 mod signal_check;
+mod sonde_scan;
 mod usb_buses;
 mod xng;
 mod xng_live;
@@ -94,6 +95,7 @@ fn api_router(state: AppState) -> Router {
         .route("/api/v1/hardware/sdr/{id}/signal-check", axum::routing::post(signal_check::run_check))
         .route("/api/v1/hardware/usb/buses", axum::routing::get(usb_buses::get_buses))
         .route("/api/v1/hardware/sdr/diagnostics", axum::routing::get(sdr_diagnostics::get_diagnostics))
+        .route("/api/v1/hardware/sdr/sonde-scan", axum::routing::get(sonde_scan::get_sonde_scan))
         .route("/api/v1/hardware/sdr/{id}", axum::routing::put(handlers::hardware::update_sdr))
         .route("/api/v1/hardware/sdr/{id}/model", axum::routing::put(handlers::hardware::set_sdr_model))
         // Network endpoints

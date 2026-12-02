@@ -53,6 +53,12 @@ pub const AIRBAND_CHANNELS_KEY: &str = "XNG_AIRBAND_CHANNELS";
 pub const ATC_FEED_KEY: &str = "XNG_ATC_FEED";
 pub const ATC_NAME_KEY: &str = "XNG_ATC_STATION_NAME";
 pub const TRANSCRIBE_KEY: &str = "XNG_TRANSCRIBE";
+/// Sonde radios scan 400-406 MHz for sondes (`true`, the default) or only
+/// decode their listed channels (`false`).
+pub const SONDE_SCAN_KEY: &str = "XNG_SONDE_SCAN";
+/// Sonde frequencies or ranges (MHz) the scanner never decodes, comma
+/// separated: `403.500, 401.100-401.200`.
+pub const SONDE_LOCKOUT_KEY: &str = "XNG_SONDE_LOCKOUT";
 /// Amateur callsign or station name for radiosonde uploads.
 pub const SONDE_CALLSIGN_KEY: &str = "XNG_SONDE_CALLSIGN";
 /// Upload radiosondes to SondeHub (`true`/`false`, default off).
@@ -130,6 +136,15 @@ pub struct Session {
     /// Widest spread of airband channels this radio hears at once, in MHz
     /// ([`airband_span_mhz`]); 0 means [`AIRBAND_MAX_SPAN_MHZ`].
     pub airband_span_mhz: f64,
+    /// Sonde sessions: scanner settings that differ from xng's defaults.
+    pub sonde: Option<SondeScan>,
+}
+
+/// Sonde band scanning settings for a sonde session (`[session.sonde]`).
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct SondeScan {
+    pub scan: bool,
+    pub lockout: Vec<String>,
 }
 
 /// Frequency range (MHz) a radio type can tune, roughly; used to offer only
@@ -246,6 +261,45 @@ pub const WIDE_AIRBAND_XNG: (u32, u32, u32) = (0, 31, 0);
 /// True when the xng image hears each airband radio's full width.
 pub fn image_hears_wide_airband(image: &str) -> bool {
     image_at_least(image, WIDE_AIRBAND_XNG)
+}
+
+/// First xng that scans the sonde band and reads `[session.sonde]`. Older
+/// images refuse a station file that has the table, so it is only written
+/// for these (they scan by default either way).
+pub const SONDE_SCAN_XNG: (u32, u32, u32) = (0, 35, 0);
+
+/// True when the xng image takes `[session.sonde]`.
+pub fn image_scans_sondes(image: &str) -> bool {
+    image_at_least(image, SONDE_SCAN_XNG)
+}
+
+/// Parse `XNG_SONDE_LOCKOUT`: MHz frequencies or `lo-hi` ranges, separated
+/// by commas, spaces or semicolons; returned as xng writes them.
+pub fn parse_sonde_lockout(raw: &str) -> Result<Vec<String>, String> {
+    let mut out = Vec::new();
+    for item in raw
+        .split([',', ';', '\n'])
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        let item = item.replace(' ', "");
+        let ok = |t: &str| {
+            t.parse::<f64>()
+                .ok()
+                .filter(|f| (390.0..=420.0).contains(f))
+        };
+        let valid = match item.split_once('-') {
+            Some((a, b)) => matches!((ok(a), ok(b)), (Some(a), Some(b)) if a <= b),
+            None => ok(&item).is_some(),
+        };
+        if !valid {
+            return Err(format!(
+                "XNG_SONDE_LOCKOUT: '{item}' is not a frequency or range in MHz (for example 403.500 or 401.100-401.200)"
+            ));
+        }
+        out.push(item);
+    }
+    Ok(out)
 }
 
 /// First xng release with `[outputs.sonde]` (flight history, SondeHub and
@@ -505,6 +559,7 @@ pub fn sessions_with_channels<'a>(
                 airband_channels: Vec::new(),
                 key: key.clone(),
                 airband_span_mhz: if mode == "airband" { airband_span_mhz(d) } else { 0.0 },
+                sonde: None,
             });
         }
         if radio_sessions.len() > 1 {
@@ -737,6 +792,16 @@ struct SessionFile<'a> {
     receiver_pos: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     airband: Option<SessionAirbandFile>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    sonde: Option<SessionSondeFile>,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "kebab-case")]
+struct SessionSondeFile {
+    scan: bool,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    lockout: Vec<String>,
 }
 
 /// Airband settings for the station file.
@@ -1173,6 +1238,10 @@ pub fn render_station_with(
                         })
                         .collect(),
                 }),
+                sonde: s.sonde.as_ref().filter(|_| s.mode == "sonde").map(|o| SessionSondeFile {
+                    scan: o.scan,
+                    lockout: o.lockout.clone(),
+                }),
             })
             .collect(),
     };
@@ -1357,6 +1426,27 @@ pub async fn prepare(
         airband.atc_precision_m = crate::location::atc_precision_m(config);
     }
 
+    // Sonde scanning: only settings that differ from xng's defaults are
+    // written, and only for images that read them.
+    if sessions.iter().any(|s| s.mode == "sonde") {
+        let lockout =
+            parse_sonde_lockout(env.get(SONDE_LOCKOUT_KEY).map(String::as_str).unwrap_or(""))
+                .map_err(AppError::BadRequest)?;
+        let scan = flag(SONDE_SCAN_KEY, true);
+        if !scan || !lockout.is_empty() {
+            if image_scans_sondes(&app.image) {
+                for s in sessions.iter_mut().filter(|s| s.mode == "sonde") {
+                    s.sonde = Some(SondeScan {
+                        scan,
+                        lockout: lockout.clone(),
+                    });
+                }
+            } else {
+                tracing::info!("xng sonde: this xng image has no band scanning settings; update xng to use them");
+            }
+        }
+    }
+
     crate::sdr::raise_usbfs_limit();
     // Radiosonde history and uploads, for xng releases that take them.
     let sonde = if sessions.iter().any(|s| s.mode == "sonde") && image_has_sonde_outputs(&app.image) {
@@ -1397,6 +1487,63 @@ pub async fn prepare(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn sonde_scan_settings_go_in_the_station_file() {
+        let mut s = vec![
+            Session {
+                sdr: "driver=airspy,serial=A".into(),
+                mode: "sonde".into(),
+                ..Default::default()
+            },
+            Session {
+                sdr: "driver=rtlsdr,serial=B".into(),
+                mode: "acars".into(),
+                ..Default::default()
+            },
+        ];
+        // Defaults write nothing, so older xng images keep reading the file.
+        let plain = render_station("XX", true, None, &s, &Airband::default());
+        assert!(!plain.contains("[session.sonde]"), "{plain}");
+        s[0].sonde = Some(SondeScan {
+            scan: true,
+            lockout: vec!["403.500".into(), "401.100-401.200".into()],
+        });
+        s[1].sonde = Some(SondeScan {
+            scan: false,
+            lockout: Vec::new(),
+        });
+        let v: toml::Value =
+            toml::from_str(&render_station("XX", true, None, &s, &Airband::default())).unwrap();
+        let sonde = &v["session"][0]["sonde"];
+        assert_eq!(sonde["scan"].as_bool(), Some(true));
+        assert_eq!(sonde["lockout"].as_array().unwrap().len(), 2);
+        assert!(
+            v["session"][1].get("sonde").is_none(),
+            "only sonde sessions carry it"
+        );
+    }
+
+    #[test]
+    fn sonde_lockout_parses_frequencies_and_ranges() {
+        assert_eq!(
+            parse_sonde_lockout(" 403.500, 401.100 - 401.200;405.1 ").unwrap(),
+            vec!["403.500", "401.100-401.200", "405.1"]
+        );
+        assert!(parse_sonde_lockout("").unwrap().is_empty());
+        assert!(
+            parse_sonde_lockout("131.550").is_err(),
+            "outside the sonde band"
+        );
+        assert!(
+            parse_sonde_lockout("402.2-401.0").is_err(),
+            "backwards range"
+        );
+        assert!(parse_sonde_lockout("abc").is_err());
+        assert!(image_scans_sondes("ghcr.io/airframesio/xng:0.35.0"));
+        assert!(!image_scans_sondes("ghcr.io/airframesio/xng:0.34.3"));
+        assert!(image_scans_sondes("ghcr.io/airframesio/xng:latest"));
+    }
 
     fn dev(id: &str, t: SdrType, serial: Option<&str>) -> SdrDevice {
         SdrDevice {

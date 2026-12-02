@@ -34,6 +34,8 @@
       "XNG_ATC_FEED": "true",
       "XNG_ATC_STATION_NAME": "",
       "XNG_TRANSCRIBE": "false",
+      "XNG_SONDE_SCAN": "true",
+      "XNG_SONDE_LOCKOUT": "",
       "XNG_SONDE_CALLSIGN": "",
       "XNG_SONDEHUB": "false",
       "XNG_SONDEHUB_EMAIL": "",
@@ -116,6 +118,26 @@
         ],
         "required": false,
         "help": "On-device transcripts with an ATC-tuned model (137 MB download on first use; amd64 and arm64 only)."
+      },
+      {
+        "key": "XNG_SONDE_SCAN",
+        "label": "Scan for sondes",
+        "kind": "select",
+        "default": "true",
+        "options": [
+          "true",
+          "false"
+        ],
+        "required": false,
+        "help": "For the SDRs set to sonde: watch 400-406 MHz and decode every weather balloon found, without retuning the radio. Off decodes only the channels listed for the radio."
+      },
+      {
+        "key": "XNG_SONDE_LOCKOUT",
+        "label": "Sonde frequencies to skip",
+        "kind": "text",
+        "default": "",
+        "required": false,
+        "help": "Frequencies or ranges in MHz the sonde scan never decodes, comma separated, e.g. 403.500, 401.100-401.200. Use it for local interference."
       },
       {
         "key": "XNG_SONDE_CALLSIGN",
