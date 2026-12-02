@@ -3,6 +3,26 @@
   "_comment": "Plain-language notes for each Airwaves OS release, shown on the control panel's Updates page. Add an entry before pinning a release (scripts/pin-manifest.py checks). Areas: manager (System manager), control (Control panel), catalog (App catalog: app versions), system (host OS files and scripts).",
   "releases": [
     {
+      "version": "1.0.59",
+      "released": "",
+      "title": "ACARS Hub fixes and xng 0.34.2",
+      "summary": "ACARS Hub now receives messages from the decoders it installs, and the catalog moves to xng 0.34.2.",
+      "changes": [
+        {
+          "area": "catalog",
+          "text": "ACARS Hub now receives messages from the ACARS and VDL2 decoders it installs, and acarsdec no longer restarts in a loop."
+        },
+        {
+          "area": "manager",
+          "text": "Existing ACARS Hub installs are repaired automatically when the system manager starts."
+        },
+        {
+          "area": "catalog",
+          "text": "xng 0.34.2."
+        }
+      ]
+    },
+    {
       "version": "1.0.58",
       "released": "2026-12-02",
       "title": "What's new on the Updates page",
