@@ -6,6 +6,7 @@ use crate::error::AppError;
 use crate::ports::UpdatePort;
 
 const UPDATE_DIR: &str = "/etc/airwaves/update";
+const INSTALLED_CATALOG: &str = "/etc/airwaves/catalog.json";
 const VERSIONS_FILE: &str = "/etc/airwaves/.versions.json";
 const RELEASE_FILE_REL: &str = "/etc/airwaves-release";
 const OS_RELEASE_REL: &str = "/etc/os-release";
@@ -40,6 +41,8 @@ pub struct UpdaterAdapter {
     docker: Arc<crate::adapters::DockerAdapter>,
     /// Cached result of the most recent check.
     cache: Mutex<Option<UpdateStatus>>,
+    /// The last target catalog fetched for the "what's new" list, by URL.
+    catalog_cache: Mutex<Option<(String, Vec<serde_json::Value>)>>,
 }
 
 impl UpdaterAdapter {
@@ -54,6 +57,7 @@ impl UpdaterAdapter {
             host,
             docker,
             cache: Mutex::new(None),
+            catalog_cache: Mutex::new(None),
         }
     }
 
@@ -163,6 +167,171 @@ impl UpdaterAdapter {
         }
     }
 
+    /// URL of `notes.json` beside the channel manifests.
+    fn notes_url() -> String {
+        if let Ok(url) = std::env::var("AIRWAVES_NOTES_URL") {
+            return url;
+        }
+        if let Ok(url) = std::env::var("AIRWAVES_MANIFEST_URL") {
+            if let Some((dir, _)) = url.rsplit_once('/') {
+                return format!("{dir}/notes.json");
+            }
+        }
+        let base = std::env::var("AIRWAVES_MANIFEST_BASE")
+            .unwrap_or_else(|_| DEFAULT_MANIFEST_BASE.to_string());
+        format!("{base}/notes.json")
+    }
+
+    async fn fetch_json<T: serde::de::DeserializeOwned>(&self, url: &str) -> Option<T> {
+        let resp = self.http.get(url).send().await.ok()?;
+        if !resp.status().is_success() {
+            return None;
+        }
+        resp.json().await.ok()
+    }
+
+    fn parse_version(v: &str) -> Option<semver::Version> {
+        semver::Version::parse(v.trim().trim_start_matches('v')).ok()
+    }
+
+    /// Notes for the versions after `lowest` (the oldest installed component,
+    /// prerelease kept, so a 1.0.57-dev build still sees the 1.0.57 notes) up
+    /// to `highest` (prerelease dropped), newest first.
+    pub(crate) fn notes_in_range(
+        notes: Vec<ReleaseNote>,
+        lowest: &str,
+        highest: &str,
+    ) -> Vec<ReleaseNote> {
+        let (Some(lo), Some(hi)) = (Self::parse_version(lowest), Self::parse_version(highest))
+        else {
+            return Vec::new();
+        };
+        let hi = semver::Version::new(hi.major, hi.minor, hi.patch);
+        let mut out: Vec<(semver::Version, ReleaseNote)> = notes
+            .into_iter()
+            .filter_map(|n| Self::parse_version(&n.version).map(|v| (v, n)))
+            .filter(|(v, _)| *v > lo && *v <= hi)
+            .collect();
+        out.sort_by(|a, b| b.0.cmp(&a.0));
+        out.dedup_by(|a, b| a.0 == b.0);
+        out.into_iter().map(|(_, n)| n).collect()
+    }
+
+    /// Apps added, removed or changed in version between two catalogs.
+    pub(crate) fn diff_catalog(
+        old: &[serde_json::Value],
+        new: &[serde_json::Value],
+        installed_ids: &[String],
+    ) -> Vec<CatalogChange> {
+        let field = |a: &serde_json::Value, k: &str| -> Option<String> {
+            a.get(k).and_then(|v| v.as_str()).map(String::from)
+        };
+        let by_id = |list: &[serde_json::Value]| -> Vec<(String, serde_json::Value)> {
+            list.iter()
+                .filter_map(|a| field(a, "id").map(|id| (id, a.clone())))
+                .collect()
+        };
+        let old = by_id(old);
+        let new = by_id(new);
+        let is_installed = |id: &str| installed_ids.iter().any(|i| i == id);
+        let mut out = Vec::new();
+        for (id, app) in &new {
+            let name = field(app, "name").unwrap_or_else(|| id.clone());
+            let to = field(app, "version");
+            match old.iter().find(|(oid, _)| oid == id) {
+                None => out.push(CatalogChange {
+                    id: id.clone(),
+                    name,
+                    change: "added".into(),
+                    from: None,
+                    to,
+                    installed: is_installed(id),
+                }),
+                Some((_, prev)) => {
+                    let from = field(prev, "version");
+                    if from != to {
+                        out.push(CatalogChange {
+                            id: id.clone(),
+                            name,
+                            change: "updated".into(),
+                            from,
+                            to,
+                            installed: is_installed(id),
+                        });
+                    }
+                }
+            }
+        }
+        for (id, app) in &old {
+            if !new.iter().any(|(nid, _)| nid == id) {
+                out.push(CatalogChange {
+                    id: id.clone(),
+                    name: field(app, "name").unwrap_or_else(|| id.clone()),
+                    change: "removed".into(),
+                    from: field(app, "version"),
+                    to: None,
+                    installed: is_installed(id),
+                });
+            }
+        }
+        // Installed apps first, then updates, additions, removals.
+        let rank = |c: &CatalogChange| match c.change.as_str() {
+            "updated" => 0,
+            "added" => 1,
+            _ => 2,
+        };
+        out.sort_by(|a, b| {
+            b.installed
+                .cmp(&a.installed)
+                .then(rank(a).cmp(&rank(b)))
+                .then(a.name.to_lowercase().cmp(&b.name.to_lowercase()))
+        });
+        out
+    }
+
+    fn installed_app_ids() -> Vec<String> {
+        let path = std::env::var("AIRWAVES_CONFIG_PATH")
+            .unwrap_or_else(|_| "/etc/airwaves/config.json".to_string());
+        std::fs::read_to_string(path)
+            .ok()
+            .and_then(|c| serde_json::from_str::<serde_json::Value>(&c).ok())
+            .and_then(|v| v.get("apps").and_then(|a| a.as_array()).cloned())
+            .unwrap_or_default()
+            .iter()
+            .filter_map(|a| a.get("id").and_then(|v| v.as_str()).map(String::from))
+            .collect()
+    }
+
+    /// Catalog changes for a pending catalog update. The target catalog is
+    /// fetched once per URL (it is pinned to a tag, so it never changes).
+    async fn catalog_changes(&self, url: &str) -> Vec<CatalogChange> {
+        let cached = self
+            .catalog_cache
+            .lock()
+            .ok()
+            .and_then(|g| g.as_ref().filter(|(u, _)| u == url).map(|(_, c)| c.clone()));
+        let target = match cached {
+            Some(c) => c,
+            None => {
+                let Some(c) = self.fetch_json::<Vec<serde_json::Value>>(url).await else {
+                    return Vec::new();
+                };
+                if let Ok(mut g) = self.catalog_cache.lock() {
+                    *g = Some((url.to_string(), c.clone()));
+                }
+                c
+            }
+        };
+        // An unreadable installed catalog would list every app as new: skip.
+        let Some(installed) = std::fs::read_to_string(INSTALLED_CATALOG)
+            .ok()
+            .and_then(|c| serde_json::from_str::<Vec<serde_json::Value>>(&c).ok())
+        else {
+            return Vec::new();
+        };
+        Self::diff_catalog(&installed, &target, &Self::installed_app_ids())
+    }
+
     fn now() -> String {
         chrono::Utc::now().to_rfc3339()
     }
@@ -261,6 +430,8 @@ impl UpdatePort for UpdaterAdapter {
                     major_upgrade: None,
                     last_checked: Some(Self::now()),
                     error: Some(e.to_string()),
+                    release_notes: vec![],
+                    catalog_changes: vec![],
                 };
                 self.cache_set(&status);
                 return status;
@@ -355,6 +526,52 @@ impl UpdatePort for UpdaterAdapter {
             || major_upgrade.is_some()
             || os_packages_upgradable.unwrap_or(0) > 0;
 
+        // What's new: notes from the oldest installed component up to the
+        // newest version offered, and the apps a catalog update changes.
+        let lowest = [
+            installed.manager.as_str(),
+            installed.control_app.as_str(),
+            installed.os_version.as_str(),
+        ]
+        .into_iter()
+        .filter_map(|v| Self::parse_version(v).map(|p| (p, v)))
+        .min_by(|a, b| a.0.cmp(&b.0))
+        .map(|(_, v)| v.to_string());
+        let newest = std::iter::once(manifest.os_version.as_str())
+            .chain(
+                components
+                    .iter()
+                    .filter(|c| c.kind == "image")
+                    .map(|c| c.available.as_str()),
+            )
+            .filter_map(|v| Self::parse_version(v).map(|p| (p, v)))
+            .max_by(|a, b| a.0.cmp(&b.0))
+            .map(|(_, v)| v.to_string());
+        let release_notes = match (lowest, newest) {
+            (Some(lo), Some(hi)) if update_available => {
+                match self
+                    .fetch_json::<ReleaseNotesFile>(&Self::notes_url())
+                    .await
+                {
+                    Some(f) => Self::notes_in_range(f.releases, &lo, &hi),
+                    None => vec![],
+                }
+            }
+            _ => vec![],
+        };
+        let catalog_changes = match (
+            components
+                .iter()
+                .any(|c| c.name == "catalog" && c.update_available),
+            manifest
+                .components
+                .get("catalog")
+                .and_then(|c| c.url.clone()),
+        ) {
+            (true, Some(url)) => self.catalog_changes(&url).await,
+            _ => vec![],
+        };
+
         let status = UpdateStatus {
             installed,
             available_os_version: Some(manifest.os_version.clone()),
@@ -365,6 +582,8 @@ impl UpdatePort for UpdaterAdapter {
             major_upgrade,
             last_checked: Some(Self::now()),
             error: None,
+            release_notes,
+            catalog_changes,
         };
         self.cache_set(&status);
         status
@@ -377,7 +596,9 @@ impl UpdatePort for UpdaterAdapter {
         let manifest = self.fetch_manifest().await?;
         let comp = |key: &str| manifest.components.get(key);
 
-        let want = |name: &str| components.iter().any(|c| c == name) || components.iter().any(|c| c == "all");
+        let want = |name: &str| {
+            components.iter().any(|c| c == name) || components.iter().any(|c| c == "all")
+        };
 
         let mut request = UpdateRequest {
             requested_at: Self::now(),
@@ -595,7 +816,85 @@ mod tests {
         assert_eq!(m.os_version, "1.1.0");
         assert_eq!(m.components.get("compose").unwrap().version, "4");
         assert_eq!(m.os.major_upgrade.as_ref().unwrap().to, "trixie");
-        assert_eq!(m.components.get("gateway").unwrap().severity, Severity::Required);
+        assert_eq!(
+            m.components.get("gateway").unwrap().severity,
+            Severity::Required
+        );
+    }
+
+    fn note(v: &str) -> ReleaseNote {
+        ReleaseNote {
+            version: v.into(),
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn notes_cover_versions_between_installed_and_target() {
+        let notes = vec![
+            note("1.0.52"),
+            note("1.0.53"),
+            note("1.0.54"),
+            note("1.0.56"),
+            note("1.0.57"),
+        ];
+        let got: Vec<String> = UpdaterAdapter::notes_in_range(notes.clone(), "1.0.53", "1.0.56")
+            .into_iter()
+            .map(|n| n.version)
+            .collect();
+        assert_eq!(got, vec!["1.0.56", "1.0.54"]);
+        // A dev build of 1.0.57 still sees the 1.0.57 notes, and a dev target
+        // counts as its base version.
+        let got: Vec<String> =
+            UpdaterAdapter::notes_in_range(notes.clone(), "1.0.57-dev.150", "1.0.57-dev.160")
+                .into_iter()
+                .map(|n| n.version)
+                .collect();
+        assert_eq!(got, vec!["1.0.57"]);
+        assert!(UpdaterAdapter::notes_in_range(notes, "unknown", "1.0.56").is_empty());
+    }
+
+    #[test]
+    fn catalog_diff_lists_version_changes() {
+        let old: Vec<serde_json::Value> = serde_json::from_str(
+            r#"[{"id":"xng","name":"xng","version":"0.33.0"},{"id":"readsb","name":"readsb","version":"3.14"},{"id":"old","name":"Old","version":"1"}]"#,
+        )
+        .unwrap();
+        let new: Vec<serde_json::Value> = serde_json::from_str(
+            r#"[{"id":"xng","name":"xng","version":"0.34.0"},{"id":"readsb","name":"readsb","version":"3.14"},{"id":"new","name":"New","version":"2"}]"#,
+        )
+        .unwrap();
+        let d = UpdaterAdapter::diff_catalog(&old, &new, &["xng".to_string()]);
+        assert_eq!(d.len(), 3);
+        assert_eq!(d[0].id, "xng");
+        assert!(d[0].installed);
+        assert_eq!(d[0].from.as_deref(), Some("0.33.0"));
+        assert_eq!(d[0].to.as_deref(), Some("0.34.0"));
+        assert_eq!(d[1].change, "added");
+        assert_eq!(d[2].change, "removed");
+    }
+
+    /// notes.json must parse, and each entry's areas must be known ones.
+    #[test]
+    fn published_notes_are_valid() {
+        let f: ReleaseNotesFile =
+            serde_json::from_str(include_str!("../../../../releases/notes.json")).unwrap();
+        assert!(!f.releases.is_empty());
+        for r in &f.releases {
+            assert!(
+                UpdaterAdapter::parse_version(&r.version).is_some(),
+                "{}",
+                r.version
+            );
+            for c in &r.changes {
+                assert!(
+                    ["manager", "control", "catalog", "system"].contains(&c.area.as_str()),
+                    "{}: unknown area {}",
+                    r.version,
+                    c.area
+                );
+            }
+        }
     }
 
     #[test]
@@ -607,7 +906,8 @@ mod tests {
             serde_json::from_str::<HostFile>(missing).is_err(),
             "HostFile without sha256 must be rejected"
         );
-        let ok = r#"{"url": "https://example/v1/x", "dest": "/opt/airwaves/x", "sha256": "deadbeef"}"#;
+        let ok =
+            r#"{"url": "https://example/v1/x", "dest": "/opt/airwaves/x", "sha256": "deadbeef"}"#;
         let hf: HostFile = serde_json::from_str(ok).expect("parse with sha256");
         assert_eq!(hf.sha256, "deadbeef");
     }

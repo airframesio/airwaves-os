@@ -96,6 +96,8 @@ and anything that reaches stable also goes into beta and dev. Keep
 stable <= beta <= dev (`scripts/channels.py check`; `scripts/channels.py sync`
 fixes it; `scripts/pin-manifest.py stable ...` runs the sync). Details and the
 release steps are in [AGENTS.md](AGENTS.md); keep the two files in sync.
+Each release needs a plain-language entry in `releases/notes.json` (Updates
+page "What's new"; `docs/UPDATES.md`, "Release notes").
 
 ## Development
 

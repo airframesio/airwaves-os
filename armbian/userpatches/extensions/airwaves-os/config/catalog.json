@@ -2,11 +2,11 @@
   {
     "id": "xng",
     "name": "xng: Feed Airframes",
-    "version": "0.34.0",
+    "version": "0.34.2",
     "category": "decoder",
     "description": "One decoder for every SDR: ACARS, VDL2, HFDL, ADS-B, AIS, satellite, airband voice and more, fed to Airframes under one station ID.",
     "long_description": "xng decodes VHF ACARS, VDL Mode 2, HFDL, Mode S/ADS-B, UAT, AIS, Inmarsat Aero, Iridium and more in one process. Airwaves gives each free SDR a mode that suits its hardware (HF receivers decode HFDL; RTL-SDRs take ACARS, VDL2, ADS-B and AIS in turn), picks channels from xng's built-in plans and feeds Airframes with one station ID, suffixed per mode (XX-KSEA-ACARS, XX-KSEA-VDL2, ...). The install flow lists your radios, shows which ones other apps use or could give up, and lets you pick a mode, channels and gain for each. Once installed, xng's own web dashboard runs on port 8090: a live map of aircraft, vessels, beacons and satellites, a tabbed table of everything heard, a filterable message stream with the full decode of each message, and a page to listen to airband channels in the browser with live transcripts. Airwaves OS also shows xng's messages on Live messages and its positions on the Map, and its settings live on the Feed Airframes page.",
-    "image": "ghcr.io/airframesio/xng:0.34.0",
+    "image": "ghcr.io/airframesio/xng:0.34.2",
     "icon": null,
     "ports": [
       {
@@ -394,6 +394,23 @@
         "description": "tar1090 map and graphs1090 statistics, served by the container."
       }
     ],
+    "screenshots": [
+      {
+        "src": "/app-screenshots/ultrafeeder/tar1090-map.webp",
+        "caption": "Ultrafeeder's built-in tar1090 map showing live aircraft and their tracks around Sacramento with the aircraft table",
+        "feature": "ultrafeeder-web"
+      },
+      {
+        "src": "/app-screenshots/ultrafeeder/tar1090-aircraft-details.webp",
+        "caption": "Details for a selected business jet in Ultrafeeder's map, including its type, altitude, vertical rate, position and signal",
+        "feature": "ultrafeeder-web"
+      },
+      {
+        "src": "/app-screenshots/ultrafeeder/graphs1090.webp",
+        "caption": "Ultrafeeder's graphs1090 page charting ADS-B message rate, aircraft tracked and tracks seen over the last two hours",
+        "feature": "ultrafeeder-web"
+      }
+    ],
     "links": [
       {
         "label": "sdr-enthusiasts image",
@@ -552,6 +569,23 @@
         "description": "readsb's built-in aircraft view."
       }
     ],
+    "screenshots": [
+      {
+        "src": "/app-screenshots/readsb/map-aircraft-list.webp",
+        "caption": "The readsb radar map with live ADS-B aircraft around Sacramento and a sortable list of their callsigns, squawks, altitudes and distances",
+        "feature": "readsb-web"
+      },
+      {
+        "src": "/app-screenshots/readsb/aircraft-details.webp",
+        "caption": "Details for a selected aircraft, including operator, altitude, ground speed, track, position, signal strength and ADS-B accuracy",
+        "feature": "readsb-web"
+      },
+      {
+        "src": "/app-screenshots/readsb/performance-graphs.webp",
+        "caption": "Receiver performance graphs for the last hour: message rate, aircraft tracked, tracks seen, range and signal level",
+        "feature": "readsb-web"
+      }
+    ],
     "links": [
       {
         "label": "readsb source",
@@ -584,7 +618,7 @@
       "OUTPUT_SERVER_PORT": "",
       "OUTPUT_SERVER_MODE": "",
       "QUIET_LOGS": "false",
-      "ACARSDEC_COMMAND_EXTRA": "--output json:udp:host=airwaves-manager,port=5555"
+      "ACARSDEC_COMMAND_EXTRA": "--output=json:udp:host=airwaves-manager,port=5555"
     },
     "config_fields": [
       {
@@ -750,8 +784,6 @@
       "SOAPYSDR": "driver=rtlsdr",
       "FREQUENCIES": "136.650;136.800;136.975",
       "FEED_ID": "airwaves-dumpvdl2",
-      "SERVER": "airwaves-acarshub",
-      "SERVER_PORT": "5555",
       "TZ": "UTC"
     },
     "config_fields": [
@@ -781,22 +813,6 @@
         "help": "Station/feed identifier required by the decoder container and sent with messages."
       },
       {
-        "key": "SERVER",
-        "label": "VDL2 output host",
-        "kind": "text",
-        "default": "airwaves-acarshub",
-        "required": false,
-        "help": "Local ACARS Hub is airwaves-acarshub. Use another hostname/IP to feed a remote hub."
-      },
-      {
-        "key": "SERVER_PORT",
-        "label": "VDL2 output port",
-        "kind": "number",
-        "default": "5555",
-        "required": false,
-        "help": "ACARS Hub listens for VDL2 JSON on UDP 5555 by default."
-      },
-      {
         "key": "TZ",
         "label": "Timezone",
         "kind": "text",
@@ -808,7 +824,7 @@
     "install_notes": [
       "Use an SDR and antenna tuned for VHF airband.",
       "The default VDL2 channels are common but regional channel use varies.",
-      "By default this decoder sends VDL2 JSON to the local ACARS Hub container at airwaves-acarshub:5555."
+      "Decoded VDL2 JSON is served over ZMQ on port 5555. ACARS Hub connects to it at zmq://airwaves-dumpvdl2:5555 when it installs this decoder for you."
     ],
     "outputs": [
       {
@@ -841,11 +857,11 @@
         "id": "acarshub-dumpvdl2",
         "name": "Local ACARS Hub",
         "feed_type": "integrated_option",
-        "protocol": "udp",
-        "host": "airwaves-acarshub",
+        "protocol": "tcp",
+        "host": "airwaves-dumpvdl2",
         "port": 5555,
         "enabled": true,
-        "description": "Send decoded VDL2 messages to the local ACARS Hub app."
+        "description": "The local ACARS Hub app reads decoded VDL2 messages from this decoder over ZMQ (port 5555)."
       }
     ],
     "links": [
@@ -1120,6 +1136,28 @@
         "port": 8100,
         "path": "/",
         "description": "Live vessel map, ship list, signal plots and receiver statistics."
+      }
+    ],
+    "screenshots": [
+      {
+        "src": "/app-screenshots/ais-catcher/map.webp",
+        "caption": "The AIS-catcher map of the Sacramento-San Joaquin Delta with the AIS base stations and aid to navigation heard by the receiver",
+        "feature": "ais-catcher-web"
+      },
+      {
+        "src": "/app-screenshots/ais-catcher/receiver-stats.webp",
+        "caption": "Receiver statistics showing the host system, decoder version, message rate and a breakdown of AIS message types for this session",
+        "feature": "ais-catcher-web"
+      },
+      {
+        "src": "/app-screenshots/ais-catcher/plots.webp",
+        "caption": "Charts of AIS messages and stations heard per second, minute, hour and day, plus the receiver's frequency drift",
+        "feature": "ais-catcher-web"
+      },
+      {
+        "src": "/app-screenshots/ais-catcher/vessel-table.webp",
+        "caption": "The searchable AIS target table listing each station's MMSI, type, last-heard time, signal level and position",
+        "feature": "ais-catcher-web"
       }
     ],
     "links": [
@@ -1458,9 +1496,9 @@
     "id": "acarshub",
     "name": "ACARS Hub",
     "description": "Web-based ACARS message viewer and aggregator. Displays decoded ACARS, VDL2, and HFDL messages in a searchable web interface with statistics and maps.",
-    "version": "v3.5.0Build1203",
+    "version": "latest-build-1532",
     "category": "visualization",
-    "image": "ghcr.io/sdr-enthusiasts/docker-acarshub:v3.5.0Build1203",
+    "image": "ghcr.io/sdr-enthusiasts/docker-acarshub:latest-build-1532",
     "icon": null,
     "ports": [
       {
@@ -1602,7 +1640,7 @@
         "kind": "text",
         "default": "udp://0.0.0.0:5555",
         "required": false,
-        "help": "Comma-separated descriptors. Use udp://0.0.0.0:5555 for direct local dumpvdl2 input."
+        "help": "Comma-separated descriptors. The local VDL2 decoder is read from zmq://airwaves-dumpvdl2:5555; use udp://0.0.0.0:5555 for decoders that push JSON over UDP."
       },
       {
         "key": "ENABLE_LOCAL_DUMPVDL2",
@@ -1614,7 +1652,7 @@
           "true"
         ],
         "required": false,
-        "help": "When true, Airwaves installs or recreates dumpvdl2 and points it at this ACARS Hub."
+        "help": "When true, Airwaves installs or recreates dumpvdl2 and connects this ACARS Hub to it."
       },
       {
         "key": "LOCAL_DUMPVDL2_SDR",
@@ -1765,7 +1803,7 @@
         "label": "VDLM2 UDP input",
         "protocol": "udp",
         "port": 5555,
-        "description": "Input for dumpvdl2 decoded JSON."
+        "description": "Input for VDL2 decoders that push JSON over UDP. The local dumpvdl2 is read over ZMQ instead."
       }
     ],
     "suggested_feeds": [
@@ -1787,7 +1825,7 @@
         "host": "airwaves-acarshub",
         "port": 5555,
         "enabled": true,
-        "description": "Point local dumpvdl2 or acars_router VDLM2 output at this input."
+        "description": "Input for acars_router or other VDLM2 JSON over UDP. The local dumpvdl2 is read over ZMQ."
       }
     ],
     "bundled_features": [
@@ -1798,6 +1836,28 @@
         "port": 8900,
         "path": "/",
         "description": "Live and searchable ACARS, VDL2 and HFDL messages, aircraft map, alerts and statistics."
+      }
+    ],
+    "screenshots": [
+      {
+        "src": "/app-screenshots/acarshub/live-messages.webp",
+        "caption": "Live ACARS and VDL2 messages decoded near Sacramento, with the flight, tail number, airline and decoded position report for each aircraft",
+        "feature": "acarshub-web"
+      },
+      {
+        "src": "/app-screenshots/acarshub/database-search.webp",
+        "caption": "The message database search, with fields for flight, tail, ICAO hex, airports, frequency and label above a page of stored messages",
+        "feature": "acarshub-web"
+      },
+      {
+        "src": "/app-screenshots/acarshub/reception-over-time.webp",
+        "caption": "Messages per minute over the last hour, split by ACARS and VDL2",
+        "feature": "acarshub-web"
+      },
+      {
+        "src": "/app-screenshots/acarshub/system-status.webp",
+        "caption": "System status showing the ACARS and VDL2 decoders connected and running, with message totals for each",
+        "feature": "acarshub-web"
       }
     ],
     "links": [
@@ -1884,6 +1944,23 @@
         "port": 8082,
         "path": "/",
         "description": "Interactive aircraft map with history and filters."
+      }
+    ],
+    "screenshots": [
+      {
+        "src": "/app-screenshots/tar1090/map-aircraft-list.webp",
+        "caption": "The tar1090 map with live aircraft and their recent tracks around the receiver, beside a table of callsigns, types, altitudes and distances",
+        "feature": "tar1090-web"
+      },
+      {
+        "src": "/app-screenshots/tar1090/aircraft-details.webp",
+        "caption": "A selected aircraft's registration, type, altitude, speed, position and signal details in the tar1090 side panel",
+        "feature": "tar1090-web"
+      },
+      {
+        "src": "/app-screenshots/tar1090/graphs1090.webp",
+        "caption": "graphs1090 charts of ADS-B message rate, aircraft tracked and tracks seen over the last two hours",
+        "feature": "tar1090-web"
       }
     ],
     "links": [

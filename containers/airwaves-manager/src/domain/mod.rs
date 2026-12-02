@@ -640,6 +640,57 @@ pub struct UpdateStatus {
     /// Populated when the manifest could not be fetched.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub error: Option<String>,
+    /// Release notes for every version after the oldest installed component
+    /// up to the target release, newest first (from `releases/notes.json`).
+    #[serde(default)]
+    pub release_notes: Vec<ReleaseNote>,
+    /// Apps the pending catalog update adds, removes or changes the version of
+    /// (installed catalog compared with the manifest's catalog).
+    #[serde(default)]
+    pub catalog_changes: Vec<CatalogChange>,
+}
+
+/// `releases/notes.json`: plain-language notes for each release.
+#[derive(Debug, Serialize, Deserialize, Clone, Default)]
+pub struct ReleaseNotesFile {
+    #[serde(default)]
+    pub releases: Vec<ReleaseNote>,
+}
+
+#[derive(Debug, Serialize, Deserialize, Clone, Default)]
+pub struct ReleaseNote {
+    pub version: String,
+    /// YYYY-MM-DD; empty while the version is unreleased (dev builds).
+    #[serde(default)]
+    pub released: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub title: Option<String>,
+    #[serde(default)]
+    pub summary: String,
+    #[serde(default)]
+    pub changes: Vec<ReleaseChange>,
+}
+
+#[derive(Debug, Serialize, Deserialize, Clone, Default)]
+pub struct ReleaseChange {
+    /// manager, control, catalog or system.
+    pub area: String,
+    pub text: String,
+}
+
+/// One app's change in a catalog update.
+#[derive(Debug, Serialize, Clone, PartialEq)]
+pub struct CatalogChange {
+    pub id: String,
+    pub name: String,
+    /// added, removed or updated.
+    pub change: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub from: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub to: Option<String>,
+    /// True when this app is installed on the device.
+    pub installed: bool,
 }
 
 /// What the manager asks the host updater to do (written to request.json).

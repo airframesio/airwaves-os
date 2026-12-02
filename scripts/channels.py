@@ -7,7 +7,8 @@ checks that and moves beta and dev forward when stable moves.
 
 Usage:
   scripts/channels.py check              # exit 1 when a channel is behind stable,
-                                         # or dev is behind beta
+                                         # dev is behind beta, or stable/beta
+                                         # has no releases/notes.json entry
   scripts/channels.py sync               # copy stable into beta and dev (and beta
                                          # into dev) wherever they are behind
   scripts/channels.py can-pin dev 1.0.47-dev.140
@@ -69,12 +70,27 @@ def version_of(m):
     return tag if parse(tag) else mgr["version"]
 
 
+def note_versions():
+    """Versions that have an entry in releases/notes.json."""
+    try:
+        with open("releases/notes.json") as f:
+            return {r["version"] for r in json.load(f).get("releases", [])}
+    except FileNotFoundError:
+        return set()
+
+
 def problems():
     v = {c: version_of(load(c)) for c in CHANNELS}
     out = []
     for lower, higher in (("stable", "beta"), ("stable", "dev"), ("beta", "dev")):
         if cmp(v[higher], v[lower]) == -1:
             out.append(f"{higher} ({v[higher]}) is behind {lower} ({v[lower]})")
+    # Released versions need plain-language notes for the Updates page.
+    noted = note_versions()
+    for c in ("stable", "beta"):
+        os_version = load(c)["os_version"]
+        if os_version not in noted:
+            out.append(f"{c} ({os_version}) has no entry in releases/notes.json")
     return v, out
 
 

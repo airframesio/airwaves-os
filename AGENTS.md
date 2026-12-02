@@ -42,6 +42,9 @@ Releases:
   control app at that tag), wait for Build Containers "Verify both images",
   then pin `releases/stable.json` with `scripts/pin-manifest.py ... --archive`
   (which also brings beta and dev up to X). Full steps: `docs/UPDATES.md`.
+- Every release gets a plain-language entry in `releases/notes.json` (shown on
+  the Updates page; pin-manifest and Channel Order refuse a stable or beta
+  version without one). See `docs/UPDATES.md`, "Release notes".
 - Tags and manifest pushes to `main` need Kevin's go-ahead.
 
 ## App catalog
