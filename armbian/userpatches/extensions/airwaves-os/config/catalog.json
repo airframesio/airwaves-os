@@ -2,11 +2,11 @@
   {
     "id": "xng",
     "name": "xng: Feed Airframes",
-    "version": "0.32.0",
+    "version": "0.34.0",
     "category": "decoder",
     "description": "One decoder for every SDR: ACARS, VDL2, HFDL, ADS-B, AIS, satellite, airband voice and more, fed to Airframes under one station ID.",
     "long_description": "xng decodes VHF ACARS, VDL Mode 2, HFDL, Mode S/ADS-B, UAT, AIS, Inmarsat Aero, Iridium and more in one process. Airwaves gives each free SDR a mode that suits its hardware (HF receivers decode HFDL; RTL-SDRs take ACARS, VDL2, ADS-B and AIS in turn), picks channels from xng's built-in plans and feeds Airframes with one station ID, suffixed per mode (XX-KSEA-ACARS, XX-KSEA-VDL2, ...). The install flow lists your radios, shows which ones other apps use or could give up, and lets you pick a mode, channels and gain for each.",
-    "image": "ghcr.io/airframesio/xng:0.32.0",
+    "image": "ghcr.io/airframesio/xng:0.34.0",
     "icon": null,
     "ports": [
       {
