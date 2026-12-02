@@ -82,6 +82,14 @@ def main():
     a = ap.parse_args()
     if a.archive and not a.os_version:
         sys.exit("--archive needs --os-version")
+    note = None
+    if a.os_version and a.channel in ("stable", "beta"):
+        with open("releases/notes.json") as f:
+            note = next((r for r in json.load(f)["releases"]
+                         if r["version"] == a.os_version), None)
+        if note is None:
+            sys.exit(f"releases/notes.json has no entry for {a.os_version}: write "
+                     "the plain-language notes first (see docs/UPDATES.md)")
 
     path = f"releases/{a.channel}.json"
     with open(path) as f:
@@ -109,6 +117,8 @@ def main():
             comps[name]["tag"] = a.image_tag
     if a.summary:
         m["summary"] = a.summary
+    elif note and note.get("summary"):
+        m["summary"] = note["summary"]
 
     out = json.dumps(m, indent=2) + "\n"
     with open(path, "w") as f:

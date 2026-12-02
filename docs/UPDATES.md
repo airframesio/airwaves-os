@@ -99,13 +99,46 @@ Dry-run: set `AIRWAVES_UPDATE_DRYRUN=1` to log actions without mutating.
 
 | Method | Path | Purpose |
 |---|---|---|
-| GET  | `/api/v1/system/update/status`   | cached check result |
+| GET  | `/api/v1/system/update/status`   | cached check result, with `release_notes` and `catalog_changes` |
 | POST | `/api/v1/system/update/check`    | force a fresh manifest fetch |
 | POST | `/api/v1/system/update/apply`    | `{ "components": ["manager","gateway","compose","catalog","os_packages","os_major"] }` or `["all"]` |
 | GET  | `/api/v1/system/update/progress` | host updater progress |
 
 A background task re-checks every 12h and broadcasts a `UpdateAvailable`
 WebSocket event when a recommended/required update appears.
+
+## Release notes (what's new)
+
+The Updates page shows what each update brings. Two sources, both read by the
+manager on every check (`release_notes` and `catalog_changes` in
+`/system/update/status`):
+
+- **`releases/notes.json`**, written by hand: one entry per release, newest
+  first, with a short `title`, a one-line `summary` and `changes`, each a
+  plain-language line tagged with the part of the system it changes:
+  `manager` (System manager), `control` (Control panel), `catalog` (App
+  catalog) or `system` (host OS files and scripts). The manager fetches it from
+  `main` (next to the channel manifests) and returns every entry after the
+  oldest installed component up to the newest version offered, so a device on
+  1.0.53 offered 1.0.56 sees 1.0.54, 1.0.55 and 1.0.56. Because it is read
+  from `main`, a typo can be fixed after the release.
+- **App catalog changes**, computed: when a catalog update is pending, the
+  manager compares the installed `/etc/airwaves/catalog.json` with the
+  manifest's catalog and lists apps added, removed or changed in version
+  (xng 0.33.0 -> 0.34.0), installed apps first. Nothing to write.
+
+Writing notes: say what someone with the device will notice, in US English,
+without PR numbers or internal names ("The Backups page loads again", not
+"fix(backups): 404 on /api/v1/backups"). Add the entry in the release PR, in
+the same change as the version bump; an unreleased version can have an entry
+with `released: ""`, which dev devices show as not released yet. Name app
+versions in a `catalog` line when the catalog bumps one (the computed list
+gives the numbers, the note says what they bring).
+
+Enforced: `scripts/pin-manifest.py` refuses to pin stable or beta to a version
+with no entry (and copies its `summary` into the manifest when `--summary` is
+not given), and `scripts/channels.py check` (Channel Order workflow) fails when
+stable's or beta's version has no entry.
 
 ## Publishing a release
 
@@ -203,7 +236,8 @@ are behind.
   pinned automatically.
 - **stable**: push a `v<version>` tag (builds `stable` + `latest` + version),
   then re-pin `releases/stable.json` to the tag with
-  `scripts/pin-manifest.py stable v<version> --os-version <version> --image-tag <version> --summary "..." --archive`.
+  `scripts/pin-manifest.py stable v<version> --os-version <version> --image-tag <version> --archive`
+  (after adding the version to `releases/notes.json`; `--summary` overrides its summary).
   It points every compose, catalog and host file URL at the tag, recomputes
   each `sha256` from the tagged content and bumps the compose/catalog `version`
   when that file changed, then runs `scripts/channels.py sync` so beta and dev
