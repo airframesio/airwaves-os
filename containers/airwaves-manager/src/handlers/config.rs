@@ -143,13 +143,10 @@ pub async fn import_backup(
     // Restore config
     state.config.write_config(&config).await?;
 
-    // Restore catalog if present
+    // The catalog in a backup is ignored: it chooses images, mounts and
+    // privileges, so it only comes from the update channel.
     if backup.catalog.is_array() {
-        let catalog_str = serde_json::to_string_pretty(&backup.catalog)
-            .map_err(|e| AppError::Internal(e.to_string()))?;
-        tokio::fs::write("/etc/airwaves/catalog.json", catalog_str)
-            .await
-            .map_err(|e| AppError::Internal(format!("Failed to restore catalog: {}", e)))?;
+        tracing::info!("Ignoring the catalog in an uploaded backup");
     }
 
     Ok(Json(serde_json::json!({
