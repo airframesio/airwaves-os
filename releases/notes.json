@@ -4,7 +4,7 @@
   "releases": [
     {
       "version": "1.0.61",
-      "released": "",
+      "released": "2026-12-02",
       "title": "Fixes and navaids on the map",
       "summary": "The map can show VORs, NDBs and waypoints.",
       "changes": [
