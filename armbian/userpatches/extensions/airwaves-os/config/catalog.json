@@ -436,7 +436,8 @@
       "READSB_LAT": "",
       "READSB_LON": "",
       "TZ": "UTC",
-      "READSB_RTLSDR_DEVICE": ""
+      "READSB_RTLSDR_DEVICE": "",
+      "READSB_NET_ENABLE": "true"
     },
     "config_fields": [
       {
@@ -1474,7 +1475,7 @@
       },
       {
         "container_port": 5555,
-        "host_port": 5555,
+        "host_port": null,
         "protocol": "udp"
       },
       {
