@@ -968,6 +968,65 @@ mod tests {
         }
     }
 
+    #[test]
+    fn baked_catalog_screenshots_and_features_are_consistent() {
+        let raw = include_str!(
+            "../../../../armbian/userpatches/extensions/airwaves-os/config/catalog.json"
+        );
+        let apps: Vec<CatalogApp> = serde_json::from_str(raw).unwrap();
+        for app in &apps {
+            for feature in &app.bundled_features {
+                match feature.kind.as_str() {
+                    "control_page" => assert!(
+                        feature.path.as_deref().is_some_and(|p| p.starts_with('/')),
+                        "{}: control_page {} needs a path",
+                        app.id,
+                        feature.id
+                    ),
+                    "web_app" => {
+                        let port = feature.port.unwrap_or_else(|| {
+                            panic!("{}: web_app {} needs a port", app.id, feature.id)
+                        });
+                        assert!(
+                            app.ports.iter().any(|p| p.host_port == Some(port)),
+                            "{}: web_app {} port {} is not published",
+                            app.id,
+                            feature.id,
+                            port
+                        );
+                    }
+                    _ => {}
+                }
+            }
+            for shot in &app.screenshots {
+                // Bundled shots ship with the control app under /app-screenshots/<id>/.
+                assert!(
+                    shot.src
+                        .starts_with(&format!("/app-screenshots/{}/", app.id))
+                        || shot.src.starts_with("https://"),
+                    "{}: screenshot {} must be /app-screenshots/{}/... or https",
+                    app.id,
+                    shot.src,
+                    app.id
+                );
+                assert!(
+                    !shot.caption.trim().is_empty(),
+                    "{}: screenshot without caption",
+                    app.id
+                );
+                if let Some(feature) = &shot.feature {
+                    assert!(
+                        app.bundled_features.iter().any(|f| &f.id == feature),
+                        "{}: screenshot {} names unknown feature {}",
+                        app.id,
+                        shot.src,
+                        feature
+                    );
+                }
+            }
+        }
+    }
+
     fn baked_catalog() -> Vec<CatalogApp> {
         serde_json::from_str(include_str!(
             "../../../../armbian/userpatches/extensions/airwaves-os/config/catalog.json"

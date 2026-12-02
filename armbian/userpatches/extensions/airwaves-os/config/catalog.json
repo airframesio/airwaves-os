@@ -5,7 +5,7 @@
     "version": "0.34.2",
     "category": "decoder",
     "description": "One decoder for every SDR: ACARS, VDL2, HFDL, ADS-B, AIS, satellite, airband voice and more, fed to Airframes under one station ID.",
-    "long_description": "xng decodes VHF ACARS, VDL Mode 2, HFDL, Mode S/ADS-B, UAT, AIS, Inmarsat Aero, Iridium and more in one process. Airwaves gives each free SDR a mode that suits its hardware (HF receivers decode HFDL; RTL-SDRs take ACARS, VDL2, ADS-B and AIS in turn), picks channels from xng's built-in plans and feeds Airframes with one station ID, suffixed per mode (XX-KSEA-ACARS, XX-KSEA-VDL2, ...). The install flow lists your radios, shows which ones other apps use or could give up, and lets you pick a mode, channels and gain for each.",
+    "long_description": "xng decodes VHF ACARS, VDL Mode 2, HFDL, Mode S/ADS-B, UAT, AIS, Inmarsat Aero, Iridium and more in one process. Airwaves gives each free SDR a mode that suits its hardware (HF receivers decode HFDL; RTL-SDRs take ACARS, VDL2, ADS-B and AIS in turn), picks channels from xng's built-in plans and feeds Airframes with one station ID, suffixed per mode (XX-KSEA-ACARS, XX-KSEA-VDL2, ...). The install flow lists your radios, shows which ones other apps use or could give up, and lets you pick a mode, channels and gain for each. Once installed, xng's own web dashboard runs on port 8090: a live map of aircraft, vessels, beacons and satellites, a tabbed table of everything heard, a filterable message stream with the full decode of each message, and a page to listen to airband channels in the browser with live transcripts. Airwaves OS also shows xng's messages on Live messages and its positions on the Map, and its settings live on the Feed Airframes page.",
     "image": "ghcr.io/airframesio/xng:0.34.2",
     "icon": null,
     "ports": [
@@ -127,10 +127,67 @@
       {
         "kind": "messages",
         "label": "Decoded messages",
-        "description": "ACARS, VDL2, HFDL, ADS-B, AIS and other modes, on the xng dashboard and fed to Airframes."
+        "description": "ACARS, VDL2, HFDL, ADS-B, AIS and other modes, on Live messages and the xng dashboard, and fed to Airframes."
+      },
+      {
+        "kind": "tracking",
+        "label": "Aircraft, vessel and beacon positions",
+        "description": "Merged across ADS-B, UAT, HFDL, ACARS and AIS; shown on the Airwaves OS Map."
+      },
+      {
+        "kind": "audio",
+        "label": "Airband audio",
+        "description": "Live airband channels to listen to in the browser, fed to atc.airframes.io when ATC feeding is on."
+      },
+      {
+        "kind": "web",
+        "label": "xng dashboard",
+        "description": "Live map, entity table and message stream.",
+        "protocol": "http",
+        "port": 8090
+      },
+      {
+        "kind": "raw",
+        "label": "readsb-compatible data API",
+        "description": "/data/aircraft.json and receiver.json for tar1090, graphs1090 and VRS, plus GeoJSON, GPX and KML exports.",
+        "protocol": "http",
+        "port": 8090
+      },
+      {
+        "kind": "metrics",
+        "label": "Prometheus metrics",
+        "description": "Per-radio health and per-mode counters at /metrics.",
+        "protocol": "http",
+        "port": 8090
       }
     ],
     "suggested_feeds": [],
+    "bundled_features": [
+      {
+        "id": "xng-dashboard",
+        "kind": "web_app",
+        "label": "xng dashboard",
+        "port": 8090,
+        "path": "/",
+        "description": "xng's built-in web app: a live map of aircraft, vessels, beacons and satellites, a tabbed table of everything heard, and a message stream with filters and the full decode of each message."
+      },
+      {
+        "id": "xng-airband",
+        "kind": "web_app",
+        "label": "Airband listening page",
+        "port": 8090,
+        "path": "/airband",
+        "description": "Listen to airband channels in the browser, with a scanner, a mix of every channel, recent transmissions and live transcripts."
+      },
+      {
+        "id": "feed-airframes",
+        "kind": "control_page",
+        "label": "Feed Airframes",
+        "path": "/airframes",
+        "entrypoint": "builtin:xng",
+        "description": "Airwaves OS screen for xng's radios, modes, channels, station ID and ATC channels."
+      }
+    ],
     "links": [
       {
         "label": "xng source",
@@ -144,6 +201,43 @@
     "volumes": [
       "{{APP_DIR}}:/etc/xng",
       "airwaves-xng-cache:/var/cache/xng"
+    ],
+    "screenshots": [
+      {
+        "src": "/app-screenshots/xng/dashboard-map.webp",
+        "caption": "Live map of aircraft and vessels, with the table of everything heard",
+        "feature": "xng-dashboard"
+      },
+      {
+        "src": "/app-screenshots/xng/dashboard-military.webp",
+        "caption": "Tabs per kind of target, here military flights, above the message stream",
+        "feature": "xng-dashboard"
+      },
+      {
+        "src": "/app-screenshots/xng/airband-listen.webp",
+        "caption": "Scanner, mix and channels to listen to in the browser",
+        "feature": "xng-airband"
+      },
+      {
+        "src": "/app-screenshots/xng/airband-transcripts.webp",
+        "caption": "Recent transmissions with live transcripts",
+        "feature": "xng-airband"
+      },
+      {
+        "src": "/app-screenshots/xng/dashboard-mesh.webp",
+        "caption": "Meshtastic and MeshCore nodes on the map",
+        "feature": "xng-dashboard"
+      },
+      {
+        "src": "/app-screenshots/xng/feed-airframes-radios.webp",
+        "caption": "Pick what each radio listens to",
+        "feature": "feed-airframes"
+      },
+      {
+        "src": "/app-screenshots/xng/feed-airframes-atc.webp",
+        "caption": "Pick ATC channels near you, shared across your airband radios",
+        "feature": "feed-airframes"
+      }
     ]
   },
   {
@@ -288,6 +382,33 @@
         "port": 30005,
         "enabled": false,
         "description": "Forward decoded ADS-B Beast output to a custom host."
+      }
+    ],
+    "bundled_features": [
+      {
+        "id": "ultrafeeder-web",
+        "kind": "web_app",
+        "label": "tar1090",
+        "port": 8080,
+        "path": "/",
+        "description": "tar1090 map and graphs1090 statistics, served by the container."
+      }
+    ],
+    "screenshots": [
+      {
+        "src": "/app-screenshots/ultrafeeder/tar1090-map.webp",
+        "caption": "Ultrafeeder's built-in tar1090 map showing live aircraft and their tracks around Sacramento with the aircraft table",
+        "feature": "ultrafeeder-web"
+      },
+      {
+        "src": "/app-screenshots/ultrafeeder/tar1090-aircraft-details.webp",
+        "caption": "Details for a selected business jet in Ultrafeeder's map, including its type, altitude, vertical rate, position and signal",
+        "feature": "ultrafeeder-web"
+      },
+      {
+        "src": "/app-screenshots/ultrafeeder/graphs1090.webp",
+        "caption": "Ultrafeeder's graphs1090 page charting ADS-B message rate, aircraft tracked and tracks seen over the last two hours",
+        "feature": "ultrafeeder-web"
       }
     ],
     "links": [
@@ -436,6 +557,33 @@
         "port": 30005,
         "enabled": false,
         "description": "Forward decoded ADS-B Beast output to a custom host."
+      }
+    ],
+    "bundled_features": [
+      {
+        "id": "readsb-web",
+        "kind": "web_app",
+        "label": "readsb web UI",
+        "port": 8078,
+        "path": "/",
+        "description": "readsb's built-in aircraft view."
+      }
+    ],
+    "screenshots": [
+      {
+        "src": "/app-screenshots/readsb/map-aircraft-list.webp",
+        "caption": "The readsb radar map with live ADS-B aircraft around Sacramento and a sortable list of their callsigns, squawks, altitudes and distances",
+        "feature": "readsb-web"
+      },
+      {
+        "src": "/app-screenshots/readsb/aircraft-details.webp",
+        "caption": "Details for a selected aircraft, including operator, altitude, ground speed, track, position, signal strength and ADS-B accuracy",
+        "feature": "readsb-web"
+      },
+      {
+        "src": "/app-screenshots/readsb/performance-graphs.webp",
+        "caption": "Receiver performance graphs for the last hour: message rate, aircraft tracked, tracks seen, range and signal level",
+        "feature": "readsb-web"
       }
     ],
     "links": [
@@ -980,6 +1128,38 @@
         "description": "Forward AIS messages to a custom host."
       }
     ],
+    "bundled_features": [
+      {
+        "id": "ais-catcher-web",
+        "kind": "web_app",
+        "label": "AIS-catcher web UI",
+        "port": 8100,
+        "path": "/",
+        "description": "Live vessel map, ship list, signal plots and receiver statistics."
+      }
+    ],
+    "screenshots": [
+      {
+        "src": "/app-screenshots/ais-catcher/map.webp",
+        "caption": "The AIS-catcher map of the Sacramento-San Joaquin Delta with the AIS base stations and aid to navigation heard by the receiver",
+        "feature": "ais-catcher-web"
+      },
+      {
+        "src": "/app-screenshots/ais-catcher/receiver-stats.webp",
+        "caption": "Receiver statistics showing the host system, decoder version, message rate and a breakdown of AIS message types for this session",
+        "feature": "ais-catcher-web"
+      },
+      {
+        "src": "/app-screenshots/ais-catcher/plots.webp",
+        "caption": "Charts of AIS messages and stations heard per second, minute, hour and day, plus the receiver's frequency drift",
+        "feature": "ais-catcher-web"
+      },
+      {
+        "src": "/app-screenshots/ais-catcher/vessel-table.webp",
+        "caption": "The searchable AIS target table listing each station's MMSI, type, last-heard time, signal level and position",
+        "feature": "ais-catcher-web"
+      }
+    ],
     "links": [
       {
         "label": "AIS-Catcher source",
@@ -1050,16 +1230,6 @@
         "description": "Live ATC audio streams.",
         "protocol": "http",
         "port": 8000
-      },
-      {
-        "kind": "web",
-        "label": "Airband controls",
-        "description": "Airwaves OS Airband page."
-      },
-      {
-        "kind": "web",
-        "label": "Bundled Airband page",
-        "description": "Airwaves OS control page for rtl_airband status, streams, config, and logs."
       }
     ],
     "suggested_feeds": [
@@ -1091,7 +1261,19 @@
         "label": "Airband",
         "path": "/airband",
         "entrypoint": "builtin:rtl-airband",
-        "description": "Adds the Airband navigation item and live rtl_airband management page when installed."
+        "description": "Adds the Airband item to the sidebar while installed: rtl_airband's status, stream endpoints, settings, linked feeds and logs."
+      }
+    ],
+    "screenshots": [
+      {
+        "src": "/app-screenshots/rtl-airband/airband-streams.webp",
+        "caption": "Live audio streams and linked feeds",
+        "feature": "airband-control-page"
+      },
+      {
+        "src": "/app-screenshots/rtl-airband/airband-config.webp",
+        "caption": "The settings rtl_airband was installed with",
+        "feature": "airband-control-page"
       }
     ]
   },
@@ -1218,6 +1400,16 @@
         "kind": "raw",
         "label": "Satellite data products",
         "description": "Decoded imagery and telemetry files produced by SatDump."
+      }
+    ],
+    "bundled_features": [
+      {
+        "id": "satdump-web",
+        "kind": "web_app",
+        "label": "SatDump web UI",
+        "port": 8081,
+        "path": "/",
+        "description": "SatDump's live pipeline status and decoded products."
       }
     ],
     "links": [
@@ -1636,6 +1828,38 @@
         "description": "Input for acars_router or other VDLM2 JSON over UDP. The local dumpvdl2 is read over ZMQ."
       }
     ],
+    "bundled_features": [
+      {
+        "id": "acarshub-web",
+        "kind": "web_app",
+        "label": "ACARS Hub",
+        "port": 8900,
+        "path": "/",
+        "description": "Live and searchable ACARS, VDL2 and HFDL messages, aircraft map, alerts and statistics."
+      }
+    ],
+    "screenshots": [
+      {
+        "src": "/app-screenshots/acarshub/live-messages.webp",
+        "caption": "Live ACARS and VDL2 messages decoded near Sacramento, with the flight, tail number, airline and decoded position report for each aircraft",
+        "feature": "acarshub-web"
+      },
+      {
+        "src": "/app-screenshots/acarshub/database-search.webp",
+        "caption": "The message database search, with fields for flight, tail, ICAO hex, airports, frequency and label above a page of stored messages",
+        "feature": "acarshub-web"
+      },
+      {
+        "src": "/app-screenshots/acarshub/reception-over-time.webp",
+        "caption": "Messages per minute over the last hour, split by ACARS and VDL2",
+        "feature": "acarshub-web"
+      },
+      {
+        "src": "/app-screenshots/acarshub/system-status.webp",
+        "caption": "System status showing the ACARS and VDL2 decoders connected and running, with message totals for each",
+        "feature": "acarshub-web"
+      }
+    ],
     "links": [
       {
         "label": "ACARS Hub image",
@@ -1710,6 +1934,33 @@
         "label": "Aircraft map",
         "protocol": "http",
         "port": 8082
+      }
+    ],
+    "bundled_features": [
+      {
+        "id": "tar1090-web",
+        "kind": "web_app",
+        "label": "tar1090 map",
+        "port": 8082,
+        "path": "/",
+        "description": "Interactive aircraft map with history and filters."
+      }
+    ],
+    "screenshots": [
+      {
+        "src": "/app-screenshots/tar1090/map-aircraft-list.webp",
+        "caption": "The tar1090 map with live aircraft and their recent tracks around the receiver, beside a table of callsigns, types, altitudes and distances",
+        "feature": "tar1090-web"
+      },
+      {
+        "src": "/app-screenshots/tar1090/aircraft-details.webp",
+        "caption": "A selected aircraft's registration, type, altitude, speed, position and signal details in the tar1090 side panel",
+        "feature": "tar1090-web"
+      },
+      {
+        "src": "/app-screenshots/tar1090/graphs1090.webp",
+        "caption": "graphs1090 charts of ADS-B message rate, aircraft tracked and tracks seen over the last two hours",
+        "feature": "tar1090-web"
       }
     ],
     "links": [
