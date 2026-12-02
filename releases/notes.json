@@ -3,6 +3,30 @@
   "_comment": "Plain-language notes for each Airwaves OS release, shown on the control panel's Updates page. Add an entry before pinning a release (scripts/pin-manifest.py checks). Areas: manager (System manager), control (Control panel), catalog (App catalog: app versions), system (host OS files and scripts).",
   "releases": [
     {
+      "version": "1.0.62",
+      "released": "2026-12-02",
+      "title": "Radiosondes: band scanning and uploads",
+      "summary": "xng 0.35.0 finds every weather balloon in range on its own, and can upload them to SondeHub and APRS-IS.",
+      "changes": [
+        {
+          "area": "catalog",
+          "text": "xng 0.35.0: radios set to sonde watch the whole 400-406 MHz band and decode every weather balloon they hear, about a second after it starts transmitting, without retuning. Also new sonde types, calibrated RS41 weather, and better decoding of weak signals."
+        },
+        {
+          "area": "manager",
+          "text": "xng settings: turn sonde band scanning off, or list frequencies it should skip."
+        },
+        {
+          "area": "control",
+          "text": "SDR diagnostics: a Sonde scan section shows the watched band, the signals found and the sondes being decoded."
+        },
+        {
+          "area": "control",
+          "text": "Radiosonde stations: a new Radiosondes step in xng setup lets you upload sonde telemetry to SondeHub and send sondes to APRS-IS, both off unless you turn them on. The xng Radiosondes page (port 8090, /sondes) shows flight history, landing predictions, Skew-T plots and KML/CSV export."
+        }
+      ]
+    },
+    {
       "version": "1.0.61",
       "released": "2026-12-02",
       "title": "Fixes and navaids on the map",
