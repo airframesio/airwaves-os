@@ -23,6 +23,10 @@
         {
           "area": "control",
           "text": "Radiosonde stations: a new Radiosondes step in xng setup lets you upload sonde telemetry to SondeHub and send sondes to APRS-IS, both off unless you turn them on. The xng Radiosondes page (port 8090, /sondes) shows flight history, landing predictions, Skew-T plots and KML/CSV export."
+        },
+        {
+          "area": "control",
+          "text": "Air taxis (eVTOL aircraft such as Joby and Archer) now have their own icons on the map."
         }
       ]
     },
