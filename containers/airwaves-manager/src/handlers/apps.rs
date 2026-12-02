@@ -155,6 +155,13 @@ fn repair_recorded_acarsdec_output_env(
     acarshub_installed: bool,
 ) -> bool {
     let before = env.clone();
+    // Releases before 1.0.59 recorded "--output json:...", which
+    // docker-acarsdec passes as one argument and acarsdec rejects.
+    if let Some(extra) = env.get_mut("ACARSDEC_COMMAND_EXTRA") {
+        if let Some(rest) = extra.trim().strip_prefix("--output ") {
+            *extra = format!("--output={}", rest.trim());
+        }
+    }
     let wants_hub = env_enabled(env, ACARSDEC_FORWARD_TO_HUB_KEY);
     if wants_hub && acarshub_installed {
         env.insert("OUTPUT_SERVER".to_string(), "airwaves-acarshub".to_string());
@@ -441,6 +448,22 @@ fn copy_sdr_metadata(
     );
 }
 
+/// Where ACARS Hub reads the companion dumpvdl2 (its built-in ZMQ server).
+const LOCAL_DUMPVDL2_ZMQ: &str = "zmq://airwaves-dumpvdl2:5555";
+
+/// A comma-separated connection list with `extra` added once.
+fn with_connection(list: &str, extra: &str) -> String {
+    let mut items: Vec<&str> = list
+        .split(',')
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .collect();
+    if !items.iter().any(|s| s.eq_ignore_ascii_case(extra)) {
+        items.push(extra);
+    }
+    items.join(",")
+}
+
 fn prepare_acarshub_bundle(catalog: &[CatalogApp], hub: &mut CatalogApp) -> Vec<CatalogApp> {
     let mut bundled = Vec::new();
 
@@ -501,10 +524,13 @@ fn prepare_acarshub_bundle(catalog: &[CatalogApp], hub: &mut CatalogApp) -> Vec<
     if env_enabled(&hub.env, "ENABLE_LOCAL_DUMPVDL2") {
         hub.env
             .insert("ENABLE_VDLM".to_string(), "true".to_string());
-        hub.env.insert(
-            "VDLM_CONNECTIONS".to_string(),
-            env_value(&hub.env, "VDLM_CONNECTIONS", "udp://0.0.0.0:5555"),
+        // docker-dumpvdl2 only serves decoded JSON over ZMQ (it ignores
+        // SERVER/SERVER_PORT), so the hub has to connect to it.
+        let connections = with_connection(
+            &env_value(&hub.env, "VDLM_CONNECTIONS", "udp://0.0.0.0:5555"),
+            LOCAL_DUMPVDL2_ZMQ,
         );
+        hub.env.insert("VDLM_CONNECTIONS".to_string(), connections);
 
         if let Some(source) = catalog.iter().find(|a| a.id == "dumpvdl2").cloned() {
             let mut source = source;
@@ -525,12 +551,8 @@ fn prepare_acarshub_bundle(catalog: &[CatalogApp], hub: &mut CatalogApp) -> Vec<
                 "FEED_ID".to_string(),
                 env_value(&hub.env, "LOCAL_DUMPVDL2_FEED_ID", "airwaves-dumpvdl2"),
             );
-            source
-                .env
-                .insert("SERVER".to_string(), "airwaves-acarshub".to_string());
-            source
-                .env
-                .insert("SERVER_PORT".to_string(), "5555".to_string());
+            source.env.remove("SERVER");
+            source.env.remove("SERVER_PORT");
             source.env.remove("ZMQ_MODE");
             source.env.remove("ZMQ_ENDPOINT");
             source.env.insert(
@@ -833,8 +855,6 @@ fn default_catalog() -> Vec<CatalogApp> {
                 ("SOAPYSDR", "driver=rtlsdr"),
                 ("FREQUENCIES", "136.650;136.800;136.975"),
                 ("FEED_ID", "airwaves-dumpvdl2"),
-                ("SERVER", "airwaves-acarshub"),
-                ("SERVER_PORT", "5555"),
                 ("TZ", "UTC"),
             ]),
             ..Default::default()
@@ -943,6 +963,68 @@ mod tests {
                 app.id
             );
         }
+    }
+
+    fn baked_catalog() -> Vec<CatalogApp> {
+        serde_json::from_str(include_str!(
+            "../../../../armbian/userpatches/extensions/airwaves-os/config/catalog.json"
+        ))
+        .unwrap()
+    }
+
+    #[test]
+    fn acarsdec_extra_args_are_one_word() {
+        // docker-acarsdec passes ACARSDEC_COMMAND_EXTRA as a single argument,
+        // so "--output json:..." reaches acarsdec as one unknown option.
+        for app in baked_catalog() {
+            if let Some(extra) = app.env.get("ACARSDEC_COMMAND_EXTRA") {
+                assert!(
+                    !extra.trim().contains(char::is_whitespace),
+                    "{}: ACARSDEC_COMMAND_EXTRA must not contain spaces: {extra}",
+                    app.id
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn repair_joins_recorded_acarsdec_output_option() {
+        let mut env = acarsdec_app(&[(
+            "ACARSDEC_COMMAND_EXTRA",
+            "--output json:udp:host=airwaves-manager,port=5555",
+        )])
+        .env;
+
+        assert!(repair_recorded_acarsdec_output_env(&mut env, false));
+        assert_eq!(
+            env.get("ACARSDEC_COMMAND_EXTRA").map(String::as_str),
+            Some("--output=json:udp:host=airwaves-manager,port=5555")
+        );
+    }
+
+    #[test]
+    fn acarshub_bundle_reads_local_dumpvdl2_over_zmq() {
+        let catalog = baked_catalog();
+        let mut hub = catalog.iter().find(|a| a.id == "acarshub").unwrap().clone();
+        hub.env
+            .insert("ENABLE_LOCAL_DUMPVDL2".to_string(), "true".to_string());
+
+        let bundled = prepare_acarshub_bundle(&catalog, &mut hub);
+        let vdl2 = bundled.iter().find(|a| a.id == "dumpvdl2").unwrap();
+
+        assert_eq!(
+            hub.env.get("VDLM_CONNECTIONS").map(String::as_str),
+            Some("udp://0.0.0.0:5555,zmq://airwaves-dumpvdl2:5555")
+        );
+        assert!(!vdl2.env.contains_key("SERVER"));
+        assert!(!vdl2.env.contains_key("SERVER_PORT"));
+
+        // Saving again does not add the connection twice.
+        prepare_acarshub_bundle(&catalog, &mut hub);
+        assert_eq!(
+            hub.env.get("VDLM_CONNECTIONS").map(String::as_str),
+            Some("udp://0.0.0.0:5555,zmq://airwaves-dumpvdl2:5555")
+        );
     }
 
     fn acarsdec_app(env: &[(&str, &str)]) -> CatalogApp {
