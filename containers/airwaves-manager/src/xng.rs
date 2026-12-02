@@ -53,6 +53,18 @@ pub const AIRBAND_CHANNELS_KEY: &str = "XNG_AIRBAND_CHANNELS";
 pub const ATC_FEED_KEY: &str = "XNG_ATC_FEED";
 pub const ATC_NAME_KEY: &str = "XNG_ATC_STATION_NAME";
 pub const TRANSCRIBE_KEY: &str = "XNG_TRANSCRIBE";
+/// Amateur callsign or station name for radiosonde uploads.
+pub const SONDE_CALLSIGN_KEY: &str = "XNG_SONDE_CALLSIGN";
+/// Upload radiosondes to SondeHub (`true`/`false`, default off).
+pub const SONDEHUB_KEY: &str = "XNG_SONDEHUB";
+/// Optional contact e-mail SondeHub admins can use.
+pub const SONDEHUB_EMAIL_KEY: &str = "XNG_SONDEHUB_EMAIL";
+/// Send radiosondes to APRS-IS (`true`/`false`, default off).
+pub const APRS_KEY: &str = "XNG_APRS";
+/// APRS callsign with SSID (default the sonde callsign).
+pub const APRS_CALLSIGN_KEY: &str = "XNG_APRS_CALLSIGN";
+/// Radiosonde history inside the container (the cache volume).
+pub const CONTAINER_SONDE_HISTORY: &str = "/var/cache/xng/sondes";
 /// Optional per-SDR channel lists for plan modes,
 /// `<serial|id>=<mhz>/<mhz>/...` separated by commas or newlines. SDRs not
 /// listed use the mode's built-in plan (xng picks the busiest window).
@@ -234,6 +246,16 @@ pub const WIDE_AIRBAND_XNG: (u32, u32, u32) = (0, 31, 0);
 /// True when the xng image hears each airband radio's full width.
 pub fn image_hears_wide_airband(image: &str) -> bool {
     image_at_least(image, WIDE_AIRBAND_XNG)
+}
+
+/// First xng release with `[outputs.sonde]` (flight history, SondeHub and
+/// APRS uploads, xng #292). Older ones reject the block, so it is left out
+/// for them.
+pub const SONDE_OUTPUTS_XNG: (u32, u32, u32) = (0, 35, 0);
+
+/// True when the xng image takes `[outputs.sonde]`.
+pub fn image_has_sonde_outputs(image: &str) -> bool {
+    image_at_least(image, SONDE_OUTPUTS_XNG)
 }
 
 /// True when the image's version tag is at least `v`. Images without a
@@ -610,6 +632,84 @@ struct Outputs {
     airframes: AirframesOutput,
     #[serde(skip_serializing_if = "Option::is_none")]
     airband: Option<AirbandOutputsFile>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    sonde: Option<SondeOutputsFile>,
+}
+
+/// `[outputs.sonde]`: radiosonde history and uploads.
+#[derive(Serialize, Debug, Clone, PartialEq, Default)]
+#[serde(rename_all = "kebab-case")]
+pub struct SondeOutputsFile {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub callsign: Option<String>,
+    /// `[lat, lon, alt]` as other networks may see it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub position: Option<[f64; 3]>,
+    pub history_dir: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub sondehub: Option<SondeHubFile>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub aprs: Option<AprsFile>,
+}
+
+#[derive(Serialize, Debug, Clone, PartialEq, Default)]
+#[serde(rename_all = "kebab-case")]
+pub struct SondeHubFile {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub contact_email: Option<String>,
+}
+
+#[derive(Serialize, Debug, Clone, PartialEq, Default)]
+#[serde(rename_all = "kebab-case")]
+pub struct AprsFile {
+    pub callsign: String,
+}
+
+/// The `[outputs.sonde]` block from the xng app settings. `position` is the
+/// station position as feeder networks may see it.
+pub fn sonde_outputs(
+    env: &HashMap<String, String>,
+    position: Option<[f64; 3]>,
+) -> Result<SondeOutputsFile, String> {
+    let get = |k: &str| env.get(k).map(|v| v.trim().to_string()).filter(|v| !v.is_empty());
+    let on = |k: &str| {
+        get(k).is_some_and(|v| matches!(v.to_ascii_lowercase().as_str(), "true" | "1" | "yes" | "on"))
+    };
+    let callsign = get(SONDE_CALLSIGN_KEY).map(|c| c.to_ascii_uppercase());
+    let sondehub = if on(SONDEHUB_KEY) {
+        if callsign.is_none() {
+            return Err("Set a callsign or station name for SondeHub uploads.".into());
+        }
+        Some(SondeHubFile { contact_email: get(SONDEHUB_EMAIL_KEY) })
+    } else {
+        None
+    };
+    let aprs = if on(APRS_KEY) {
+        let call = get(APRS_CALLSIGN_KEY)
+            .map(|c| c.to_ascii_uppercase())
+            .or_else(|| callsign.clone())
+            .unwrap_or_default();
+        let base = call.split('-').next().unwrap_or("");
+        let looks_amateur = (3..=6).contains(&base.len())
+            && base.chars().all(|c| c.is_ascii_alphanumeric())
+            && base.chars().any(|c| c.is_ascii_digit())
+            && base != "N0CALL";
+        if !looks_amateur {
+            return Err(format!(
+                "APRS needs an amateur radio callsign, for example KE7ABC-11 (got \"{call}\")."
+            ));
+        }
+        Some(AprsFile { callsign: call })
+    } else {
+        None
+    };
+    Ok(SondeOutputsFile {
+        callsign,
+        position,
+        history_dir: CONTAINER_SONDE_HISTORY.to_string(),
+        sondehub,
+        aprs,
+    })
 }
 
 #[derive(Serialize)]
@@ -1003,6 +1103,18 @@ pub fn render_station(
     sessions: &[Session],
     airband: &Airband,
 ) -> String {
+    render_station_with(station_id, feed_airframes, receiver_pos, sessions, airband, None)
+}
+
+/// [`render_station`] with the radiosonde block.
+pub fn render_station_with(
+    station_id: &str,
+    feed_airframes: bool,
+    receiver_pos: Option<(f64, f64)>,
+    sessions: &[Session],
+    airband: &Airband,
+    sonde: Option<SondeOutputsFile>,
+) -> String {
     let pos = receiver_pos.map(|(lat, lon)| format!("{lat:.4},{lon:.4}"));
     let has_airband = sessions.iter().any(|s| s.mode == "airband");
     let airband_outputs =
@@ -1031,6 +1143,7 @@ pub fn render_station(
                 auto_suffix: true,
             },
             airband: airband_outputs,
+            sonde,
         },
         session: sessions
             .iter()
@@ -1239,7 +1352,15 @@ pub async fn prepare(
     }
 
     crate::sdr::raise_usbfs_limit();
-    let toml = render_station(&station_id, feed, receiver_pos(config), &sessions, &airband);
+    // Radiosonde history and uploads, for xng releases that take them.
+    let sonde = if sessions.iter().any(|s| s.mode == "sonde") && image_has_sonde_outputs(&app.image) {
+        let position = crate::location::shared_position(&config.station, config.station.sharing.feeders)
+            .map(|(lat, lon)| [lat, lon, f64::from(config.station.altitude_m)]);
+        Some(sonde_outputs(env, position).map_err(AppError::BadRequest)?)
+    } else {
+        None
+    };
+    let toml = render_station_with(&station_id, feed, receiver_pos(config), &sessions, &airband, sonde);
     let dir = apps_dir().join(APP_ID);
     tokio::fs::create_dir_all(&dir)
         .await
@@ -1824,5 +1945,36 @@ mod tests {
         crate::sdr::annotate_sdr_devices(&mut devices, &config);
         assert_eq!(devices[0].assigned_to.as_deref(), Some("xng"));
         assert_eq!(devices[1].assigned_to, None);
+    }
+
+    #[test]
+    fn sonde_block() {
+        let mut env = HashMap::new();
+        let none = sonde_outputs(&env, None).unwrap();
+        assert!(none.sondehub.is_none() && none.aprs.is_none());
+        assert_eq!(none.history_dir, CONTAINER_SONDE_HISTORY);
+        env.insert(SONDEHUB_KEY.into(), "true".into());
+        assert!(sonde_outputs(&env, None).is_err(), "SondeHub needs a callsign");
+        env.insert(SONDE_CALLSIGN_KEY.into(), "ke7abc".into());
+        env.insert(APRS_KEY.into(), "true".into());
+        env.insert(APRS_CALLSIGN_KEY.into(), "ke7abc-11".into());
+        let s = sonde_outputs(&env, Some([47.6, -122.3, 120.0])).unwrap();
+        assert_eq!(s.callsign.as_deref(), Some("KE7ABC"));
+        assert_eq!(s.aprs.as_ref().unwrap().callsign, "KE7ABC-11");
+        env.insert(APRS_CALLSIGN_KEY.into(), "MYSTATION".into());
+        assert!(sonde_outputs(&env, None).is_err(), "APRS needs an amateur callsign");
+        env.remove(APRS_CALLSIGN_KEY);
+        env.insert(APRS_KEY.into(), "false".into());
+        let s = sonde_outputs(&env, Some([47.6, -122.3, 120.0])).unwrap();
+        let sessions = [Session { sdr: "driver=rtlsdr".into(), mode: "sonde".into(), ..Default::default() }];
+        let out = render_station_with("XX", true, None, &sessions, &Airband::default(), Some(s));
+        let v: toml::Value = toml::from_str(&out).unwrap();
+        let so = &v["outputs"]["sonde"];
+        assert_eq!(so["callsign"].as_str(), Some("KE7ABC"));
+        assert_eq!(so["history-dir"].as_str(), Some(CONTAINER_SONDE_HISTORY));
+        assert!(so.get("sondehub").is_some() && so.get("aprs").is_none());
+        assert_eq!(so["position"].as_array().unwrap().len(), 3);
+        assert!(image_has_sonde_outputs("ghcr.io/airframesio/xng:0.35.0"));
+        assert!(!image_has_sonde_outputs("ghcr.io/airframesio/xng:0.34.3"));
     }
 }
