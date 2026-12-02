@@ -1,0 +1,410 @@
+{
+  "schema": 1,
+  "_comment": "Plain-language notes for each Airwaves OS release, shown on the control panel's Updates page. Add an entry before pinning a release (scripts/pin-manifest.py checks). Areas: manager (System manager), control (Control panel), catalog (App catalog: app versions), system (host OS files and scripts).",
+  "releases": [
+    {
+      "version": "1.0.58",
+      "released": "",
+      "title": "What's new on the Updates page",
+      "summary": "The Updates page shows what's new in each update.",
+      "changes": [
+        {
+          "area": "control",
+          "text": "The Updates page shows what's new in each update: release notes for every version between yours and the new one, and which apps change in the app catalog."
+        }
+      ]
+    },
+    {
+      "version": "1.0.57",
+      "released": "2026-12-02",
+      "title": "Security fixes",
+      "summary": "Security: the manager refuses cross-site requests and WebSocket upgrades, drops permissive CORS, and no longer backs up or restores catalog.json and docker-compose.yml.",
+      "changes": [
+        {
+          "area": "manager",
+          "text": "The manager refuses cross-site requests and WebSocket upgrades, and no longer allows requests from any website (permissive CORS removed)."
+        },
+        {
+          "area": "manager",
+          "text": "Backups no longer save or restore the app catalog and compose file, so restoring an old backup can't roll them back."
+        }
+      ]
+    },
+    {
+      "version": "1.0.56",
+      "released": "2026-12-02",
+      "title": "xng 0.34 and engine trend tables",
+      "summary": "xng 0.34.0 (datalink switches, ADS-C, VDL2 ATN, maintenance reports, more position formats) and engine trend decodes shown as a left/right table.",
+      "changes": [
+        {
+          "area": "catalog",
+          "text": "xng 0.34.0: datalink switches (VHF, SATCOM, HF), ADS-C reports, VDL2 ATN messages, maintenance reports and more position report formats."
+        },
+        {
+          "area": "control",
+          "text": "Engine trend decodes in Live messages show as a left/right table, and maintenance reports are decoded."
+        }
+      ]
+    },
+    {
+      "version": "1.0.55",
+      "released": "2026-12-02",
+      "title": "Interface touches",
+      "summary": "Small interface touches in the control app.",
+      "changes": [
+        {
+          "area": "control",
+          "text": "Small interface touches in the control panel."
+        }
+      ]
+    },
+    {
+      "version": "1.0.54",
+      "released": "2026-12-01",
+      "title": "Radio health, basemaps and gentler backups",
+      "summary": "xng 0.32.0 (live per-radio health on the Diagnostics page and antenna check, skips channels outside the capture, HFDL frequency data), backups back off when the cloud rate-limits, Radar/Satellite/Terrain basemaps with a fallback, and the full aircraft icon set on the map.",
+      "changes": [
+        {
+          "area": "catalog",
+          "text": "xng 0.32.0: live health for each radio, skips channels outside a radio's capture, and HFDL frequency data."
+        },
+        {
+          "area": "control",
+          "text": "The Diagnostics page and antenna check use xng's live radio health."
+        },
+        {
+          "area": "control",
+          "text": "Radar, Satellite and Terrain basemaps on the Map, with a fallback when the browser can't draw vector maps."
+        },
+        {
+          "area": "control",
+          "text": "An icon for every aircraft type on the Map."
+        },
+        {
+          "area": "manager",
+          "text": "Backups back off and reuse the last list when Airframes is busy, instead of failing."
+        }
+      ]
+    },
+    {
+      "version": "1.0.53",
+      "released": "2026-12-01",
+      "title": "Guided setup for every radio",
+      "summary": "Guided setup for every radio, several xng modes on one SDR (ACARS and VDL2 together) with xng 0.31.0, SDR model catalog, Airspy R2/Mini detection, antenna check, SDR diagnostics (USB bus load, radio health), Map and Live messages fill again, and airband radios no longer crash-loop older xng.",
+      "changes": [
+        {
+          "area": "control",
+          "text": "Guided setup: check the device, plan every radio and apply it all in one go."
+        },
+        {
+          "area": "catalog",
+          "text": "xng 0.31.0: several modes on one radio (ACARS and VDL2 together)."
+        },
+        {
+          "area": "manager",
+          "text": "SDR model catalog, with Airspy R2 and Mini told apart by asking the radio."
+        },
+        {
+          "area": "control",
+          "text": "Antenna check on the Radios page and in Guided setup."
+        },
+        {
+          "area": "control",
+          "text": "SDR diagnostics page: USB bus load, health of each radio and suggestions."
+        },
+        {
+          "area": "manager",
+          "text": "Map and Live messages fill again (the manager joins the apps network)."
+        },
+        {
+          "area": "manager",
+          "text": "Airband radios no longer crash-loop on older xng."
+        }
+      ]
+    },
+    {
+      "version": "1.0.52",
+      "released": "2026-12-01",
+      "title": "Airspy fix and Backups page",
+      "summary": "xng opens Airspy radios by their hex serial (fixes the restart loop that stopped every radio), Backups page loads, Feeds shows xng's built-in Airframes feed, and airband Pick for me fills every airband radio.",
+      "changes": [
+        {
+          "area": "manager",
+          "text": "xng opens Airspy radios by their serial, which fixes the restart loop that stopped every radio."
+        },
+        {
+          "area": "control",
+          "text": "The Backups page loads again."
+        },
+        {
+          "area": "control",
+          "text": "Feeds shows xng's built-in Airframes feed."
+        },
+        {
+          "area": "control",
+          "text": "Airband Pick for me fills every airband radio."
+        }
+      ]
+    },
+    {
+      "version": "1.0.51",
+      "released": "2026-11-30",
+      "title": "Airband on several radios, more xng modes",
+      "summary": "Airband on several radios: channels are shared out across every radio set to airband, with nearby ATC channels found from this device's location. Every xng mode except Aero-C (VDES, DSC, NAVTEX, SARSAT, VOR, ILS, DME, APRS, Meshtastic, POCSAG and more), with xng 0.30.1.",
+      "changes": [
+        {
+          "area": "control",
+          "text": "Airband channels are shared out across every radio set to airband, with nearby ATC channels found from this device's location."
+        },
+        {
+          "area": "catalog",
+          "text": "xng 0.30.1 with every mode except Aero-C: VDES, DSC, NAVTEX, SARSAT, VOR, ILS, DME, APRS, Meshtastic, POCSAG and more."
+        }
+      ]
+    },
+    {
+      "version": "1.0.50",
+      "released": "2026-11-30",
+      "title": "Radio serials and location",
+      "summary": "Radio serial wizard: set RTL-SDR serials in order or by function, with manual overrides; radios are listed by USB port until serials are set. Location settings: detect your location and share it with Airframes as precise, approximate or hidden.",
+      "changes": [
+        {
+          "area": "control",
+          "text": "Radio serial wizard: set RTL-SDR serials in order or by function, with manual overrides."
+        },
+        {
+          "area": "control",
+          "text": "Location settings: detect your location and share it with Airframes as precise, approximate or hidden."
+        },
+        {
+          "area": "manager",
+          "text": "Radios are listed by USB port until their serials are set."
+        }
+      ]
+    },
+    {
+      "version": "1.0.49",
+      "released": "2026-11-29",
+      "title": "Guided xng install",
+      "summary": "Guided xng install flow: pick radios, see which are free or can be taken from stopped or idle apps, mode presets and channels, station, sharing and ATC audio.",
+      "changes": [
+        {
+          "area": "control",
+          "text": "Guided xng install: pick radios, see which are free or can be taken from stopped or idle apps, mode presets and channels, station, sharing and ATC audio."
+        }
+      ]
+    },
+    {
+      "version": "1.0.48",
+      "released": "2026-11-29",
+      "title": "Network, disk and console",
+      "summary": "installed PCs bring their wired network up, the disk grows to fill the drive (settings partition moved to the end), updates keep the OS version current, new console logo, keyless map tiles, setup wizard fixes, and opt-in remote control and device analytics for linked devices.",
+      "changes": [
+        {
+          "area": "system",
+          "text": "Installed PCs bring their wired network up, and the disk grows to fill the drive."
+        },
+        {
+          "area": "system",
+          "text": "Updates keep the OS version current, and the console has a new logo."
+        },
+        {
+          "area": "control",
+          "text": "Map tiles no longer need a key; setup wizard fixes."
+        },
+        {
+          "area": "manager",
+          "text": "Opt-in remote control and device analytics for linked devices."
+        }
+      ]
+    },
+    {
+      "version": "1.0.47",
+      "released": "2026-11-29",
+      "title": "Hardware profiling",
+      "summary": "opt-in hardware profiling: share anonymous load summaries (CPU, memory, temperature, SDRs and apps) at an interval you choose, to help recommend hardware. Off by default; turn it on in the setup wizard or under Settings, Privacy. Also a backup plan grace notice. Includes 1.0.46: xng data types on the map, redesigned Fleet and Updates pages.",
+      "changes": [
+        {
+          "area": "control",
+          "text": "Opt-in hardware profiling: share anonymous load summaries (CPU, memory, temperature, radios and apps) to help recommend hardware. Off by default."
+        },
+        {
+          "area": "control",
+          "text": "A notice when backups are over your plan."
+        }
+      ]
+    },
+    {
+      "version": "1.0.46",
+      "released": "2026-11-29",
+      "title": "More on the map, new Fleet and Updates",
+      "summary": "radiosondes, beacons, mesh nodes and Iridium fixes from xng on the map with new icons and layers, Live messages decoding and columns, redesigned Fleet (each device's health and message rate) and Updates pages. Includes 1.0.45: optional Airframes sign-in, encrypted cloud backups with restore, live xng data and the refreshed design.",
+      "changes": [
+        {
+          "area": "control",
+          "text": "Radiosondes, beacons, mesh nodes and Iridium fixes from xng on the Map, with new icons and layers."
+        },
+        {
+          "area": "control",
+          "text": "Live messages decoding and columns; redesigned Fleet and Updates pages."
+        }
+      ]
+    },
+    {
+      "version": "1.0.45",
+      "released": "2026-11-29",
+      "title": "Airframes sign-in and cloud backups",
+      "summary": "optional Airframes sign-in that links the device to your account, encrypted and compressed cloud backups with one-step restore (paid plans; local backup files for everyone), a backup before each update, live xng messages, map and message stats, real data everywhere outside demo mode, and a refreshed design.",
+      "changes": [
+        {
+          "area": "control",
+          "text": "Optional Airframes sign-in that links the device to your account."
+        },
+        {
+          "area": "manager",
+          "text": "Encrypted cloud backups with one-step restore (paid plans; local backup files for everyone), and a backup before each update."
+        },
+        {
+          "area": "control",
+          "text": "Live xng messages, map and message stats, and a refreshed design."
+        }
+      ]
+    },
+    {
+      "version": "1.0.44",
+      "released": "2026-11-29",
+      "title": "Network install",
+      "summary": "network install from Airframes Desktop with first-boot enrollment and signed releases, a static and resilient network boot (embedded iPXE, HTTP with TFTP fallback, resumable image downloads), map tracking data for sizing ship and aircraft icons, and compressed API responses in the manager.",
+      "changes": [
+        {
+          "area": "system",
+          "text": "Network install from Airframes Desktop with first-boot enrollment and signed releases."
+        },
+        {
+          "area": "manager",
+          "text": "Map tracking data for sizing ship and aircraft icons, and compressed API responses."
+        }
+      ]
+    },
+    {
+      "version": "1.0.38",
+      "released": "2026-11-22",
+      "summary": "xng is the default Airframes feeder (ACARS, VDL2, HFDL, AIS, Iridium, Aero and ATC airband from one app), Feed Airframes page with device sign-in and automatic station registration, ATC channels from the Airframes directory, SSH and app auto-update settings, catalog images pinned to versions, branded console and installer, and wider board support.",
+      "changes": []
+    },
+    {
+      "version": "1.0.23",
+      "released": "2026-06-10",
+      "summary": "makes ACARS Hub configurable with optional local acarsdec/dumpvdl2 SDR source assignment and filters Live Messages to decoded payloads only.",
+      "changes": []
+    },
+    {
+      "version": "1.0.22",
+      "released": "2026-06-10",
+      "summary": "adds readsb protobuf aircraft ingestion so ADS-B traffic is decoded when only aircraft.pb is available.",
+      "changes": []
+    },
+    {
+      "version": "1.0.21",
+      "released": "2026-06-10",
+      "summary": "prevents overlapping updates and marks stale updater progress as failed instead of leaving System Update stuck.",
+      "changes": []
+    },
+    {
+      "version": "1.0.20",
+      "released": "2026-06-08",
+      "summary": "fixes System Update log tailing, widens the Updates page layout, and expands Force Refresh host-file repair without changing installed container versions.",
+      "changes": []
+    },
+    {
+      "version": "1.0.19",
+      "released": "2026-06-08",
+      "summary": "makes image pulls visibly report progress with periodic updater heartbeat log lines, auto-scrolls live update logs in the control panel, and keeps the app catalog install/configuration improvements from 1.0.18.",
+      "changes": []
+    },
+    {
+      "version": "1.0.18",
+      "released": "2026-06-08",
+      "summary": "fixes Force refresh repair requests and backup progress reporting, keeps image-pull progress visible with heartbeat/timeout handling, and includes the app catalog install workflows, rtl_airband Airband page, and real app metrics/configuration.",
+      "changes": []
+    },
+    {
+      "version": "1.0.17",
+      "released": "2026-06-08",
+      "summary": "fixes updater recreate request parsing, keeps image-pull progress visible with heartbeat/timeout handling, and includes the app catalog install workflows, rtl_airband Airband page, and real app metrics/configuration.",
+      "changes": []
+    },
+    {
+      "version": "1.0.16",
+      "released": "2026-06-08",
+      "summary": "updater image-pull progress heartbeat and timeout, matching control-app release tags, app catalog install workflows, rtl_airband Airband page, and real app metrics/configuration.",
+      "changes": []
+    },
+    {
+      "version": "1.0.10",
+      "released": "2026-05-30",
+      "summary": "security-hardened host updater (path-traversal guard + mandatory sha256, immutable host_file refs); CI builds both images so channel tags always exist; always-pin both images to channel tag.",
+      "changes": []
+    },
+    {
+      "version": "1.0.9",
+      "released": "2026-05-30",
+      "summary": "deliver host userpatches via updates, gateway tag aligned to channel, readable update logs + view-last-log, updating banner.",
+      "changes": []
+    },
+    {
+      "version": "1.0.8",
+      "released": "2026-05-30",
+      "summary": "readable update logs + view-last-log, updating-banner (not \"demo data\"), gateway tag always aligned to channel, theme persisted in config.",
+      "changes": []
+    },
+    {
+      "version": "1.0.7",
+      "released": "2026-05-30",
+      "summary": "theme persisted in config (synced nav/Settings + system option), backups include preferences, channel-suffixed update versions.",
+      "changes": []
+    },
+    {
+      "version": "1.0.6",
+      "released": "2026-05-30",
+      "summary": "control-app version via image label, force-refresh, dynamic update indicator, concrete dev/beta tags.",
+      "changes": []
+    },
+    {
+      "version": "1.0.5",
+      "released": "2026-05-30",
+      "summary": "automatic pre-update backup (with rollback), dev/beta channels current.",
+      "changes": []
+    },
+    {
+      "version": "1.0.4",
+      "released": "2026-05-30",
+      "summary": "real My Apps detail (stats/logs/config), animated fleet topology, clearer app port-conflict errors.",
+      "changes": []
+    },
+    {
+      "version": "1.0.3",
+      "released": "2026-05-30",
+      "summary": "Monitor on real data, immutable version-tag pinning, update channels.",
+      "changes": []
+    },
+    {
+      "version": "1.0.2",
+      "released": "2026-05-30",
+      "summary": "update channels (stable/beta/dev), sidebar update indicator, app install persistence.",
+      "changes": []
+    },
+    {
+      "version": "1.0.1",
+      "released": "2026-05-30",
+      "summary": "install apps from the catalog (persisted), real system-health widget, and updater/disk fixes.",
+      "changes": []
+    },
+    {
+      "version": "1.0.0",
+      "released": "2026-05-28",
+      "summary": "host management (hostname/reboot/services), accurate host system details, and the in-app system updater.",
+      "changes": []
+    }
+  ]
+}
