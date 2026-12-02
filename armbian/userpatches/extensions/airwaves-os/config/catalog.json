@@ -470,7 +470,7 @@
       "OUTPUT_SERVER_PORT": "",
       "OUTPUT_SERVER_MODE": "",
       "QUIET_LOGS": "false",
-      "ACARSDEC_COMMAND_EXTRA": "--output json:udp:host=airwaves-manager,port=5555"
+      "ACARSDEC_COMMAND_EXTRA": "--output=json:udp:host=airwaves-manager,port=5555"
     },
     "config_fields": [
       {
@@ -636,8 +636,6 @@
       "SOAPYSDR": "driver=rtlsdr",
       "FREQUENCIES": "136.650;136.800;136.975",
       "FEED_ID": "airwaves-dumpvdl2",
-      "SERVER": "airwaves-acarshub",
-      "SERVER_PORT": "5555",
       "TZ": "UTC"
     },
     "config_fields": [
@@ -667,22 +665,6 @@
         "help": "Station/feed identifier required by the decoder container and sent with messages."
       },
       {
-        "key": "SERVER",
-        "label": "VDL2 output host",
-        "kind": "text",
-        "default": "airwaves-acarshub",
-        "required": false,
-        "help": "Local ACARS Hub is airwaves-acarshub. Use another hostname/IP to feed a remote hub."
-      },
-      {
-        "key": "SERVER_PORT",
-        "label": "VDL2 output port",
-        "kind": "number",
-        "default": "5555",
-        "required": false,
-        "help": "ACARS Hub listens for VDL2 JSON on UDP 5555 by default."
-      },
-      {
         "key": "TZ",
         "label": "Timezone",
         "kind": "text",
@@ -694,7 +676,7 @@
     "install_notes": [
       "Use an SDR and antenna tuned for VHF airband.",
       "The default VDL2 channels are common but regional channel use varies.",
-      "By default this decoder sends VDL2 JSON to the local ACARS Hub container at airwaves-acarshub:5555."
+      "Decoded VDL2 JSON is served over ZMQ on port 5555. ACARS Hub connects to it at zmq://airwaves-dumpvdl2:5555 when it installs this decoder for you."
     ],
     "outputs": [
       {
@@ -727,11 +709,11 @@
         "id": "acarshub-dumpvdl2",
         "name": "Local ACARS Hub",
         "feed_type": "integrated_option",
-        "protocol": "udp",
-        "host": "airwaves-acarshub",
+        "protocol": "tcp",
+        "host": "airwaves-dumpvdl2",
         "port": 5555,
         "enabled": true,
-        "description": "Send decoded VDL2 messages to the local ACARS Hub app."
+        "description": "The local ACARS Hub app reads decoded VDL2 messages from this decoder over ZMQ (port 5555)."
       }
     ],
     "links": [
@@ -1322,9 +1304,9 @@
     "id": "acarshub",
     "name": "ACARS Hub",
     "description": "Web-based ACARS message viewer and aggregator. Displays decoded ACARS, VDL2, and HFDL messages in a searchable web interface with statistics and maps.",
-    "version": "v3.5.0Build1203",
+    "version": "latest-build-1532",
     "category": "visualization",
-    "image": "ghcr.io/sdr-enthusiasts/docker-acarshub:v3.5.0Build1203",
+    "image": "ghcr.io/sdr-enthusiasts/docker-acarshub:latest-build-1532",
     "icon": null,
     "ports": [
       {
@@ -1466,7 +1448,7 @@
         "kind": "text",
         "default": "udp://0.0.0.0:5555",
         "required": false,
-        "help": "Comma-separated descriptors. Use udp://0.0.0.0:5555 for direct local dumpvdl2 input."
+        "help": "Comma-separated descriptors. The local VDL2 decoder is read from zmq://airwaves-dumpvdl2:5555; use udp://0.0.0.0:5555 for decoders that push JSON over UDP."
       },
       {
         "key": "ENABLE_LOCAL_DUMPVDL2",
@@ -1478,7 +1460,7 @@
           "true"
         ],
         "required": false,
-        "help": "When true, Airwaves installs or recreates dumpvdl2 and points it at this ACARS Hub."
+        "help": "When true, Airwaves installs or recreates dumpvdl2 and connects this ACARS Hub to it."
       },
       {
         "key": "LOCAL_DUMPVDL2_SDR",
@@ -1629,7 +1611,7 @@
         "label": "VDLM2 UDP input",
         "protocol": "udp",
         "port": 5555,
-        "description": "Input for dumpvdl2 decoded JSON."
+        "description": "Input for VDL2 decoders that push JSON over UDP. The local dumpvdl2 is read over ZMQ instead."
       }
     ],
     "suggested_feeds": [
@@ -1651,7 +1633,7 @@
         "host": "airwaves-acarshub",
         "port": 5555,
         "enabled": true,
-        "description": "Point local dumpvdl2 or acars_router VDLM2 output at this input."
+        "description": "Input for acars_router or other VDLM2 JSON over UDP. The local dumpvdl2 is read over ZMQ."
       }
     ],
     "links": [
