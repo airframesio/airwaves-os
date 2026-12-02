@@ -3,18 +3,30 @@
   "_comment": "Plain-language notes for each Airwaves OS release, shown on the control panel's Updates page. Add an entry before pinning a release (scripts/pin-manifest.py checks). Areas: manager (System manager), control (Control panel), catalog (App catalog: app versions), system (host OS files and scripts).",
   "releases": [
     {
-      "version": "1.0.57",
+      "version": "1.0.58",
       "released": "",
       "title": "What's new on the Updates page",
-      "summary": "What's new on the Updates page, and safer manager requests.",
+      "summary": "The Updates page shows what's new in each update.",
       "changes": [
         {
           "area": "control",
           "text": "The Updates page shows what's new in each update: release notes for every version between yours and the new one, and which apps change in the app catalog."
+        }
+      ]
+    },
+    {
+      "version": "1.0.57",
+      "released": "2026-12-02",
+      "title": "Security fixes",
+      "summary": "Security: the manager refuses cross-site requests and WebSocket upgrades, drops permissive CORS, and no longer backs up or restores catalog.json and docker-compose.yml.",
+      "changes": [
+        {
+          "area": "manager",
+          "text": "The manager refuses cross-site requests and WebSocket upgrades, and no longer allows requests from any website (permissive CORS removed)."
         },
         {
           "area": "manager",
-          "text": "Safer requests: the manager refuses cross-site requests, and restoring a backup never rolls back the app catalog or compose file."
+          "text": "Backups no longer save or restore the app catalog and compose file, so restoring an old backup can't roll them back."
         }
       ]
     },
