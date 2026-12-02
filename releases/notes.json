@@ -4,7 +4,7 @@
   "releases": [
     {
       "version": "1.0.60",
-      "released": "",
+      "released": "2026-12-02",
       "title": "App screenshots in the catalog",
       "summary": "Catalog pages show screenshots of each app and link to apps' own web interfaces.",
       "changes": [
