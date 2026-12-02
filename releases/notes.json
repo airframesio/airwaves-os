@@ -3,8 +3,20 @@
   "_comment": "Plain-language notes for each Airwaves OS release, shown on the control panel's Updates page. Add an entry before pinning a release (scripts/pin-manifest.py checks). Areas: manager (System manager), control (Control panel), catalog (App catalog: app versions), system (host OS files and scripts).",
   "releases": [
     {
-      "version": "1.0.60",
+      "version": "1.0.61",
       "released": "",
+      "title": "Fixes and navaids on the map",
+      "summary": "The map can show VORs, NDBs and waypoints.",
+      "changes": [
+        {
+          "area": "control",
+          "text": "Map: optional Fixes and navaids overlay with VORs, NDBs and waypoints from FAA NASR and OurAirports (off by default, not for navigation)."
+        }
+      ]
+    },
+    {
+      "version": "1.0.60",
+      "released": "2026-12-02",
       "title": "App screenshots in the catalog",
       "summary": "Catalog pages show screenshots of each app and link to apps' own web interfaces.",
       "changes": [
