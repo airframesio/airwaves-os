@@ -332,7 +332,8 @@
       "READSB_LAT": "",
       "READSB_LON": "",
       "TZ": "UTC",
-      "READSB_RTLSDR_DEVICE": ""
+      "READSB_RTLSDR_DEVICE": "",
+      "READSB_NET_ENABLE": "true"
     },
     "config_fields": [
       {
@@ -1338,7 +1339,7 @@
       },
       {
         "container_port": 5555,
-        "host_port": 5555,
+        "host_port": null,
         "protocol": "udp"
       },
       {
@@ -1602,7 +1603,7 @@
     "install_notes": [
       "ACARS Hub receives decoded data; assign SDRs on source decoder apps such as acarsdec, dumpvdl2, and dumphfdl.",
       "Install acarsdec with an SDR to receive classic ACARS, then explicitly enable local ACARS Hub forwarding or install it through this wizard.",
-      "The web UI is exposed on port 8900. UDP input ports 5550, 5555, 5556, 5557, and 5558 are published for local or external decoders."
+      "The web UI is exposed on port 8900. UDP input ports 5550, 5556, 5557, and 5558 are published for local or external decoders. VDL2 input 5555 is reachable only from other apps, at airwaves-acarshub:5555, because the manager uses host port 5555."
     ],
     "outputs": [
       {
