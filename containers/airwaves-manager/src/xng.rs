@@ -1101,6 +1101,7 @@ struct ChannelFile {
 }
 
 /// Render `station.toml`.
+#[cfg(test)]
 pub fn render_station(
     station_id: &str,
     feed_airframes: bool,
