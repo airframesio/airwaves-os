@@ -44,6 +44,11 @@ Releases:
   (which also brings beta and dev up to X). Full steps: `docs/UPDATES.md`.
 - Tags and manifest pushes to `main` need Kevin's go-ahead.
 
+## App catalog
+
+How to write a catalog entry, native screens (`control_page`), the app's own
+web UI (`web_app`) and catalog screenshots: [docs/APP-SDK.md](docs/APP-SDK.md).
+
 ## Conventions
 
 - Branch names start with `feature/`, `fix/`, `chore/` or `docs/`, never

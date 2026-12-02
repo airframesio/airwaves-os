@@ -1,0 +1,181 @@
+# Airwaves OS app SDK
+
+How to add an app to the Airwaves OS app catalog: the catalog entry, the
+screens and web apps it brings, and the screenshots shown on its catalog page.
+
+Every app is a Docker image. The catalog is one JSON file,
+`armbian/userpatches/extensions/airwaves-os/config/catalog.json`, installed on
+devices as `/etc/airwaves/catalog.json` and served by the manager at
+`GET /api/v1/apps/catalog`. Its schema is `CatalogApp` in
+`containers/airwaves-manager/src/domain/mod.rs`; the control app mirrors it in
+`client/src/lib/api.ts` (airframesio/airwaves-os-control).
+
+## 1. The catalog entry
+
+```jsonc
+{
+  "id": "my-decoder",                 // lowercase, becomes the container name airwaves-my-decoder
+  "name": "My Decoder",
+  "version": "1.2.3",                 // must equal the image tag
+  "category": "decoder",              // decoder | feeder | visualization | utility
+  "description": "One line for the catalog grid.",
+  "long_description": "A paragraph for the app page: what it does, what you see once it runs.",
+  "image": "ghcr.io/example/my-decoder:1.2.3", // pinned, never :latest
+  "icon": null,
+  "ports": [{ "container_port": 8080, "host_port": 8095, "protocol": "tcp" }],
+  "requires_sdr": true,
+  "sdr_types": ["rtl_sdr", "airspy"],
+  "env": { "TZ": "UTC" },             // defaults; install wizard values go on top
+  "config_fields": [],                // install wizard fields, see ConfigField
+  "command": [],                      // optional exec-form command with {{ENV}} tokens
+  "volumes": ["{{APP_DIR}}:/config"], // {{APP_DIR}} = /etc/airwaves/apps/<id>
+  "install_notes": ["Shown before the user confirms the install."],
+  "outputs": [],                      // section 2
+  "suggested_feeds": [],
+  "bundled_features": [],             // section 3
+  "screenshots": [],                  // section 4
+  "links": [{ "label": "Source", "url": "https://github.com/example/my-decoder" }]
+}
+```
+
+Rules the manager tests enforce (`cargo test baked_catalog`):
+
+- `image` is pinned to a tag and `version` equals that tag.
+- A `control_page` feature has a `path`; a `web_app` feature has a `port`
+  that the entry publishes as a `host_port`.
+- Screenshots live under `/app-screenshots/<id>/` or are https URLs, have a
+  caption, and name only features the entry declares.
+
+## 2. Outputs
+
+`outputs` say what the app produces, one card each on the app page.
+
+| kind | Use for |
+| --- | --- |
+| `messages` | Decoded messages (they show on Live messages when the manager can read them) |
+| `tracking` | Positions of aircraft, vessels, balloons (they show on the Map) |
+| `audio` | Audio streams |
+| `web` | A web page served by the container (give `protocol` and `port`) |
+| `raw` | Network streams or files for other programs (Beast, SBS, UDP JSON, ...) |
+| `metrics` | Prometheus or similar |
+
+Give `protocol` and `port` whenever there is something to connect to. Don't
+list an Airwaves OS screen as an output; that is a bundled feature.
+
+## 3. Screens and web apps (`bundled_features`)
+
+An app can bring two kinds of user interface. Both are listed in
+`bundled_features`, appear on the app page, and can have screenshots.
+
+### Native Airwaves OS screen: `control_page`
+
+A page built into the control app, shown in the sidebar only while the app is
+installed. rtl_airband's Airband page and xng's Feed Airframes page are
+examples.
+
+```json
+{
+  "id": "airband-control-page",
+  "kind": "control_page",
+  "label": "Airband",
+  "path": "/airband",
+  "entrypoint": "builtin:rtl-airband",
+  "description": "Adds the Airband item to the sidebar while installed: ..."
+}
+```
+
+A native screen is code in airwaves-os-control, so it ships with a control
+app release:
+
+1. Add the page under `client/src/pages/` and its route in `client/src/App.tsx`.
+2. Read the app's state through the manager (`client/src/lib/api.ts`,
+   `client/src/hooks/useAirwavesApi.ts`). Never call the container directly
+   from the browser: the manager is the only thing the gateway proxies.
+3. Show a useful empty state when the app is stopped, and demo data only in
+   demo mode (`demoModeEnabled`).
+4. Add the `control_page` feature to the catalog entry. `AppLayout` adds the
+   sidebar item from it while the app's container exists; a path that already
+   has a fixed sidebar item (such as `/airframes`) is not added twice.
+5. Follow the control app's conventions: US English, explicit loading and error
+   states, dark and light themes, and phone widths.
+
+`entrypoint` is `builtin:<app id>` for screens in the control app. Other forms
+are reserved for screens loaded from the app itself, which is not supported
+yet.
+
+### The app's own web UI: `web_app`
+
+The container serves its own web page on a published port: xng's dashboard,
+tar1090, AIS-catcher, ACARS Hub. Airwaves OS links to it ("Open" on the app
+page) at `http://<device>:<port><path>`.
+
+```json
+{
+  "id": "xng-dashboard",
+  "kind": "web_app",
+  "label": "xng dashboard",
+  "port": 8090,
+  "path": "/",
+  "description": "xng's built-in web app: a live map, a table of everything heard and a message stream."
+}
+```
+
+Requirements for the page:
+
+- It works over plain HTTP on the local network, from a different origin than
+  the control app, with no sign in (or the app's own).
+- It loads its assets from the container or pins CDN assets (SRI); devices
+  can be offline.
+- One entry per distinct page: xng lists its dashboard (`/`) and its airband
+  page (`/airband`) separately.
+
+## 4. Screenshots
+
+Screenshots appear as a filmstrip at the top of the app page; clicking one
+opens a gallery (arrow keys and swipe move between images).
+
+```json
+"screenshots": [
+  {
+    "src": "/app-screenshots/xng/dashboard-map.webp",
+    "caption": "Live map of aircraft and vessels, with the table of everything heard",
+    "feature": "xng-dashboard"
+  }
+]
+```
+
+| field | |
+| --- | --- |
+| `src` | `/app-screenshots/<id>/<file>` for images shipped with the control app, or an https URL |
+| `caption` | One sentence on what the image shows. Required |
+| `alt` | Alt text; the caption is used when absent |
+| `feature` | The `id` of the screen or web app shown, so the gallery labels it |
+| `width`, `height` | Optional pixel size |
+
+Shipped images go in airwaves-os-control
+`client/public/app-screenshots/<id>/`. The gateway serves them, so they work
+offline. A catalog can reach devices before the control app that holds its
+images; the filmstrip leaves out images that fail to load, but release the
+control app first when you add images.
+
+Guidelines:
+
+- 16:10, 1600 x 1000, WebP at quality about 80 (50 to 100 KB each).
+- Real data where you can. Mark nothing as demo in the image itself; never
+  show the Airwaves OS demo banner.
+- Dark theme, the browser chrome cropped off, no personal data (station
+  names and tails from your own feed are fine, account emails are not).
+- Order: the screen people use most first; 2 to 7 images.
+- Only images you may redistribute: the app's own repository under its
+  license, or ones you captured yourself.
+
+## 5. Checklist for a new app
+
+1. Catalog entry with a pinned image, outputs and install fields.
+2. `bundled_features` for each native screen and each web page the app serves.
+3. Screenshots in airwaves-os-control `client/public/app-screenshots/<id>/`
+   and listed in the entry.
+4. `cargo test` in `containers/airwaves-manager` and `npm run check` in the
+   control app.
+5. A PR in each repo with a screenshot of the new app page; release the
+   control app first, then the catalog.

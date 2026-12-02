@@ -76,6 +76,11 @@ xng's own `signal` numbers (`fetch_radio_health`, xng 0.32+, same rule); other
 radios in use come back "unavailable".
 `GET /hardware/sdr/signal-checks` lists the latest results.
 
+## App catalog
+
+How to write a catalog entry, native screens (`control_page`), the app's own
+web UI (`web_app`) and catalog screenshots: [docs/APP-SDK.md](docs/APP-SDK.md).
+
 ## Conventions
 
 - **Naming**: `airwaves` prefix everywhere. Config: `/etc/airwaves/`. Containers: `airwaves-*`.

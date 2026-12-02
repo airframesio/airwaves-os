@@ -315,6 +315,10 @@ pub struct CatalogApp {
     pub bundled_features: Vec<AppBundledFeature>,
     #[serde(default)]
     pub links: Vec<AppLink>,
+    /// Screenshots of the app's own web UI and of the Airwaves OS screens it
+    /// brings, shown as a filmstrip on the catalog page. See docs/APP-SDK.md.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub screenshots: Vec<AppScreenshot>,
     /// Extra mounts, Docker bind syntax ("source:target[:ro]"). A source of
     /// `{{APP_DIR}}` becomes the app's host config directory
     /// (/etc/airwaves/apps/<id>), created on install; any other source without
@@ -368,6 +372,27 @@ pub struct AppBundledFeature {
     pub description: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub entrypoint: Option<String>,
+    /// For kind "web_app": the host port the app's own web UI listens on.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub port: Option<u16>,
+}
+
+/// One screenshot on the catalog page. `src` is a path served by the control
+/// app (`/app-screenshots/<app>/<file>`) or an https URL.
+#[derive(Debug, Serialize, Deserialize, Clone, Default)]
+pub struct AppScreenshot {
+    pub src: String,
+    pub caption: String,
+    /// Alt text; the caption is used when absent.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub alt: Option<String>,
+    /// The bundled feature this shows (its `id`), when it shows one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub feature: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub width: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub height: Option<u32>,
 }
 
 #[derive(Debug, Serialize, Deserialize, Clone, Default)]
