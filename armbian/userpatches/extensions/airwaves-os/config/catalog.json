@@ -665,22 +665,6 @@
         "help": "Station/feed identifier required by the decoder container and sent with messages."
       },
       {
-        "key": "SERVER",
-        "label": "VDL2 output host",
-        "kind": "text",
-        "default": "airwaves-acarshub",
-        "required": false,
-        "help": "Local ACARS Hub is airwaves-acarshub. Use another hostname/IP to feed a remote hub."
-      },
-      {
-        "key": "SERVER_PORT",
-        "label": "VDL2 output port",
-        "kind": "number",
-        "default": "5555",
-        "required": false,
-        "help": "ACARS Hub listens for VDL2 JSON on UDP 5555 by default."
-      },
-      {
         "key": "TZ",
         "label": "Timezone",
         "kind": "text",
@@ -692,7 +676,7 @@
     "install_notes": [
       "Use an SDR and antenna tuned for VHF airband.",
       "The default VDL2 channels are common but regional channel use varies.",
-      "By default this decoder sends VDL2 JSON to the local ACARS Hub container at airwaves-acarshub:5555."
+      "Decoded VDL2 JSON is served over ZMQ on port 5555. ACARS Hub connects to it at zmq://airwaves-dumpvdl2:5555 when it installs this decoder for you."
     ],
     "outputs": [
       {

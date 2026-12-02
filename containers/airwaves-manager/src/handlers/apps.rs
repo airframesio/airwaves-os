@@ -603,8 +603,8 @@ pub async fn migrate_acarsdec_output_policy(state: &AppState) -> Result<(), AppE
         return Ok(());
     }
 
-    state.config.write_config(&config).await?;
-
+    // Recreate first and record the repair only once the container runs with
+    // it: if the pull or recreate fails, the next startup tries again.
     if recreate_acarsdec {
         let catalog = load_catalog().await;
         if let Some(app) = catalog.iter().find(|a| a.id == "acarsdec") {
@@ -614,12 +614,15 @@ pub async fn migrate_acarsdec_output_policy(state: &AppState) -> Result<(), AppE
             }
             if let Err(e) = state.docker.install_app(&app).await {
                 tracing::warn!(
-                    "Migrated acarsdec output policy but failed to recreate container: {}",
+                    "Could not recreate acarsdec with the repaired output settings; will retry at next start: {}",
                     e
                 );
+                return Ok(());
             }
         }
     }
+
+    state.config.write_config(&config).await?;
 
     Ok(())
 }
