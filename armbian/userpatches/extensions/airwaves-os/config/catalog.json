@@ -35,7 +35,12 @@
       "XNG_ATC_STATION_NAME": "",
       "XNG_TRANSCRIBE": "false",
       "XNG_SONDE_SCAN": "true",
-      "XNG_SONDE_LOCKOUT": ""
+      "XNG_SONDE_LOCKOUT": "",
+      "XNG_SONDE_CALLSIGN": "",
+      "XNG_SONDEHUB": "false",
+      "XNG_SONDEHUB_EMAIL": "",
+      "XNG_APRS": "false",
+      "XNG_APRS_CALLSIGN": ""
     },
     "config_fields": [
       {
@@ -133,6 +138,54 @@
         "default": "",
         "required": false,
         "help": "Frequencies or ranges in MHz the sonde scan never decodes, comma separated, e.g. 403.500, 401.100-401.200. Use it for local interference."
+      },
+      {
+        "key": "XNG_SONDE_CALLSIGN",
+        "label": "Radiosonde callsign",
+        "kind": "text",
+        "default": "",
+        "required": false,
+        "help": "Your callsign or station name for radiosonde uploads, e.g. KE7ABC. Needed for SondeHub and APRS."
+      },
+      {
+        "key": "XNG_SONDEHUB",
+        "label": "Upload radiosondes to SondeHub",
+        "kind": "select",
+        "default": "false",
+        "options": [
+          "false",
+          "true"
+        ],
+        "required": false,
+        "help": "Sends decoded radiosondes and the station position (as shared with feeder networks) to SondeHub, and shows SondeHub's landing predictions. Needs xng 0.35 or newer."
+      },
+      {
+        "key": "XNG_SONDEHUB_EMAIL",
+        "label": "SondeHub contact e-mail",
+        "kind": "text",
+        "default": "",
+        "required": false,
+        "help": "Optional. Lets SondeHub admins reach you if your uploads look wrong."
+      },
+      {
+        "key": "XNG_APRS",
+        "label": "Send radiosondes to APRS-IS",
+        "kind": "select",
+        "default": "false",
+        "options": [
+          "false",
+          "true"
+        ],
+        "required": false,
+        "help": "Each sonde in the air as an APRS object, plus a station beacon. Needs an amateur radio callsign and xng 0.35 or newer."
+      },
+      {
+        "key": "XNG_APRS_CALLSIGN",
+        "label": "APRS callsign",
+        "kind": "text",
+        "default": "",
+        "required": false,
+        "help": "Amateur callsign with SSID, e.g. KE7ABC-11. Defaults to the radiosonde callsign."
       }
     ],
     "command": [
@@ -200,6 +253,14 @@
         "port": 8090,
         "path": "/airband",
         "description": "Listen to airband channels in the browser, with a scanner, a mix of every channel, recent transmissions and live transcripts."
+      },
+      {
+        "id": "xng-sondes",
+        "kind": "web_app",
+        "label": "Radiosonde page",
+        "port": 8090,
+        "path": "/sondes",
+        "description": "Radiosondes heard by this station: live tracks, landing predictions, launch, burst and landing, Skew-T soundings, flight history and KML/CSV export."
       },
       {
         "id": "feed-airframes",
