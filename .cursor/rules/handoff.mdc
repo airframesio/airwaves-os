@@ -1,0 +1,24 @@
+---
+description: Continue or write the Claude / Grok handoff
+alwaysApply: true
+---
+
+Read CLAUDE.md and AGENTS.md before changing code when those files exist.
+
+If `.agent-handoff/CURRENT.md` exists, read it before editing code.
+Continue from its Next section. Do not redo items under Done. Respect
+Decisions and Do not.
+
+When the user says to hand back, fork, or switch to Claude:
+
+- Rewrite `.agent-handoff/CURRENT.md` in the format from
+  `docs/AGENT-HANDOFF.md`, with `Written by: grok`.
+- Stay on the current branch. Branch names start with `feature/`, `fix/`,
+  `chore/`, or `docs/`, never `claude/`.
+- Commit the file with the message
+  `docs: hand off in-progress work for the other agent`.
+- Tell the user the repo and branch so they can resume in Claude Code
+  with: read `.agent-handoff/CURRENT.md` and continue from Next.
+
+Do not put secrets, tokens, or feed credentials in the handoff.
+Delete `.agent-handoff/CURRENT.md` in the commit that finishes the task.
