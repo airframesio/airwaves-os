@@ -276,16 +276,13 @@ fn merge_discovered(
             || addr.is_unspecified()
             || ip == own.primary_ip
             || own.ips.contains(&ip)
-            || (!own_host.is_empty() && host_key(&hostname) == own_host)
             || (!own.id.is_empty() && device_id == own.id)
+            // The hostname only identifies this device when the answer
+            // carries no id: another box may be given the same name.
+            || (device_id.is_empty() && !own_host.is_empty() && host_key(&hostname) == own_host)
         {
             return;
         }
-        let key = if !device_id.is_empty() {
-            format!("id:{device_id}")
-        } else {
-            format!("host:{}", host_key(&hostname))
-        };
         let address = PeerAddr {
             host: ip.clone(),
             port: Some(port),
@@ -300,10 +297,17 @@ fn merge_discovered(
             address,
         };
         let hk = host_key(&hostname);
-        if let Some(existing) = out
-            .iter_mut()
-            .find(|(k, h, d)| d.ip == ip || *k == key || (!hk.is_empty() && *h == hk))
-        {
+        let id = device_id.to_string();
+        // Same device: same address, same id, or same hostname unless the
+        // ids say they are two devices.
+        if let Some(existing) = out.iter_mut().find(|(eid, h, d)| {
+            d.ip == ip
+                || (!id.is_empty() && *eid == id)
+                || (!hk.is_empty() && *h == hk && (id.is_empty() || eid.is_empty() || *eid == id))
+        }) {
+            if existing.0.is_empty() {
+                existing.0 = id;
+            }
             // Same device again: keep the address on our LAN.
             if existing.2.ip != ip
                 && same_subnet(&ip, &own.primary_ip)
@@ -319,7 +323,7 @@ fn merge_discovered(
             }
             return;
         }
-        out.push((key, hk, node));
+        out.push((id, hk, node));
     };
     // mDNS first: it gives the .local name people recognise.
     for (hostname, ip, port) in mdns {
@@ -949,6 +953,36 @@ mod tests {
         );
         let ips: Vec<_> = list.iter().map(|d| d.ip.as_str()).collect();
         assert_eq!(ips, vec!["192.168.88.40"]);
+    }
+
+    #[test]
+    fn same_name_with_another_id_is_another_device() {
+        let list = merge_discovered(
+            vec![],
+            vec![
+                (
+                    "airwaves-n100-1".into(),
+                    "192.168.88.60".into(),
+                    "other".into(),
+                ),
+                ("receiver".into(), "192.168.88.40".into(), "id-a".into()),
+                ("receiver".into(), "192.168.88.41".into(), "id-b".into()),
+            ],
+            &own(),
+            &["192.168.88.41".to_string()].into_iter().collect(),
+        );
+        let got: Vec<_> = list
+            .iter()
+            .map(|d| (d.ip.as_str(), d.already_paired))
+            .collect();
+        assert_eq!(
+            got,
+            vec![
+                ("192.168.88.40", false),
+                ("192.168.88.41", true),
+                ("192.168.88.60", false)
+            ]
+        );
     }
 
     #[test]
