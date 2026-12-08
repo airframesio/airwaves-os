@@ -3,6 +3,26 @@
   "_comment": "Plain-language notes for each Airwaves OS release, shown on the control panel's Updates page. Add an entry before pinning a release (scripts/pin-manifest.py checks). Areas: manager (System manager), control (Control panel), catalog (App catalog: app versions), system (host OS files and scripts).",
   "releases": [
     {
+      "version": "1.0.64",
+      "released": "2026-12-09",
+      "title": "Pairing lists only other devices",
+      "summary": "Pair a device no longer lists this device's own addresses, and xng 0.35.6 decodes every common radiosonde type.",
+      "changes": [
+        {
+          "area": "manager",
+          "text": "Pair a device lists only other Airwaves OS devices: this device's own addresses (127.0.0.1, its Docker networks and its LAN address) no longer show up, and a device with several addresses is listed once, by its address on your network."
+        },
+        {
+          "area": "manager",
+          "text": "The network scan checks the addresses of your real network instead of an internal Docker network, so it also finds devices when your router blocks mDNS."
+        },
+        {
+          "area": "catalog",
+          "text": "xng 0.35.6: decodes all common radiosonde types (Graw DFM, Meteomodem M10/M20, InterMet iMet, Lockheed LMS6, Meisei, RS92 and more), shows air taxi icons on its map, hides damaged ACARS frames, stays signed in to Airframes, and decodes many more ACARS report types."
+        }
+      ]
+    },
+    {
       "version": "1.0.63",
       "released": "2026-12-08",
       "title": "Pairing devices works again",

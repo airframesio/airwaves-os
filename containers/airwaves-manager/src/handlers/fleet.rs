@@ -207,33 +207,80 @@ pub async fn discover_nodes(
         .chain(existing_peers.iter().map(|p| p.id.clone()))
         .collect();
 
+    let own_hostname = {
+        use crate::ports::SystemPort;
+        state
+            .system
+            .get_info()
+            .map(|i| i.hostname)
+            .unwrap_or_default()
+    };
     let local_ip = get_primary_ip();
     let (mdns, swept) = futures::join!(mdns_browse(), sweep_subnet(&local_ip));
+    let own = OwnDevice {
+        ips: host_ipv4_addrs(),
+        primary_ip: local_ip,
+        hostname: own_hostname,
+        id: config.device.id.clone(),
+    };
 
-    Ok(Json(merge_discovered(
-        mdns,
-        swept,
-        &local_ip,
-        &config.device.id,
-        &paired,
-    )))
+    Ok(Json(merge_discovered(mdns, swept, &own, &paired)))
+}
+
+/// What identifies this device on the network, so a scan leaves it out.
+struct OwnDevice {
+    /// Every IPv4 address of the host: LAN, loopback and Docker bridges.
+    ips: Vec<String>,
+    /// The LAN address (route to the internet).
+    primary_ip: String,
+    hostname: String,
+    id: String,
+}
+
+/// `airwaves-1a2b3c.local.` and `Airwaves-1A2B3C` are the same host.
+fn host_key(hostname: &str) -> String {
+    let h = hostname.trim().trim_end_matches('.').to_ascii_lowercase();
+    h.strip_suffix(".local").map(str::to_string).unwrap_or(h)
+}
+
+/// Same /24 as the LAN address: the address other devices can reach.
+fn same_subnet(ip: &str, primary: &str) -> bool {
+    match (
+        ip.parse::<std::net::Ipv4Addr>(),
+        primary.parse::<std::net::Ipv4Addr>(),
+    ) {
+        (Ok(a), Ok(b)) => a.octets()[..3] == b.octets()[..3],
+        _ => false,
+    }
 }
 
 /// Joins mDNS answers (hostname, IP, port) and swept devices (hostname, IP,
-/// device id): this device left out, one entry per IP, sorted by address.
+/// device id): this device left out (any of its addresses, its hostname or
+/// its id; avahi announces it on loopback and every Docker bridge too), one
+/// entry per device (the address on our LAN when it has several), sorted by
+/// address.
 fn merge_discovered(
     mdns: Vec<(String, String, u16)>,
     swept: Vec<(String, String, String)>,
-    local_ip: &str,
-    own_id: &str,
+    own: &OwnDevice,
     paired: &std::collections::HashSet<String>,
 ) -> Vec<DiscoveredNode> {
-    let mut out: Vec<DiscoveredNode> = Vec::new();
+    let own_host = host_key(&own.hostname);
+    let mut out: Vec<(String, String, DiscoveredNode)> = Vec::new();
     let mut push = |hostname: String, ip: String, port: u16, device_id: &str| {
-        if ip == local_ip || (!own_id.is_empty() && device_id == own_id) {
+        let Ok(addr) = ip.parse::<std::net::Ipv4Addr>() else {
             return;
-        }
-        if out.iter().any(|d| d.ip == ip) {
+        };
+        if addr.is_loopback()
+            || addr.is_link_local()
+            || addr.is_unspecified()
+            || ip == own.primary_ip
+            || own.ips.contains(&ip)
+            || (!own.id.is_empty() && device_id == own.id)
+            // The hostname only identifies this device when the answer
+            // carries no id: another box may be given the same name.
+            || (device_id.is_empty() && !own_host.is_empty() && host_key(&hostname) == own_host)
+        {
             return;
         }
         let address = PeerAddr {
@@ -241,14 +288,42 @@ fn merge_discovered(
             port: Some(port),
         }
         .authority();
-        out.push(DiscoveredNode {
+        let node = DiscoveredNode {
             already_paired: paired.contains(&address)
                 || (!device_id.is_empty() && paired.contains(device_id)),
-            hostname,
-            ip,
+            hostname: hostname.clone(),
+            ip: ip.clone(),
             port,
             address,
-        });
+        };
+        let hk = host_key(&hostname);
+        let id = device_id.to_string();
+        // Same device: same address, same id, or same hostname unless the
+        // ids say they are two devices.
+        if let Some(existing) = out.iter_mut().find(|(eid, h, d)| {
+            d.ip == ip
+                || (!id.is_empty() && *eid == id)
+                || (!hk.is_empty() && *h == hk && (id.is_empty() || eid.is_empty() || *eid == id))
+        }) {
+            if existing.0.is_empty() {
+                existing.0 = id;
+            }
+            // Same device again: keep the address on our LAN.
+            if existing.2.ip != ip
+                && same_subnet(&ip, &own.primary_ip)
+                && !same_subnet(&existing.2.ip, &own.primary_ip)
+            {
+                let paired_before = existing.2.already_paired;
+                let name = existing.2.hostname.clone();
+                existing.2 = node;
+                existing.2.hostname = name;
+                existing.2.already_paired |= paired_before;
+            } else {
+                existing.2.already_paired |= node.already_paired;
+            }
+            return;
+        }
+        out.push((id, hk, node));
     };
     // mDNS first: it gives the .local name people recognise.
     for (hostname, ip, port) in mdns {
@@ -262,6 +337,7 @@ fn merge_discovered(
     for (hostname, ip, id) in &swept {
         push(hostname.clone(), ip.clone(), 80, id);
     }
+    let mut out: Vec<DiscoveredNode> = out.into_iter().map(|(_, _, d)| d).collect();
     out.sort_by_key(|d| {
         d.ip.parse::<std::net::Ipv4Addr>()
             .map(u32::from)
@@ -286,6 +362,7 @@ async fn mdns_browse() -> Vec<(String, String, u16)> {
             "-r",
             "-p",
             "-k",
+            "-l",
             "_http._tcp",
         ];
         let mut cmd = if via_nsenter {
@@ -394,22 +471,43 @@ async fn sweep_subnet(local_ip: &str) -> Vec<(String, String, String)> {
 
 // ---- Helpers ----
 
+/// Runs `ip` in the host's network namespace when the manager can (it sits
+/// on Docker bridges, so its own view gives a 172.x address).
+fn host_ip_json(args: &[&str]) -> Option<serde_json::Value> {
+    let via_nsenter = std::env::var("HOST_VIA_NSENTER")
+        .map(|v| v == "1" || v.eq_ignore_ascii_case("true"))
+        .unwrap_or(false);
+    let mut cmd = if via_nsenter {
+        let mut c = std::process::Command::new("nsenter");
+        c.args(["-t", "1", "-n", "--", "ip"]);
+        c
+    } else {
+        std::process::Command::new("ip")
+    };
+    let output = cmd.args(args).output().ok()?;
+    serde_json::from_slice(&output.stdout).ok()
+}
+
+/// The host's LAN address (the source of its route to the internet).
 fn get_primary_ip() -> String {
-    if let Ok(output) = std::process::Command::new("ip")
-        .args(["-4", "-j", "route", "get", "1.1.1.1"])
-        .output()
-    {
-        if let Ok(json) = serde_json::from_slice::<serde_json::Value>(&output.stdout) {
-            if let Some(arr) = json.as_array() {
-                if let Some(first) = arr.first() {
-                    if let Some(src) = first["prefsrc"].as_str() {
-                        return src.to_string();
-                    }
-                }
-            }
-        }
-    }
-    "unknown".to_string()
+    host_ip_json(&["-4", "-j", "route", "get", "1.1.1.1"])
+        .and_then(|j| j.get(0)?.get("prefsrc")?.as_str().map(str::to_string))
+        .unwrap_or_else(|| "unknown".to_string())
+}
+
+/// Every IPv4 address on the host's interfaces.
+fn host_ipv4_addrs() -> Vec<String> {
+    parse_ip_addr_json(&host_ip_json(&["-4", "-j", "addr"]).unwrap_or_default())
+}
+
+fn parse_ip_addr_json(json: &serde_json::Value) -> Vec<String> {
+    json.as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|iface| iface.get("addr_info")?.as_array())
+        .flatten()
+        .filter_map(|a| a.get("local")?.as_str().map(str::to_string))
+        .collect()
 }
 
 /// Fills a peer's live status, health and message rate.
@@ -774,6 +872,17 @@ mod tests {
         assert_eq!(unescape_avahi("a\\.b\\\\c\\032d"), "a.b\\c d");
     }
 
+    fn own() -> OwnDevice {
+        OwnDevice {
+            ips: ["127.0.0.1", "172.17.0.1", "172.18.0.1", "192.168.88.250"]
+                .map(String::from)
+                .to_vec(),
+            primary_ip: "192.168.88.250".into(),
+            hostname: "airwaves-n100-1".into(),
+            id: "own".into(),
+        }
+    }
+
     #[test]
     fn discovered_list_skips_this_device_and_marks_paired() {
         let paired: std::collections::HashSet<String> =
@@ -787,11 +896,10 @@ mod tests {
                     "id-aa".into(),
                 ),
                 ("airwaves-bb".into(), "192.168.88.12".into(), "id-bb".into()),
-                ("me".into(), "192.168.88.2".into(), "own".into()),
+                ("me".into(), "192.168.88.250".into(), "own".into()),
                 ("me-again".into(), "192.168.88.3".into(), "own".into()),
             ],
-            "192.168.88.2",
-            "own",
+            &own(),
             &paired,
         );
         let ips: Vec<_> = list
@@ -804,6 +912,89 @@ mod tests {
                 ("airwaves-bb", "192.168.88.12", true),
                 ("airwaves-aa.local", "192.168.88.249", false)
             ]
+        );
+    }
+
+    #[test]
+    fn own_loopback_docker_and_lan_announcements_are_left_out() {
+        // What BenCos18's N100 showed on 1.0.63: avahi answers for itself on
+        // lo, every Docker bridge and the LAN.
+        let mut mdns: Vec<(String, String, u16)> = [
+            "127.0.0.1",
+            "172.17.0.1",
+            "172.18.0.1",
+            "172.20.0.1",
+            "172.21.0.1",
+            "192.168.88.250",
+        ]
+        .iter()
+        .map(|ip| ("airwaves-n100-1.local".to_string(), ip.to_string(), 80))
+        .collect();
+        mdns.push(("airwaves-8fe01d.local".into(), "192.168.88.249".into(), 80));
+        let list = merge_discovered(mdns, vec![], &own(), &Default::default());
+        let ips: Vec<_> = list
+            .iter()
+            .map(|d| (d.hostname.as_str(), d.ip.as_str()))
+            .collect();
+        assert_eq!(ips, vec![("airwaves-8fe01d.local", "192.168.88.249")]);
+    }
+
+    #[test]
+    fn a_device_with_several_addresses_is_listed_once_on_our_lan() {
+        let list = merge_discovered(
+            vec![
+                ("airwaves-cc.local".into(), "10.5.0.7".into(), 80),
+                ("airwaves-cc.local".into(), "192.168.88.40".into(), 80),
+                ("Airwaves-CC.local.".into(), "172.30.0.1".into(), 80),
+            ],
+            vec![],
+            &own(),
+            &Default::default(),
+        );
+        let ips: Vec<_> = list.iter().map(|d| d.ip.as_str()).collect();
+        assert_eq!(ips, vec!["192.168.88.40"]);
+    }
+
+    #[test]
+    fn same_name_with_another_id_is_another_device() {
+        let list = merge_discovered(
+            vec![],
+            vec![
+                (
+                    "airwaves-n100-1".into(),
+                    "192.168.88.60".into(),
+                    "other".into(),
+                ),
+                ("receiver".into(), "192.168.88.40".into(), "id-a".into()),
+                ("receiver".into(), "192.168.88.41".into(), "id-b".into()),
+            ],
+            &own(),
+            &["192.168.88.41".to_string()].into_iter().collect(),
+        );
+        let got: Vec<_> = list
+            .iter()
+            .map(|d| (d.ip.as_str(), d.already_paired))
+            .collect();
+        assert_eq!(
+            got,
+            vec![
+                ("192.168.88.40", false),
+                ("192.168.88.41", true),
+                ("192.168.88.60", false)
+            ]
+        );
+    }
+
+    #[test]
+    fn host_addresses_come_from_ip_addr_json() {
+        let json = serde_json::json!([
+            {"ifname": "lo", "addr_info": [{"local": "127.0.0.1"}]},
+            {"ifname": "enp1s0", "addr_info": [{"local": "192.168.88.250"}]},
+            {"ifname": "docker0", "addr_info": [{"local": "172.17.0.1"}]}
+        ]);
+        assert_eq!(
+            parse_ip_addr_json(&json),
+            vec!["127.0.0.1", "192.168.88.250", "172.17.0.1"]
         );
     }
 
