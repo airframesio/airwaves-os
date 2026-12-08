@@ -4,7 +4,7 @@
   "releases": [
     {
       "version": "1.0.64",
-      "released": "2026-12-09",
+      "released": "2026-12-08",
       "title": "Pairing lists only other devices",
       "summary": "Pair a device no longer lists this device's own addresses, and xng 0.35.6 decodes every common radiosonde type.",
       "changes": [
