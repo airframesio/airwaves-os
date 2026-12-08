@@ -37,9 +37,7 @@ pub struct FleetStatus {
 }
 
 /// Get fleet status: this node + any configured peers
-pub async fn get_fleet(
-    State(state): State<AppState>,
-) -> Result<Json<FleetStatus>, AppError> {
+pub async fn get_fleet(State(state): State<AppState>) -> Result<Json<FleetStatus>, AppError> {
     let config = state.config.read_config().await?;
     let sys_info = {
         use crate::ports::SystemPort;
@@ -63,7 +61,9 @@ pub async fn get_fleet(
         role: "primary".to_string(),
         mode: "standalone".to_string(),
         forwarding_target: None,
-        last_seen: chrono::Utc::now().format("%Y-%m-%d %H:%M:%S UTC").to_string(),
+        last_seen: chrono::Utc::now()
+            .format("%Y-%m-%d %H:%M:%S UTC")
+            .to_string(),
         overview,
         messages_per_minute: rate,
         message_series: series,
@@ -87,6 +87,8 @@ pub async fn get_fleet(
 
 #[derive(Deserialize)]
 pub struct PairRequest {
+    /// What the owner typed: an IP or hostname, with or without `http://`,
+    /// a port or a trailing path.
     pub ip: String,
     pub name: Option<String>,
 }
@@ -96,43 +98,45 @@ pub async fn pair_node(
     State(state): State<AppState>,
     Json(req): Json<PairRequest>,
 ) -> Result<Json<FleetNode>, AppError> {
-    // Probe the remote node
-    let reachable = probe_peer(&req.ip).await;
-    if !reachable {
+    let addr = PeerAddr::parse(&req.ip).map_err(AppError::BadRequest)?;
+    let remote_info = find_peer(&addr).await.map_err(AppError::BadRequest)?;
+
+    let mut config = state.config.read_config().await?;
+    if !config.device.id.is_empty() && remote_info.device_id == config.device.id {
         return Err(AppError::BadRequest(format!(
-            "Cannot reach Airwaves OS at {}",
-            req.ip
+            "{} is this device. Enter the address of the other Airwaves OS device.",
+            addr.authority()
         )));
     }
 
-    // Fetch remote node info
-    let remote_info = fetch_remote_info(&req.ip).await?;
-
     let new_peer = FleetNode {
         id: remote_info.device_id,
-        name: req.name.unwrap_or(remote_info.hostname.clone()),
+        name: req
+            .name
+            .filter(|n| !n.trim().is_empty())
+            .unwrap_or(remote_info.hostname.clone()),
         hostname: remote_info.hostname,
-        ip: req.ip.clone(),
+        ip: remote_info.address.clone(),
         status: "online".to_string(),
         role: "secondary".to_string(),
         mode: "standalone".to_string(),
         forwarding_target: None,
-        last_seen: chrono::Utc::now().format("%Y-%m-%d %H:%M:%S UTC").to_string(),
+        last_seen: chrono::Utc::now()
+            .format("%Y-%m-%d %H:%M:%S UTC")
+            .to_string(),
         overview: None,
         messages_per_minute: None,
         message_series: None,
     };
 
-    // Save to config
-    let mut config = state.config.read_config().await?;
     let mut peers: Vec<FleetNode> = config
         .apps
         .get("fleet_peers")
         .and_then(|v| serde_json::from_value(v.clone()).ok())
         .unwrap_or_default();
 
-    // Remove existing entry for this IP
-    peers.retain(|p| p.ip != req.ip);
+    // Replace an earlier entry for the same device or address.
+    peers.retain(|p| p.ip != new_peer.ip && p.id != new_peer.id);
     peers.push(new_peer.clone());
 
     let peers_value = serde_json::to_value(&peers)?;
@@ -172,16 +176,21 @@ pub async fn unpair_node(
     Ok(Json(serde_json::json!({"status": "unpaired", "id": id})))
 }
 
-/// Discovered node from mDNS scan
+/// A device found by a network scan.
 #[derive(Debug, Serialize)]
 pub struct DiscoveredNode {
     pub hostname: String,
     pub ip: String,
     pub port: u16,
+    /// What to pair with: the IP, plus the port when it isn't 80.
+    pub address: String,
     pub already_paired: bool,
 }
 
-/// Scan local network for other Airwaves OS nodes via mDNS
+/// Finds other Airwaves OS devices on the local network: mDNS through the
+/// host's avahi (which advertises "Airwaves OS on <host>"), plus every
+/// address of this device's /24 that answers like an Airwaves OS device, for
+/// networks that drop multicast.
 pub async fn discover_nodes(
     State(state): State<AppState>,
 ) -> Result<Json<Vec<DiscoveredNode>>, AppError> {
@@ -191,45 +200,196 @@ pub async fn discover_nodes(
         .get("fleet_peers")
         .and_then(|v| serde_json::from_value(v.clone()).ok())
         .unwrap_or_default();
-    let existing_ips: std::collections::HashSet<String> =
-        existing_peers.iter().map(|p| p.ip.clone()).collect();
+    let paired: std::collections::HashSet<String> = existing_peers
+        .iter()
+        .filter_map(|p| PeerAddr::parse(&p.ip).ok())
+        .map(|a| a.authority())
+        .chain(existing_peers.iter().map(|p| p.id.clone()))
+        .collect();
 
     let local_ip = get_primary_ip();
-    let mut discovered = Vec::new();
+    let (mdns, swept) = futures::join!(mdns_browse(), sweep_subnet(&local_ip));
 
-    // Use avahi-browse to find _http._tcp services named "Airwaves OS"
-    if let Ok(output) = std::process::Command::new("avahi-browse")
-        .args(["-t", "-r", "-p", "_http._tcp"])
-        .output()
-    {
-        let stdout = String::from_utf8_lossy(&output.stdout);
-        for line in stdout.lines() {
-            let fields: Vec<&str> = line.split(';').collect();
-            // avahi-browse -p format: +;iface;proto;name;type;domain
-            // resolve format: =;iface;proto;name;type;domain;hostname;address;port;txt
-            if fields.len() >= 9 && fields[0] == "=" {
-                let name = fields[3];
-                let ip = fields[7];
-                let port: u16 = fields[8].parse().unwrap_or(80);
+    Ok(Json(merge_discovered(
+        mdns,
+        swept,
+        &local_ip,
+        &config.device.id,
+        &paired,
+    )))
+}
 
-                // Only include Airwaves OS nodes
-                if name.contains("Airwaves OS") && ip != local_ip {
-                    discovered.push(DiscoveredNode {
-                        hostname: fields[6].trim_end_matches('.').to_string(),
-                        ip: ip.to_string(),
-                        port,
-                        already_paired: existing_ips.contains(ip),
-                    });
-                }
-            }
+/// Joins mDNS answers (hostname, IP, port) and swept devices (hostname, IP,
+/// device id): this device left out, one entry per IP, sorted by address.
+fn merge_discovered(
+    mdns: Vec<(String, String, u16)>,
+    swept: Vec<(String, String, String)>,
+    local_ip: &str,
+    own_id: &str,
+    paired: &std::collections::HashSet<String>,
+) -> Vec<DiscoveredNode> {
+    let mut out: Vec<DiscoveredNode> = Vec::new();
+    let mut push = |hostname: String, ip: String, port: u16, device_id: &str| {
+        if ip == local_ip || (!own_id.is_empty() && device_id == own_id) {
+            return;
+        }
+        if out.iter().any(|d| d.ip == ip) {
+            return;
+        }
+        let address = PeerAddr {
+            host: ip.clone(),
+            port: Some(port),
+        }
+        .authority();
+        out.push(DiscoveredNode {
+            already_paired: paired.contains(&address)
+                || (!device_id.is_empty() && paired.contains(device_id)),
+            hostname,
+            ip,
+            port,
+            address,
+        });
+    };
+    // mDNS first: it gives the .local name people recognise.
+    for (hostname, ip, port) in mdns {
+        let id = swept
+            .iter()
+            .find(|(_, sip, _)| *sip == ip)
+            .map(|(_, _, id)| id.as_str())
+            .unwrap_or("");
+        push(hostname, ip, port, id);
+    }
+    for (hostname, ip, id) in &swept {
+        push(hostname.clone(), ip.clone(), 80, id);
+    }
+    out.sort_by_key(|d| {
+        d.ip.parse::<std::net::Ipv4Addr>()
+            .map(u32::from)
+            .unwrap_or(u32::MAX)
+    });
+    out
+}
+
+/// `avahi-browse` run on the host: the container has avahi-utils but no
+/// D-Bus link to the host's avahi-daemon, so a plain run finds nothing.
+/// Returns (hostname, IPv4, port) for each "Airwaves OS" service.
+async fn mdns_browse() -> Vec<(String, String, u16)> {
+    let via_nsenter = std::env::var("HOST_VIA_NSENTER")
+        .map(|v| v == "1" || v.eq_ignore_ascii_case("true"))
+        .unwrap_or(false);
+    let output = tokio::task::spawn_blocking(move || {
+        let browse = [
+            "timeout",
+            "5",
+            "avahi-browse",
+            "-t",
+            "-r",
+            "-p",
+            "-k",
+            "_http._tcp",
+        ];
+        let mut cmd = if via_nsenter {
+            let mut c = std::process::Command::new("nsenter");
+            c.args(["-t", "1", "-m", "-u", "-i", "-n", "-p", "--"])
+                .args(browse);
+            c
+        } else {
+            let mut c = std::process::Command::new(browse[0]);
+            c.args(&browse[1..]);
+            c
+        };
+        cmd.output().ok()
+    })
+    .await
+    .ok()
+    .flatten();
+    match output {
+        Some(o) => parse_avahi_browse(&String::from_utf8_lossy(&o.stdout)),
+        None => Vec::new(),
+    }
+}
+
+/// Reads `avahi-browse -p -r` output. Resolved lines are
+/// `=;iface;proto;name;type;domain;hostname;address;port;txt`, and names are
+/// escaped: `Airwaves\032OS\032on\032airwaves-1a2b3c`.
+fn parse_avahi_browse(stdout: &str) -> Vec<(String, String, u16)> {
+    let mut found: Vec<(String, String, u16)> = Vec::new();
+    for line in stdout.lines() {
+        let fields: Vec<&str> = line.split(';').collect();
+        if fields.len() < 9 || fields[0] != "=" || fields[2] != "IPv4" {
+            continue;
+        }
+        let name = unescape_avahi(fields[3]);
+        let txt = fields.get(9).copied().unwrap_or("");
+        if !name.contains("Airwaves OS") && !txt.contains("product=Airwaves OS") {
+            continue;
+        }
+        let ip = fields[7].to_string();
+        if ip.parse::<std::net::Ipv4Addr>().is_err() {
+            continue;
+        }
+        let port = fields[8].parse().unwrap_or(80);
+        let hostname = unescape_avahi(fields[6]).trim_end_matches('.').to_string();
+        if !found.iter().any(|(_, i, _)| *i == ip) {
+            found.push((hostname, ip, port));
         }
     }
+    found
+}
 
-    // Deduplicate by IP
-    discovered.sort_by(|a, b| a.ip.cmp(&b.ip));
-    discovered.dedup_by(|a, b| a.ip == b.ip);
+/// Undoes avahi's label escaping: `\032` is a byte in decimal, `\.` a dot.
+fn unescape_avahi(s: &str) -> String {
+    let b = s.as_bytes();
+    let mut out = Vec::with_capacity(b.len());
+    let mut i = 0;
+    while i < b.len() {
+        if b[i] == b'\\' && i + 3 < b.len() && b[i + 1..i + 4].iter().all(u8::is_ascii_digit) {
+            let n: u32 = s[i + 1..i + 4].parse().unwrap_or(0);
+            out.push(n.min(255) as u8);
+            i += 4;
+        } else if b[i] == b'\\' && i + 1 < b.len() {
+            out.push(b[i + 1]);
+            i += 2;
+        } else {
+            out.push(b[i]);
+            i += 1;
+        }
+    }
+    String::from_utf8_lossy(&out).into_owned()
+}
 
-    Ok(Json(discovered))
+/// Asks every address of this device's /24 (private ranges only) for
+/// `/api/v1/system/info` on port 80. Returns (hostname, IP, device id).
+async fn sweep_subnet(local_ip: &str) -> Vec<(String, String, String)> {
+    use futures::stream::StreamExt;
+    let Ok(local) = local_ip.parse::<std::net::Ipv4Addr>() else {
+        return Vec::new();
+    };
+    if !local.is_private() {
+        return Vec::new();
+    }
+    let Ok(client) = reqwest::Client::builder()
+        .connect_timeout(std::time::Duration::from_millis(800))
+        .timeout(std::time::Duration::from_millis(2000))
+        .no_proxy()
+        .build()
+    else {
+        return Vec::new();
+    };
+    let [a, b, c, me] = local.octets();
+    futures::stream::iter((1u8..=254).filter(move |d| *d != me))
+        .map(|d| {
+            let client = client.clone();
+            async move {
+                let ip = format!("{a}.{b}.{c}.{d}");
+                let info = fetch_info(&client, &format!("http://{ip}")).await.ok()?;
+                Some((info.hostname, ip, info.device_id))
+            }
+        })
+        .buffer_unordered(64)
+        .filter_map(|x| async move { x })
+        .collect()
+        .await
 }
 
 // ---- Helpers ----
@@ -261,7 +421,7 @@ async fn refresh_peer(mut peer: FleetNode) -> FleetNode {
         Ok(c) => c,
         Err(_) => return peer,
     };
-    let base = format!("http://{}:8080/api/v1", peer.ip);
+    let base = format!("{}/api/v1", peer_base_url(&peer.ip));
     let get_json = |path: &'static str| {
         let client = client.clone();
         let url = format!("{base}{path}");
@@ -281,7 +441,9 @@ async fn refresh_peer(mut peer: FleetNode) -> FleetNode {
     let reachable = overview.is_some() || stats.is_some() || probe_peer(&peer.ip).await;
     peer.status = if reachable { "online" } else { "offline" }.to_string();
     if reachable {
-        peer.last_seen = chrono::Utc::now().format("%Y-%m-%d %H:%M:%S UTC").to_string();
+        peer.last_seen = chrono::Utc::now()
+            .format("%Y-%m-%d %H:%M:%S UTC")
+            .to_string();
     }
     peer.overview = overview;
     if let Some(stats) = stats {
@@ -304,49 +466,211 @@ fn message_activity(stats: serde_json::Value) -> (Option<f64>, Option<Vec<u64>>)
     (rate, series)
 }
 
-async fn probe_peer(ip: &str) -> bool {
-    let url = format!("http://{}:8080/health", ip);
+/// Base URL of a stored peer. Peers are reached through their gateway on
+/// port 80 (the manager's own port 8080 isn't published on the network); a
+/// stored `host:port` keeps its port.
+fn peer_base_url(stored: &str) -> String {
+    match PeerAddr::parse(stored) {
+        Ok(a) => format!("http://{}", a.authority()),
+        Err(_) => format!("http://{stored}"),
+    }
+}
+
+async fn probe_peer(stored: &str) -> bool {
+    let url = format!("{}/health", peer_base_url(stored));
     let client = reqwest::Client::builder()
         .timeout(std::time::Duration::from_secs(3))
+        .no_proxy()
         .build();
     match client {
-        Ok(c) => c.get(&url).send().await.map(|r| r.status().is_success()).unwrap_or(false),
+        Ok(c) => c
+            .get(&url)
+            .send()
+            .await
+            .map(|r| r.status().is_success())
+            .unwrap_or(false),
         Err(_) => false,
+    }
+}
+
+/// A peer address as the owner typed it, reduced to host and optional port:
+/// `192.168.1.20`, `http://192.168.1.20/`, `airwaves-1a2b3c.local:8080`,
+/// `[fe80::1]`.
+#[derive(Debug, Clone, PartialEq)]
+struct PeerAddr {
+    host: String,
+    port: Option<u16>,
+}
+
+impl PeerAddr {
+    fn parse(input: &str) -> Result<Self, String> {
+        let typed = input.trim();
+        let bad = || {
+            format!(
+                "\"{typed}\" isn't an IP address or hostname. Enter something like 192.168.1.20 or airwaves-1a2b3c.local."
+            )
+        };
+        if typed.is_empty() {
+            return Err("Enter the IP address or hostname of the other device.".to_string());
+        }
+        let mut s = typed;
+        if let Some((scheme, rest)) = s.split_once("://") {
+            if !scheme.eq_ignore_ascii_case("http") && !scheme.eq_ignore_ascii_case("https") {
+                return Err(bad());
+            }
+            s = rest;
+        }
+        // Drop any path, query or fragment, then credentials.
+        let s = s.split(['/', '?', '#']).next().unwrap_or("");
+        let s = s.rsplit_once('@').map(|(_, h)| h).unwrap_or(s);
+
+        let (host, port) = if let Some(rest) = s.strip_prefix('[') {
+            let (h, after) = rest.split_once(']').ok_or_else(bad)?;
+            let port = match after.strip_prefix(':') {
+                Some(p) => Some(p),
+                None if after.is_empty() => None,
+                None => return Err(bad()),
+            };
+            (h.to_string(), port)
+        } else if s.matches(':').count() == 1 {
+            let (h, p) = s.split_once(':').unwrap_or((s, ""));
+            (h.to_string(), Some(p))
+        } else {
+            (s.to_string(), None)
+        };
+        let port = match port {
+            None | Some("") => None,
+            Some(p) => match p.parse::<u16>() {
+                Ok(n) if n > 0 => Some(n),
+                _ => return Err(format!("\"{p}\" isn't a valid port number.")),
+            },
+        };
+
+        let host = host.trim_end_matches('.').to_ascii_lowercase();
+        let valid = if host.contains(':') {
+            host.parse::<std::net::Ipv6Addr>().is_ok()
+        } else {
+            !host.is_empty()
+                && host.len() <= 253
+                && host.split('.').all(|label| {
+                    !label.is_empty()
+                        && label.len() <= 63
+                        && !label.starts_with('-')
+                        && !label.ends_with('-')
+                        && label.chars().all(|c| c.is_ascii_alphanumeric() || c == '-')
+                })
+        };
+        if !valid {
+            return Err(bad());
+        }
+        Ok(PeerAddr {
+            host,
+            port: port.filter(|p| *p != 80),
+        })
+    }
+
+    /// `host`, `host:port`, or `[v6]:port`; port 80 is left out.
+    fn authority(&self) -> String {
+        let host = if self.host.contains(':') {
+            format!("[{}]", self.host)
+        } else {
+            self.host.clone()
+        };
+        match self.port {
+            Some(p) if p != 80 => format!("{host}:{p}"),
+            _ => host,
+        }
     }
 }
 
 struct RemoteInfo {
     hostname: String,
     device_id: String,
+    /// The address that answered, as stored with the peer.
+    address: String,
 }
 
-async fn fetch_remote_info(ip: &str) -> Result<RemoteInfo, AppError> {
-    let url = format!("http://{}:8080/api/v1/system/info", ip);
-    let client = reqwest::Client::builder()
-        .timeout(std::time::Duration::from_secs(5))
-        .build()
-        .map_err(|e| AppError::Internal(e.to_string()))?;
+enum InfoError {
+    Unreachable(&'static str),
+    NotAirwaves,
+}
 
-    let resp: serde_json::Value = client
-        .get(&url)
+/// Reads `/api/v1/system/info` and checks it came from an Airwaves OS manager.
+async fn fetch_info(client: &reqwest::Client, base: &str) -> Result<RemoteInfo, InfoError> {
+    let resp = client
+        .get(format!("{base}/api/v1/system/info"))
         .send()
         .await
-        .map_err(|e| AppError::Internal(format!("Cannot reach remote: {}", e)))?
-        .json()
-        .await
-        .map_err(|e| AppError::Internal(format!("Invalid response: {}", e)))?;
+        .map_err(|e| {
+            InfoError::Unreachable(if e.is_timeout() {
+                "it didn't answer in time"
+            } else {
+                "nothing answered at that address"
+            })
+        })?;
+    if !resp.status().is_success() {
+        return Err(InfoError::NotAirwaves);
+    }
+    let body: serde_json::Value = resp.json().await.map_err(|_| InfoError::NotAirwaves)?;
+    remote_info_from(base, &body).ok_or(InfoError::NotAirwaves)
+}
 
-    let hostname = resp["hostname"].as_str().unwrap_or("unknown").to_string();
-    let device_id = resp["device_id"]
+fn remote_info_from(base: &str, body: &serde_json::Value) -> Option<RemoteInfo> {
+    body.get("airwaves_version")?;
+    let hostname = body.get("hostname")?.as_str()?.to_string();
+    let device_id = body["device_id"]
         .as_str()
         .filter(|s| !s.is_empty())
         .map(str::to_string)
         .unwrap_or_else(|| hostname.clone());
-
-    Ok(RemoteInfo {
+    Some(RemoteInfo {
         hostname,
         device_id,
+        address: base.trim_start_matches("http://").to_string(),
     })
+}
+
+/// Finds the Airwaves OS device at an address: on the port given, else the
+/// gateway on 80, then 8080 (a manager run on its own). Errors are written
+/// for the owner.
+async fn find_peer(addr: &PeerAddr) -> Result<RemoteInfo, String> {
+    let client = reqwest::Client::builder()
+        .connect_timeout(std::time::Duration::from_secs(4))
+        .timeout(std::time::Duration::from_secs(6))
+        .no_proxy()
+        .build()
+        .map_err(|e| format!("Couldn't start the request: {e}"))?;
+    let ports: Vec<Option<u16>> = match addr.port {
+        Some(p) => vec![Some(p)],
+        None => vec![None, Some(8080)],
+    };
+    let mut answered = false;
+    let mut reason = "";
+    for port in ports {
+        let a = PeerAddr {
+            host: addr.host.clone(),
+            port,
+        };
+        match fetch_info(&client, &format!("http://{}", a.authority())).await {
+            Ok(info) => return Ok(info),
+            Err(InfoError::NotAirwaves) => answered = true,
+            Err(InfoError::Unreachable(r)) => {
+                if reason.is_empty() {
+                    reason = r;
+                }
+            }
+        }
+    }
+    let shown = addr.authority();
+    if answered {
+        Err(format!(
+            "{shown} answered, but it isn't an Airwaves OS device, or its Airwaves OS is too old to pair. Update it and try again."
+        ))
+    } else {
+        Err(format!(
+            "Couldn't reach {shown} from this device ({reason}). Check that it's switched on and on the same network, and that http://{shown}/ opens in a browser."
+        ))
+    }
 }
 
 #[cfg(test)]
@@ -373,6 +697,124 @@ mod tests {
         .unwrap();
         assert!(peer.overview.is_none());
         // Live fields are left out when absent, so saved peer lists stay small.
-        assert!(serde_json::to_value(&peer).unwrap().get("overview").is_none());
+        assert!(serde_json::to_value(&peer)
+            .unwrap()
+            .get("overview")
+            .is_none());
+    }
+
+    fn addr(s: &str) -> PeerAddr {
+        PeerAddr::parse(s).unwrap()
+    }
+
+    #[test]
+    fn peer_address_accepts_every_way_people_type_it() {
+        for typed in [
+            "192.168.88.249",
+            " 192.168.88.249 ",
+            "http://192.168.88.249/",
+            "HTTP://192.168.88.249",
+            "https://192.168.88.249/fleet?x=1",
+            "192.168.88.249:80",
+            "http://192.168.88.249:80/",
+        ] {
+            assert_eq!(addr(typed).authority(), "192.168.88.249", "{typed}");
+        }
+        assert_eq!(
+            addr("Airwaves-1A2B3C.local.").authority(),
+            "airwaves-1a2b3c.local"
+        );
+        assert_eq!(addr("http://10.0.0.5:8080/").authority(), "10.0.0.5:8080");
+        assert_eq!(addr("[fe80::1]").authority(), "[fe80::1]");
+        assert_eq!(
+            addr("http://[fe80::1]:8080/x").authority(),
+            "[fe80::1]:8080"
+        );
+        assert_eq!(addr("fe80::1").authority(), "[fe80::1]");
+    }
+
+    #[test]
+    fn peer_address_rejects_junk_with_a_readable_message() {
+        for typed in [
+            "",
+            "   ",
+            "ftp://10.0.0.1",
+            "10.0.0.1:99999",
+            "my device",
+            "-bad.local",
+            "a..b",
+        ] {
+            let err = PeerAddr::parse(typed).unwrap_err();
+            assert!(!err.contains("Error"), "{typed}: {err}");
+        }
+        assert!(PeerAddr::parse("10.0.0.1:0").unwrap_err().contains("port"));
+    }
+
+    #[test]
+    fn stored_peers_are_reached_through_the_gateway() {
+        assert_eq!(peer_base_url("10.0.0.2"), "http://10.0.0.2");
+        assert_eq!(peer_base_url("10.0.0.2:8080"), "http://10.0.0.2:8080");
+    }
+
+    #[test]
+    fn avahi_names_are_unescaped_and_ipv6_skipped() {
+        let out = "+;eth0;IPv4;Airwaves\\032OS\\032on\\032airwaves-1a2b3c;Web Site;local\n\
+=;eth0;IPv6;Airwaves\\032OS\\032on\\032airwaves-1a2b3c;_http._tcp;local;airwaves-1a2b3c.local;fe80::1;80;\"product=Airwaves OS\"\n\
+=;eth0;IPv4;Airwaves\\032OS\\032on\\032airwaves-1a2b3c;_http._tcp;local;airwaves-1a2b3c.local;192.168.88.249;80;\"path=/\" \"product=Airwaves OS\"\n\
+=;eth0;IPv4;Airwaves\\032OS\\032on\\032airwaves-1a2b3c;_http._tcp;local;airwaves-1a2b3c.local;192.168.88.249;80;\n\
+=;eth0;IPv4;Printer;_http._tcp;local;printer.local;192.168.88.10;80;\n";
+        assert_eq!(
+            parse_avahi_browse(out),
+            vec![(
+                "airwaves-1a2b3c.local".to_string(),
+                "192.168.88.249".to_string(),
+                80
+            )]
+        );
+        assert_eq!(unescape_avahi("a\\.b\\\\c\\032d"), "a.b\\c d");
+    }
+
+    #[test]
+    fn discovered_list_skips_this_device_and_marks_paired() {
+        let paired: std::collections::HashSet<String> =
+            ["192.168.88.12".to_string()].into_iter().collect();
+        let list = merge_discovered(
+            vec![("airwaves-aa.local".into(), "192.168.88.249".into(), 80)],
+            vec![
+                (
+                    "airwaves-aa".into(),
+                    "192.168.88.249".into(),
+                    "id-aa".into(),
+                ),
+                ("airwaves-bb".into(), "192.168.88.12".into(), "id-bb".into()),
+                ("me".into(), "192.168.88.2".into(), "own".into()),
+                ("me-again".into(), "192.168.88.3".into(), "own".into()),
+            ],
+            "192.168.88.2",
+            "own",
+            &paired,
+        );
+        let ips: Vec<_> = list
+            .iter()
+            .map(|d| (d.hostname.as_str(), d.ip.as_str(), d.already_paired))
+            .collect();
+        assert_eq!(
+            ips,
+            vec![
+                ("airwaves-bb", "192.168.88.12", true),
+                ("airwaves-aa.local", "192.168.88.249", false)
+            ]
+        );
+    }
+
+    #[test]
+    fn only_airwaves_managers_count() {
+        let ok = serde_json::json!({"hostname": "airwaves-1a2b3c", "device_id": "d1", "airwaves_version": "1.0.62"});
+        let info = remote_info_from("http://192.168.88.249", &ok).unwrap();
+        assert_eq!(
+            (info.device_id.as_str(), info.address.as_str()),
+            ("d1", "192.168.88.249")
+        );
+        assert!(remote_info_from("http://x", &serde_json::json!({"hostname": "router"})).is_none());
     }
 }
