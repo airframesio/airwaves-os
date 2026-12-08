@@ -3,6 +3,26 @@
   "_comment": "Plain-language notes for each Airwaves OS release, shown on the control panel's Updates page. Add an entry before pinning a release (scripts/pin-manifest.py checks). Areas: manager (System manager), control (Control panel), catalog (App catalog: app versions), system (host OS files and scripts).",
   "releases": [
     {
+      "version": "1.0.63",
+      "released": "2026-12-08",
+      "title": "Pairing devices works again",
+      "summary": "Fleet can pair another Airwaves OS device on your network again, and finds devices on its own.",
+      "changes": [
+        {
+          "area": "manager",
+          "text": "Fleet pairing reaches the other device the same way your browser does, so pairing works again. Type its address any way you like: 192.168.1.20, http://192.168.1.20/, a hostname such as airwaves-1a2b3c.local, or with a port."
+        },
+        {
+          "area": "manager",
+          "text": "Scanning for devices works again. It uses mDNS and, when your router blocks that, checks the addresses on your local network for other Airwaves OS devices."
+        },
+        {
+          "area": "control",
+          "text": "Pair a device: the dialog scans as soon as it opens, pairs a found device in one click, and says in plain words why pairing failed (wrong address, nothing answered, not an Airwaves OS device, or this same device)."
+        }
+      ]
+    },
+    {
       "version": "1.0.62",
       "released": "2026-12-02",
       "title": "Radiosondes: band scanning and uploads",
