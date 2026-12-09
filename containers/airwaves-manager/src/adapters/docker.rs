@@ -79,6 +79,20 @@ impl DockerAdapter {
     }
 }
 
+/// Catalog `tmpfs` entries ("/run:exec,size=64M") as Docker wants them:
+/// mount point to options. Entries that aren't absolute paths are dropped.
+pub(crate) fn tmpfs_mounts(entries: &[String]) -> Option<HashMap<String, String>> {
+    let mounts: HashMap<String, String> = entries
+        .iter()
+        .filter_map(|e| {
+            let (path, opts) = e.split_once(':').unwrap_or((e.as_str(), ""));
+            let path = path.trim();
+            (path.starts_with('/') && !path.contains("..")).then(|| (path.to_string(), opts.trim().to_string()))
+        })
+        .collect();
+    (!mounts.is_empty()).then_some(mounts)
+}
+
 /// The Docker network apps run on (`network_mode` of every app container).
 pub const APPS_NETWORK: &str = "airwaves-apps";
 
@@ -674,6 +688,7 @@ impl DockerPort for DockerAdapter {
             devices,
             binds,
             device_cgroup_rules,
+            tmpfs: tmpfs_mounts(&app.tmpfs),
             ..Default::default()
         };
 
@@ -862,5 +877,14 @@ mod tests {
     fn acarsdec_runtime_env_drops_blank_gain() {
         let env = runtime_env_for_app(&acarsdec_with_gain("  "));
         assert!(!env.contains_key("GAIN"));
+    }
+
+    #[test]
+    fn tmpfs_entries() {
+        let m = tmpfs_mounts(&["/run:exec,size=64M".into(), "/var/log".into(), "relative:x".into()]).unwrap();
+        assert_eq!(m.len(), 2);
+        assert_eq!(m["/run"], "exec,size=64M");
+        assert_eq!(m["/var/log"], "");
+        assert!(tmpfs_mounts(&[]).is_none());
     }
 }

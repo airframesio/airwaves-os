@@ -237,6 +237,9 @@ pub async fn install_app(
     .await?;
 
     crate::location::check_mlat_install(&app, &config)?;
+    check_field_formats(&app)?;
+    let source_facts = crate::app_sources::facts(&state, &config).await;
+    let reapply_sources = crate::app_sources::check(&mut app, &catalog, &source_facts)?;
     if app.id == crate::xng::APP_ID {
         crate::xng::prepare(&mut app, &config, &devices).await?;
     }
@@ -247,6 +250,7 @@ pub async fn install_app(
     if let Err(e) = record_installed_app(&state, &app, pinned).await {
         tracing::warn!("Installed {} but failed to record in config: {}", app.id, e);
     }
+    reapply_source_apps(&state, &app.id, reapply_sources).await;
 
     for bundled_app in bundled_apps {
         let bundled_id = bundled_app.id.clone();
@@ -311,6 +315,7 @@ pub async fn reapply_app(
         app.env.insert(k, v);
     }
     let pinned = is_pinned_tag(&app, image_tag.as_deref());
+    let changed = !env.is_empty();
     apply_app_overrides(&mut app, env, image_tag);
     if app.id == crate::xng::APP_ID {
         crate::xng::clear_session_records(&mut app.env);
@@ -341,6 +346,19 @@ pub async fn reapply_app(
     .await?;
 
     crate::location::check_mlat_install(&app, &config)?;
+    check_field_formats(&app)?;
+    let source_facts = crate::app_sources::facts(state, &config).await;
+    // A config change must name a source that works. Updates and location
+    // changes (no new settings) go ahead with the recorded source, so a
+    // source that went away never blocks them.
+    let reapply_sources = match crate::app_sources::check(&mut app, &catalog, &source_facts) {
+        Ok(r) => r,
+        Err(e) if !changed => {
+            tracing::warn!("{}: {}", app.id, e);
+            Vec::new()
+        }
+        Err(e) => return Err(e),
+    };
     if app.id == crate::xng::APP_ID {
         crate::xng::prepare(&mut app, &config, &devices).await?;
     }
@@ -349,6 +367,7 @@ pub async fn reapply_app(
     if let Err(e) = record_installed_app(state, &app, pinned).await {
         tracing::warn!("Updated {} but failed to record new config: {}", app.id, e);
     }
+    reapply_source_apps(state, &app.id, reapply_sources).await;
 
     for bundled_app in bundled_apps {
         let bundled_id = bundled_app.id.clone();
@@ -371,6 +390,37 @@ pub async fn reapply_app(
     }
 
     Ok(container)
+}
+
+/// Re-create the source apps an install needs restarted (xng, to open its
+/// Beast output). Failures are logged: the app itself is installed, and its
+/// status shows the source as unreachable.
+async fn reapply_source_apps(state: &AppState, for_app: &str, ids: Vec<String>) {
+    for id in ids {
+        tracing::info!("{for_app}: re-applying {id} so it serves the data {for_app} needs");
+        if let Err(e) = Box::pin(reapply_app(state, &id, Default::default(), None)).await {
+            tracing::warn!("{for_app}: re-applying {id} failed: {e}");
+        }
+    }
+}
+
+/// Values the catalog gives a format for (`uuid`) must have it.
+fn check_field_formats(app: &CatalogApp) -> Result<(), AppError> {
+    for f in &app.config_fields {
+        if f.format.as_deref() != Some("uuid") {
+            continue;
+        }
+        let v = app.env.get(&f.key).map(|v| v.trim()).unwrap_or("");
+        if v.is_empty() && !f.required {
+            continue;
+        }
+        if app.id == crate::planewatch::APP_ID && f.key == crate::planewatch::API_KEY {
+            crate::planewatch::check_api_key(v).map_err(AppError::BadRequest)?;
+        } else if uuid::Uuid::parse_str(v).map_or(true, |u| u.is_nil()) {
+            return Err(AppError::BadRequest(format!("{}: expected an ID like 0a1b2c3d-1234-5678-9abc-0123456789ab.", f.label)));
+        }
+    }
+    Ok(())
 }
 
 /// True when an explicit image tag selects a version other than the catalog's.
@@ -966,6 +1016,27 @@ mod tests {
                 app.id
             );
         }
+    }
+
+    #[test]
+    fn baked_catalog_requirements_have_providers() {
+        let catalog = baked_catalog();
+        for app in &catalog {
+            for req in &app.requires {
+                assert!(app.env.contains_key(&req.host_key), "{}: {} not in env", app.id, req.host_key);
+                if let Some(pk) = &req.port_key {
+                    assert!(app.env.contains_key(pk), "{}: {pk} not in env", app.id);
+                }
+                assert!(!req.providers.is_empty(), "{}: no providers", app.id);
+                for id in &req.providers {
+                    let p = catalog.iter().find(|a| &a.id == id).unwrap_or_else(|| panic!("{}: provider {id} not in catalog", app.id));
+                    assert!(p.provides.iter().any(|x| x.kind == req.kind), "{}: {id} doesn't provide {}", app.id, req.kind);
+                }
+            }
+        }
+        let pw = catalog.iter().find(|a| a.id == "plane-watch").expect("plane-watch");
+        assert_eq!(pw.requires[0].providers[0], "xng", "xng is the recommended ADS-B source");
+        assert!(pw.config_fields.iter().any(|f| f.key == "API_KEY" && f.format.as_deref() == Some("uuid")));
     }
 
     #[test]

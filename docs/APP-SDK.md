@@ -129,6 +129,43 @@ Requirements for the page:
 - One entry per distinct page: xng lists its dashboard (`/`) and its airband
   page (`/airband`) separately.
 
+## 3a. Apps that need another app (`requires` / `provides`)
+
+A feeder that forwards data decoded by another app declares what it needs,
+and the apps that can serve it declare what they serve. Plane.Watch is the
+first:
+
+```jsonc
+// The feeder
+"requires": [{
+  "kind": "beast",                    // Mode S / ADS-B in Beast binary format
+  "label": "ADS-B source",
+  "description": "Shown in the install flow.",
+  "host_key": "BEASTHOST",            // env key that gets airwaves-<id> or a typed host
+  "port_key": "BEASTPORT",            // env key that gets the provider's port
+  "providers": ["xng", "readsb", "ultrafeeder"], // best first; the first is recommended
+  "allow_custom": true                // a receiver elsewhere on the network may be typed in
+}]
+
+// Each provider
+"provides": [{ "kind": "beast", "port": 30005 }] // port inside the app network
+```
+
+`GET /api/v1/apps/<id>/sources` lists the candidates with `ready`,
+`recommended` and, when one can't be picked yet, a `note` and an `action`
+(`install`, or `configure` with an `action_path`). xng serves Beast only
+while one of its radios is on ADS-B; the manager turns its Beast output on
+then, and re-applies xng once if its station file predates that. Installs
+and config changes are refused while the chosen source can't serve the
+data; updates go ahead with the recorded source. Every provider listed must
+`provide` the kind (`cargo test baked_catalog`).
+
+`tmpfs` takes in-memory mounts in Docker's `--tmpfs` form
+(`"/run:exec,size=64M"`), for images that write logs or run state there.
+
+A config field with `"format": "uuid"` must hold a non-nil UUID when it is
+set or required (Plane.Watch API keys).
+
 ## 4. Screenshots
 
 Screenshots appear as a filmstrip at the top of the app page; clicking one
