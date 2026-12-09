@@ -29,6 +29,8 @@ use crate::AppState;
 
 /// Container name prefix of every app on the app network.
 const PREFIX: &str = "airwaves-";
+/// The port xng opens its Beast output on (`xng::Outputs.beast`).
+const BEAST_PORT: u16 = 30005;
 
 #[derive(Debug, Serialize, Clone, PartialEq)]
 pub struct Candidate {
@@ -135,7 +137,7 @@ pub fn candidates(
                 port,
                 installed,
                 running,
-                ready: installed,
+                ready: installed && running,
                 recommended: i == 0,
                 note: None,
                 action: None,
@@ -144,6 +146,13 @@ pub fn candidates(
             if !installed {
                 c.note = Some(format!("{} isn't installed yet.", a.name));
                 c.action = Some("install");
+            } else if !running {
+                c.note = Some(format!(
+                    "{} is installed but not running. Start it in My Apps first.",
+                    a.name
+                ));
+                c.action = Some("configure");
+                c.action_path = Some("/apps");
             } else if a.id == crate::xng::APP_ID && req.kind == "beast" {
                 if !facts.xng.adsb {
                     c.ready = false;
@@ -156,8 +165,6 @@ pub fn candidates(
                 } else if !facts.xng.beast {
                     c.note = Some("xng restarts once to turn on its Beast output.".into());
                 }
-            } else if !running {
-                c.note = Some(format!("{} is installed but not running.", a.name));
             }
             c
         })
@@ -201,12 +208,16 @@ pub fn check(
                 }
             )));
         }
-        if let Some(id) = host.strip_prefix(PREFIX) {
+        // A host named after a catalog app's container is that app; any other
+        // name (even one starting with "airwaves-") is the user's own receiver.
+        let app_id = host
+            .strip_prefix(PREFIX)
+            .filter(|id| catalog.iter().any(|a| &a.id == id));
+        if let Some(id) = app_id {
             let Some(c) = cands.iter().find(|c| c.app_id == id) else {
                 return Err(AppError::BadRequest(format!(
                     "{host} can't be the {} for {}: it doesn't serve that data.",
-                    req.label,
-                    app.name
+                    req.label, app.name
                 )));
             };
             if !c.ready {
@@ -229,8 +240,7 @@ pub fn check(
         if !req.allow_custom {
             return Err(AppError::BadRequest(format!(
                 "Pick one of the apps on this device as the {} for {}.",
-                req.label,
-                app.name
+                req.label, app.name
             )));
         }
         if !valid_host(&host) {
@@ -252,7 +262,7 @@ pub fn check(
 
 /// The installed app ids and container states the checks need.
 pub async fn facts(state: &AppState, config: &AirwavesConfig) -> Facts {
-    let states = state
+    let states: HashMap<String, String> = state
         .docker
         .list_containers()
         .await
@@ -264,10 +274,22 @@ pub async fn facts(state: &AppState, config: &AirwavesConfig) -> Facts {
                 .map(|id| (id.to_string(), c.state.clone()))
         })
         .collect();
+    let mut xng = crate::xng::adsb_state();
+    // The station file says what xng starts with, not what the running xng
+    // does (a re-apply can write the file and then fail to pull the image):
+    // count Beast as on only when the running xng answers on its port.
+    if xng.beast {
+        let running = states
+            .get(crate::xng::APP_ID)
+            .is_some_and(|s| s == "running");
+        xng.beast = running
+            && crate::planewatch::reachable(&format!("{PREFIX}{}", crate::xng::APP_ID), BEAST_PORT)
+                .await;
+    }
     Facts {
         installed: crate::handlers::apps::recorded_app_ids(config),
         states,
-        xng: crate::xng::adsb_state(),
+        xng,
     }
 }
 
@@ -395,10 +417,14 @@ mod tests {
 
     #[test]
     fn check_refuses_missing_or_unready_sources() {
-        let facts = Facts {
+        let mut facts = Facts {
             installed: vec!["xng".into(), "readsb".into()],
             ..Default::default()
         };
+        facts.states.insert("xng".into(), "running".into());
+        // readsb installed but stopped.
+        assert!(check(&mut feeder("airwaves-readsb", ""), &catalog(), &facts).is_err());
+        facts.states.insert("readsb".into(), "running".into());
         assert!(check(&mut feeder("", ""), &catalog(), &facts).is_err());
         // Not installed.
         assert!(check(&mut feeder("airwaves-ultrafeeder", ""), &catalog(), &facts).is_err());
@@ -425,6 +451,7 @@ mod tests {
             },
             ..Default::default()
         };
+        facts.states.insert("xng".into(), "running".into());
         let mut f = feeder("airwaves-xng", "");
         assert_eq!(
             check(&mut f, &catalog(), &facts).unwrap(),
@@ -439,6 +466,13 @@ mod tests {
         let facts = Facts::default();
         assert!(check(&mut feeder("192.168.1.20", "30005"), &catalog(), &facts).is_ok());
         assert!(check(&mut feeder("pi.local", ""), &catalog(), &facts).is_ok());
+        // A receiver of the user's own named airwaves-*, not a catalog app.
+        assert!(check(
+            &mut feeder("airwaves-roof.local", "30005"),
+            &catalog(),
+            &facts
+        )
+        .is_ok());
         assert!(check(&mut feeder("bad host", "30005"), &catalog(), &facts).is_err());
         assert!(check(&mut feeder("pi.local", "99999"), &catalog(), &facts).is_err());
         let mut f = feeder("pi.local", "30005");

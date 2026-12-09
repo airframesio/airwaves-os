@@ -398,7 +398,14 @@ pub async fn reapply_app(
 async fn reapply_source_apps(state: &AppState, for_app: &str, ids: Vec<String>) {
     for id in ids {
         tracing::info!("{for_app}: re-applying {id} so it serves the data {for_app} needs");
-        if let Err(e) = Box::pin(reapply_app(state, &id, Default::default(), None)).await {
+        // Keep a version the user pinned; unpinned apps follow the catalog.
+        let tag = match state.config.read_config().await {
+            Ok(config) => recorded_app_image(&config, &id)
+                .filter(|(_, pinned)| *pinned)
+                .and_then(|(img, _)| crate::handlers::backups::image_tag(&img)),
+            Err(_) => None,
+        };
+        if let Err(e) = Box::pin(reapply_app(state, &id, Default::default(), tag)).await {
             tracing::warn!("{for_app}: re-applying {id} failed: {e}");
         }
     }

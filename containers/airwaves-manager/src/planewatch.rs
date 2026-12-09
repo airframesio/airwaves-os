@@ -155,7 +155,7 @@ async fn ask_plane_watch(key: &str) -> (Result<NetworkStatus, String>, String) {
     (result, checked_at)
 }
 
-async fn reachable(host: &str, port: u16) -> bool {
+pub(crate) async fn reachable(host: &str, port: u16) -> bool {
     let addr = format!("{host}:{port}");
     matches!(
         tokio::time::timeout(Duration::from_secs(2), tokio::net::TcpStream::connect(addr)).await,
