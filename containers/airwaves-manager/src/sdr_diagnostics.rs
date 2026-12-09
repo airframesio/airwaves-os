@@ -371,6 +371,20 @@ fn round(v: f64, places: i32) -> f64 {
     (v * f).round() / f
 }
 
+/// What to do about a mode whose decoders can't keep up. Iridium and ADS-B
+/// decode the whole capture rather than channels, so fewer channels doesn't
+/// apply to them.
+fn decoders_behind_suggestion(mode: &str) -> String {
+    match mode.to_ascii_lowercase().as_str() {
+        "iridium" => "Iridium decodes every burst in the whole capture, so it needs more CPU when the sky is busy and at higher sample rates: use the radio's lowest rate (2.5 MS/s on an Airspy R2) and keep xng up to date.".into(),
+        "adsb" => "ADS-B decodes the whole capture: lower this radio's sample rate, or move other modes off this host.".into(),
+        other => format!(
+            "Give {} fewer channels, or move a mode to another radio, so its decoders keep up.",
+            other.to_ascii_uppercase()
+        ),
+    }
+}
+
 fn per_minute(count: u64, seconds: u64) -> u64 {
     if seconds == 0 || seconds >= 60 {
         count
@@ -499,9 +513,11 @@ fn radio_diag(r: &Radio, all: &[Radio], health: &XngHealth, xng_running: bool) -
                         },
                     ));
                 }
+                let mut decoders_behind = false;
                 for m in &modes {
                     if m.behind_samples > 0 || m.cpu_percent.is_some_and(|c| c >= CPU_FULL) {
                         over = true;
+                        decoders_behind = true;
                         issues.push(issue(
                             "bad",
                             format!(
@@ -512,10 +528,7 @@ fn radio_diag(r: &Radio, all: &[Radio], health: &XngHealth, xng_running: bool) -
                                     .unwrap_or_else(|| "?".into())
                             ),
                         ));
-                        suggestions.push(format!(
-                            "Give {} fewer channels, or move a mode to another radio, so its decoders keep up.",
-                            m.mode.to_ascii_uppercase()
-                        ));
+                        suggestions.push(decoders_behind_suggestion(&m.mode));
                     }
                 }
                 if let Some(s) = &h.signal {
@@ -538,10 +551,15 @@ fn radio_diag(r: &Radio, all: &[Radio], health: &XngHealth, xng_running: bool) -
                     }
                 }
                 if overflows > 0 || h.dropped_samples_recent > 0 {
-                    suggestions.push(
+                    // xng drops what its decoders can't take as overflows,
+                    // so busy decoders explain the losses better than USB.
+                    suggestions.push(if decoders_behind {
+                        "These samples are lost because the decoders fall behind, not because of USB: xng drops what they can't take."
+                            .into()
+                    } else {
                         "Losing samples usually means the USB bus or the host can't keep up: see the bus above, or lower this radio's sample rate."
-                            .into(),
-                    );
+                            .into()
+                    });
                 }
             } else if !xng_running {
                 issues.push(issue("warn", "xng isn't running"));
@@ -1221,6 +1239,23 @@ mod tests {
             .issues
             .iter()
             .any(|i| i.text.contains("can't keep up")));
+    }
+
+    #[test]
+    fn iridium_behind_blames_decoders_not_usb() {
+        let radios = vec![radio("a", "101", "1-1", "airspy-r2", Some("iridium"))];
+        let mut h = health("101", 2_500_000.0, 150, true);
+        h.sdr = "driver=airspy,serial=101".into();
+        h.modes[0].mode = "iridium".into();
+        h.modes[0].cpu_percent = Some(97.0);
+        let out = evaluate(inputs(radios, XngHealth::Radios(vec![h])));
+        let s = &out.radios[0].suggestions;
+        assert!(s
+            .iter()
+            .any(|t| t.starts_with("Iridium decodes every burst")));
+        assert!(s.iter().any(|t| t.contains("not because of USB")));
+        assert!(!s.iter().any(|t| t.contains("fewer channels")));
+        assert!(!s.iter().any(|t| t.contains("USB bus or the host")));
     }
 
     #[test]
