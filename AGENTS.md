@@ -3,6 +3,19 @@
 Instructions for anyone (people and coding agents) changing Airwaves OS. The
 rest of the repository guide is in [CLAUDE.md](CLAUDE.md).
 
+## Switching between Claude and Grok
+
+The chat does not follow you to the other agent. In-progress work lives
+in `.agent-handoff/CURRENT.md` on this branch. When that file exists,
+read it before editing code and continue from its Next section. Do not
+redo Done.
+
+When Claude usage runs out, or when you should stop so the other agent
+can take over, follow [docs/AGENT-HANDOFF.md](docs/AGENT-HANDOFF.md).
+In Claude Code, `/fork` writes the handoff. Commit it on the current
+`feature/`, `fix/`, `chore/`, or `docs/` branch, never `claude/`.
+Grok Build reads the same file and writes it back the same way.
+
 ## Release channels: dev, then beta, then stable
 
 Devices follow one of three channels, each a manifest in `releases/`
