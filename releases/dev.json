@@ -10,17 +10,17 @@
   "notes_url": "https://github.com/airframesio/airwaves-os/releases/tag/v1.0.64",
   "components": {
     "manager": {
-      "version": "1.0.64",
+      "version": "1.0.65",
       "severity": "recommended",
       "image": "ghcr.io/airframesio/airwaves-manager",
-      "tag": "1.0.64"
+      "tag": "1.0.65-dev.202"
     },
     "gateway": {
-      "version": "1.0.64",
-      "control_app_version": "1.0.64",
+      "version": "1.0.65",
+      "control_app_version": "1.0.65",
       "severity": "recommended",
       "image": "ghcr.io/airframesio/airwaves-gateway",
-      "tag": "1.0.64"
+      "tag": "1.0.65-dev.202"
     },
     "compose": {
       "version": "2",
