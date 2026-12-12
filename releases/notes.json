@@ -4,7 +4,7 @@
   "releases": [
     {
       "version": "1.0.65",
-      "released": "2026-12-09",
+      "released": "2026-12-12",
       "title": "Plane.Watch feeding that sets itself up",
       "summary": "Plane.Watch now installs with an ADS-B source of your choice, xng first, checks your API key and shows whether Plane.Watch is receiving your feed.",
       "changes": [
