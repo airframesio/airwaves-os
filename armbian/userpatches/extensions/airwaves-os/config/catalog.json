@@ -234,6 +234,13 @@
         "description": "Per-radio health and per-mode counters at /metrics.",
         "protocol": "http",
         "port": 8090
+      },
+      {
+        "kind": "raw",
+        "label": "Beast output",
+        "description": "Mode S / ADS-B in Beast format for feeder apps on this device (airwaves-xng:30005), while a radio is on ADS-B.",
+        "protocol": "tcp",
+        "port": 30005
       }
     ],
     "suggested_feeds": [],
@@ -320,6 +327,12 @@
         "src": "/app-screenshots/xng/feed-airframes-atc.webp",
         "caption": "Pick ATC channels near you, shared across your airband radios",
         "feature": "feed-airframes"
+      }
+    ],
+    "provides": [
+      {
+        "kind": "beast",
+        "port": 30005
       }
     ]
   },
@@ -499,6 +512,12 @@
         "label": "sdr-enthusiasts image",
         "url": "https://github.com/sdr-enthusiasts/docker-adsb-ultrafeeder"
       }
+    ],
+    "provides": [
+      {
+        "kind": "beast",
+        "port": 30005
+      }
     ]
   },
   {
@@ -673,6 +692,12 @@
       {
         "label": "readsb source",
         "url": "https://github.com/wiedehopf/readsb"
+      }
+    ],
+    "provides": [
+      {
+        "kind": "beast",
+        "port": 30005
       }
     ]
   },
@@ -2128,7 +2153,7 @@
   {
     "id": "plane-watch",
     "name": "Plane.Watch Feeder",
-    "description": "Feeds ADS-B aircraft data to the Plane.Watch network. Connects to a local Beast source such as readsb or Ultrafeeder and forwards positions, with optional MLAT.",
+    "description": "Feeds ADS-B aircraft data to the Plane.Watch network from an ADS-B source on this device (xng, readsb or Ultrafeeder), with optional MLAT.",
     "version": "v0.0.11",
     "category": "feeder",
     "image": "ghcr.io/plane-watch/docker-plane-watch:v0.0.11",
@@ -2138,7 +2163,7 @@
     "sdr_types": [],
     "env": {
       "API_KEY": "",
-      "BEASTHOST": "airwaves-readsb",
+      "BEASTHOST": "",
       "BEASTPORT": "30005",
       "LAT": "",
       "LONG": "",
@@ -2153,22 +2178,24 @@
         "kind": "text",
         "default": "",
         "required": true,
-        "help": "Create a feeder at https://atc.plane.watch (Feeders -> New Feeder) to get your key."
+        "help": "Sign in at https://atc.plane.watch, open Feeders, choose New Feeder and copy the API key it shows (it looks like 0a1b2c3d-1234-5678-9abc-0123456789ab).",
+        "format": "uuid"
       },
       {
         "key": "BEASTHOST",
-        "label": "Beast source host",
+        "label": "ADS-B source",
         "kind": "text",
-        "default": "airwaves-readsb",
+        "default": "",
         "required": false,
-        "help": "Container providing Beast data (e.g. airwaves-readsb or airwaves-ultrafeeder)."
+        "help": "Where the Beast data comes from: airwaves-xng, airwaves-readsb, airwaves-ultrafeeder, or the address of a receiver on your network. Set by the Plane.Watch setup."
       },
       {
         "key": "BEASTPORT",
-        "label": "Beast source port",
+        "label": "ADS-B source port",
         "kind": "number",
         "default": "30005",
-        "required": false
+        "required": false,
+        "help": "30005 for apps on this device."
       },
       {
         "key": "LAT",
@@ -2214,11 +2241,11 @@
         "required": false
       }
     ],
-    "long_description": "Plane.Watch is a community flight tracking network. This feeder takes Beast-format ADS-B data from a local readsb or Ultrafeeder container and pushes it to Plane.Watch over TLS, optionally contributing MLAT timing data. It is a feeder/connector, not a decoder by itself.",
+    "long_description": "Plane.Watch is a community flight tracking network run by aviation enthusiasts. This app takes Beast-format ADS-B data from a source you pick (xng is recommended; readsb, Ultrafeeder or a receiver elsewhere on your network also work) and pushes it to Plane.Watch over TLS. With MLAT on, it also sends receiver timing so Plane.Watch can place aircraft that don't broadcast their position. The Plane.Watch page shows whether Plane.Watch is receiving your feed. It is a feeder, not a decoder: it needs an ADS-B source.",
     "install_notes": [
-      "Requires a running Beast source such as airwaves-readsb or airwaves-ultrafeeder.",
-      "Create a feeder at https://atc.plane.watch to obtain your API key before installing.",
-      "MLAT needs accurate antenna latitude, longitude, and altitude (with ft or m suffix)."
+      "Needs an ADS-B source: xng with a radio on ADS-B (recommended), readsb, Ultrafeeder, or a receiver elsewhere on your network.",
+      "Make a feeder at https://atc.plane.watch (Feeders, New Feeder) to get your API key.",
+      "MLAT uses the location in Settings, which must be exact and include the antenna's altitude."
     ],
     "outputs": [
       {
@@ -2236,6 +2263,35 @@
         "host": "feed.push.plane.watch",
         "port": 12345,
         "description": "Track the Plane.Watch feed handled by the Plane.Watch Feeder app."
+      }
+    ],
+    "tmpfs": [
+      "/run:exec,size=64M",
+      "/var/log"
+    ],
+    "requires": [
+      {
+        "kind": "beast",
+        "label": "ADS-B source",
+        "description": "Plane.Watch forwards aircraft decoded by another app. xng is recommended; readsb, Ultrafeeder or a receiver elsewhere on your network work too.",
+        "host_key": "BEASTHOST",
+        "port_key": "BEASTPORT",
+        "providers": [
+          "xng",
+          "readsb",
+          "ultrafeeder"
+        ],
+        "allow_custom": true
+      }
+    ],
+    "bundled_features": [
+      {
+        "id": "plane-watch-control-page",
+        "kind": "control_page",
+        "label": "Plane.Watch",
+        "path": "/plane-watch",
+        "entrypoint": "builtin:plane-watch",
+        "description": "Adds the Plane.Watch item to the sidebar while installed: whether Plane.Watch is receiving your ADS-B and MLAT, the ADS-B source, and the feeder's settings."
       }
     ],
     "links": [

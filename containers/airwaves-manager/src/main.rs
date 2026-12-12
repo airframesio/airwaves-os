@@ -10,6 +10,7 @@ use tracing_subscriber::{layer::SubscriberExt, util::SubscriberInitExt};
 mod adapters;
 mod airframes;
 mod airspy_probe;
+mod app_sources;
 mod link;
 mod location;
 mod auto_update;
@@ -21,6 +22,7 @@ mod forwarding;
 mod handlers;
 mod message_stats;
 mod netinstall;
+mod planewatch;
 mod remote;
 mod same_origin;
 mod ports;
@@ -118,6 +120,8 @@ fn api_router(state: AppState) -> Router {
         .route("/api/v1/apps/catalog", axum::routing::get(handlers::apps::list_catalog))
         .route("/api/v1/apps/install", axum::routing::post(handlers::apps::install_app))
         .route("/api/v1/apps/xng/radios", axum::routing::get(xng_radios::get_radios))
+        .route("/api/v1/apps/plane-watch/status", axum::routing::get(planewatch::get_status))
+        .route("/api/v1/apps/{id}/sources", axum::routing::get(app_sources::get_sources))
         .route(
             "/api/v1/apps/{id}/config",
             axum::routing::put(handlers::apps::update_app_config),

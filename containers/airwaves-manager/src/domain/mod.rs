@@ -325,6 +325,49 @@ pub struct CatalogApp {
     /// a leading "/" is a named Docker volume that survives reinstalls.
     #[serde(default)]
     pub volumes: Vec<String>,
+    /// In-memory mounts, Docker `--tmpfs` syntax ("/run:exec,size=64M").
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub tmpfs: Vec<String>,
+    /// Data this app needs from another app on the device, such as an ADS-B
+    /// Beast stream for a feeder. See `app_sources.rs` and docs/APP-SDK.md.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub requires: Vec<AppRequirement>,
+    /// Data this app serves to other apps on the device (the other half of
+    /// `requires`).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub provides: Vec<AppProvides>,
+}
+
+/// Something an app needs another app to serve, such as an ADS-B source.
+#[derive(Debug, Serialize, Deserialize, Clone, Default)]
+pub struct AppRequirement {
+    /// What is needed: `beast` (Mode S / ADS-B in Beast binary format).
+    pub kind: String,
+    /// Shown in the install flow, e.g. "ADS-B source".
+    pub label: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub description: Option<String>,
+    /// Env key that gets the source's host (container name or address).
+    pub host_key: String,
+    /// Env key that gets the source's port.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub port_key: Option<String>,
+    /// Catalog apps that can serve it, best first. The first is recommended.
+    #[serde(default)]
+    pub providers: Vec<String>,
+    /// Whether a source elsewhere on the network (host and port typed in)
+    /// may be used instead of an app on this device.
+    #[serde(default)]
+    pub allow_custom: bool,
+}
+
+/// Something an app serves to other apps on the device.
+#[derive(Debug, Serialize, Deserialize, Clone, Default)]
+pub struct AppProvides {
+    /// Same vocabulary as [`AppRequirement::kind`].
+    pub kind: String,
+    /// Port inside the app network (the container's own port).
+    pub port: u16,
 }
 
 #[derive(Debug, Serialize, Deserialize, Clone, Default)]

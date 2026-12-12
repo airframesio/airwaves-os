@@ -3,6 +3,34 @@
   "_comment": "Plain-language notes for each Airwaves OS release, shown on the control panel's Updates page. Add an entry before pinning a release (scripts/pin-manifest.py checks). Areas: manager (System manager), control (Control panel), catalog (App catalog: app versions), system (host OS files and scripts).",
   "releases": [
     {
+      "version": "1.0.65",
+      "released": "2026-12-09",
+      "title": "Plane.Watch feeding that sets itself up",
+      "summary": "Plane.Watch now installs with an ADS-B source of your choice, xng first, checks your API key and shows whether Plane.Watch is receiving your feed.",
+      "changes": [
+        {
+          "area": "control",
+          "text": "Installing Plane.Watch walks you through it: pick the ADS-B source (xng is recommended; readsb, Ultrafeeder or a receiver elsewhere on your network also work), paste your Plane.Watch API key, and check the location MLAT needs. Sources that aren't ready yet say what to do, such as installing xng or putting one of its radios on ADS-B."
+        },
+        {
+          "area": "control",
+          "text": "A Plane.Watch page appears in the sidebar while the app is installed. It shows whether Plane.Watch is receiving your ADS-B and MLAT data, whether the ADS-B source answers, and lets you change the source, the API key and MLAT."
+        },
+        {
+          "area": "manager",
+          "text": "xng serves its ADS-B data in Beast format to other apps on the device whenever one of its radios is on ADS-B, so feeders such as Plane.Watch can use it. If xng was set up before this, it restarts once when you pick it as a source."
+        },
+        {
+          "area": "manager",
+          "text": "Apps that need data from another app now say so, and an install is refused with a clear reason when the chosen source can't provide it. Plane.Watch API keys are checked before install."
+        },
+        {
+          "area": "catalog",
+          "text": "Plane.Watch feeder: no longer assumes readsb, keeps its logs in memory, and offers xng, readsb and Ultrafeeder as its ADS-B source."
+        }
+      ]
+    },
+    {
       "version": "1.0.64",
       "released": "2026-12-08",
       "title": "Pairing lists only other devices",

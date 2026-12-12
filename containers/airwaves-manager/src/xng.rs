@@ -75,6 +75,45 @@ pub const CONTAINER_SONDE_HISTORY: &str = "/var/cache/xng/sondes";
 /// `<serial|id>=<mhz>/<mhz>/...` separated by commas or newlines. SDRs not
 /// listed use the mode's built-in plan (xng picks the busiest window).
 pub const CHANNELS_KEY: &str = "XNG_CHANNELS";
+/// xng's Beast output inside the app network (dump1090 style), for feeder
+/// apps that need an ADS-B source (`provides: beast` in the catalog).
+const BEAST_LISTEN: &str = "0.0.0.0:30005";
+
+/// What the station file the manager last wrote says about ADS-B: whether a
+/// radio is on adsb, and whether the Beast output is on (files written by
+/// managers before 1.0.65 have no Beast output; re-applying xng adds it).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct AdsbState {
+    pub adsb: bool,
+    pub beast: bool,
+}
+
+pub fn adsb_state_of(station_toml: &str) -> AdsbState {
+    let Ok(v) = toml::from_str::<toml::Table>(station_toml) else {
+        return AdsbState::default();
+    };
+    let adsb = v
+        .get("session")
+        .and_then(|s| s.as_array())
+        .is_some_and(|ss| {
+            ss.iter()
+                .any(|s| s.get("mode").and_then(|m| m.as_str()) == Some("adsb"))
+        });
+    let beast = v
+        .get("outputs")
+        .and_then(|o| o.get("beast"))
+        .and_then(|b| b.as_str())
+        .is_some_and(|b| !b.trim().is_empty());
+    AdsbState { adsb, beast }
+}
+
+/// [`adsb_state_of`] for the installed xng's station file.
+pub fn adsb_state() -> AdsbState {
+    std::fs::read_to_string(apps_dir().join(APP_ID).join("station.toml"))
+        .map(|t| adsb_state_of(&t))
+        .unwrap_or_default()
+}
+
 /// Prefix of the keys that record which SDRs xng opened
 /// (`XNG_SDR_1=driver=rtlsdr,serial=...`), so other apps and the radio list
 /// see them as taken by xng. Written by [`prepare`]; never set by hand.
@@ -691,6 +730,10 @@ struct Outputs {
     airband: Option<AirbandOutputsFile>,
     #[serde(skip_serializing_if = "Option::is_none")]
     sonde: Option<SondeOutputsFile>,
+    /// Beast binary TCP server (Mode S / ADS-B) for feeder apps such as
+    /// Plane.Watch, on the app network only; set while a radio is on adsb.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    beast: Option<&'static str>,
 }
 
 /// `[outputs.sonde]`: radiosonde history and uploads.
@@ -1215,6 +1258,7 @@ pub fn render_station_with(
             },
             airband: airband_outputs,
             sonde,
+            beast: sessions.iter().any(|s| s.mode == "adsb").then_some(BEAST_LISTEN),
         },
         session: sessions
             .iter()
@@ -2139,5 +2183,29 @@ mod tests {
         assert!(!image_has_sonde_outputs(&format!("ghcr.io/airframesio/xng:0.34.3{digest}")));
         assert!(image_has_sonde_outputs(&format!("ghcr.io/airframesio/xng:0.35.0{digest}")));
         assert!(image_has_sonde_outputs(&format!("ghcr.io/airframesio/xng{digest}")));
+    }
+
+    #[test]
+    fn beast_output_follows_adsb_radios() {
+        let mut s = vec![Session {
+            sdr: "driver=rtlsdr,serial=A".into(),
+            mode: "acars".into(),
+            ..Default::default()
+        }];
+        let out = render_station("XX", true, None, &s, &Airband::default());
+        assert_eq!(adsb_state_of(&out), AdsbState { adsb: false, beast: false });
+        s.push(Session {
+            sdr: "driver=rtlsdr,serial=B".into(),
+            mode: "adsb".into(),
+            ..Default::default()
+        });
+        let out = render_station("XX", true, None, &s, &Airband::default());
+        let v: toml::Value = toml::from_str(&out).unwrap();
+        assert_eq!(v["outputs"]["beast"].as_str(), Some("0.0.0.0:30005"));
+        assert_eq!(adsb_state_of(&out), AdsbState { adsb: true, beast: true });
+        // A file from an older manager: adsb radio, no Beast output.
+        let old = out.replace("beast = \"0.0.0.0:30005\"\n", "");
+        assert_eq!(adsb_state_of(&old), AdsbState { adsb: true, beast: false });
+        assert_eq!(adsb_state_of("not toml ["), AdsbState::default());
     }
 }
