@@ -35,6 +35,10 @@
         {
           "area": "control",
           "text": "Feed Airframes has switches for xng's web interface and for feeding drones, and an Open xng button while the web interface is on."
+        },
+        {
+          "area": "manager",
+          "text": "SDR diagnostics no longer blames USB when xng's decoders are what falls behind, and gives Iridium and ADS-B advice that fits them instead of suggesting fewer channels."
         }
       ]
     },
