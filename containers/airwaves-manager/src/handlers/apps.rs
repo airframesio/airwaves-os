@@ -244,7 +244,11 @@ pub async fn install_app(
         crate::xng::prepare(&mut app, &config, &devices).await?;
     }
 
-    let container = state.docker.install_app(&with_position(&app, &config)).await?;
+    let installed = state.docker.install_app(&with_position(&app, &config)).await;
+    if app.id == crate::xng::APP_ID {
+        crate::xng::finish_station(installed.is_ok()).await;
+    }
+    let container = installed?;
     // Record the install in config.json so the app set survives reboots and the
     // manager can reconcile (re-create) it if its container ever goes missing.
     if let Err(e) = record_installed_app(&state, &app, pinned).await {
@@ -363,7 +367,11 @@ pub async fn reapply_app(
         crate::xng::prepare(&mut app, &config, &devices).await?;
     }
 
-    let container = state.docker.install_app(&with_position(&app, &config)).await?;
+    let installed = state.docker.install_app(&with_position(&app, &config)).await;
+    if app.id == crate::xng::APP_ID {
+        crate::xng::finish_station(installed.is_ok()).await;
+    }
+    let container = installed?;
     if let Err(e) = record_installed_app(state, &app, pinned).await {
         tracing::warn!("Updated {} but failed to record new config: {}", app.id, e);
     }

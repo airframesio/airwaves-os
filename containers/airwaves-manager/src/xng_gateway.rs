@@ -50,8 +50,11 @@ pub async fn get_gateway() -> Json<GatewayResponse> {
         Err(_) => return Json(interpret(None, None)),
     };
     let status = resp.status().as_u16();
-    let body = resp.text().await.ok();
-    Json(interpret(Some(status), body.as_deref()))
+    // A body cut off mid-read is a communication failure, not an old xng.
+    match resp.text().await {
+        Ok(body) => Json(interpret(Some(status), Some(&body))),
+        Err(_) => Json(interpret(None, None)),
+    }
 }
 
 #[cfg(test)]

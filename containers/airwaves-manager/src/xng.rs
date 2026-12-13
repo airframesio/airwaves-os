@@ -76,6 +76,34 @@ pub const APRS_CALLSIGN_KEY: &str = "XNG_APRS_CALLSIGN";
 pub const WEB_UI_KEY: &str = "XNG_WEB_UI";
 /// Feed drone detections to Airframes (`[outputs.airframes] drones`).
 pub const DRONES_KEY: &str = "XNG_AIRFRAMES_DRONES";
+/// The station file the running xng had, kept by [`prepare`] until the
+/// install that follows it succeeds.
+const STATION_PREV: &str = "station.toml.prev";
+
+/// After the install that followed [`prepare`]: on success forget the old
+/// station file; on failure put it back (or remove the new one when there
+/// was none), so the container still running keeps a file it can start with.
+pub async fn finish_station(installed: bool) {
+    finish_station_in(&apps_dir().join(APP_ID), installed).await
+}
+
+async fn finish_station_in(dir: &std::path::Path, installed: bool) {
+    let (path, prev) = (dir.join("station.toml"), dir.join(STATION_PREV));
+    let had_prev = tokio::fs::try_exists(&prev).await.unwrap_or(false);
+    let r = match (installed, had_prev) {
+        (true, true) => tokio::fs::remove_file(&prev).await,
+        (true, false) => Ok(()),
+        (false, true) => tokio::fs::rename(&prev, &path).await,
+        (false, false) => match tokio::fs::remove_file(&path).await {
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+            r => r,
+        },
+    };
+    if let Err(e) = r {
+        tracing::warn!("xng station file in {}: {e}", dir.display());
+    }
+}
+
 /// Modes whose whole output is drone detections (xng's
 /// `airframes_quic::is_drone_mode`); `ble`/`ble5` are general Bluetooth.
 pub fn is_drone_mode(mode: &str) -> bool {
@@ -1615,6 +1643,16 @@ pub async fn prepare(
         .await
         .map_err(|e| AppError::Internal(format!("create {}: {e}", dir.display())))?;
     let path = dir.join("station.toml");
+    // Keep the file the running xng was started with until the install
+    // succeeds: a failed pull leaves the old container, which may refuse
+    // modes only the new image has (restore_station puts it back).
+    let prev = dir.join(STATION_PREV);
+    let _ = tokio::fs::remove_file(&prev).await;
+    if tokio::fs::try_exists(&path).await.unwrap_or(false) {
+        tokio::fs::copy(&path, &prev)
+            .await
+            .map_err(|e| AppError::Internal(format!("keep {}: {e}", path.display())))?;
+    }
     tokio::fs::write(&path, toml)
         .await
         .map_err(|e| AppError::Internal(format!("write {}: {e}", path.display())))?;
@@ -1785,6 +1823,29 @@ mod tests {
             assert_eq!(sessions(&hackrf, &format!("2={m}")).unwrap()[0].mode, m);
         }
         assert!(sessions(&hackrf, "2=rid-wifi+ble").unwrap_err().contains("own"));
+    }
+
+    #[tokio::test]
+    async fn a_failed_install_puts_the_old_station_file_back() {
+        let dir = std::env::temp_dir().join(format!("xng-station-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let (path, prev) = (dir.join("station.toml"), dir.join(STATION_PREV));
+        std::fs::write(&path, "new").unwrap();
+        std::fs::write(&prev, "old").unwrap();
+        finish_station_in(&dir, false).await;
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "old");
+        assert!(!prev.exists());
+        std::fs::write(&path, "new").unwrap();
+        std::fs::write(&prev, "old").unwrap();
+        finish_station_in(&dir, true).await;
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "new");
+        assert!(!prev.exists());
+        // A first install that fails (no older file): the new one goes too.
+        std::fs::write(&path, "new").unwrap();
+        finish_station_in(&dir, false).await;
+        assert!(!path.exists());
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
