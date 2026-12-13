@@ -217,6 +217,34 @@ impl UpdaterAdapter {
         out.into_iter().map(|(_, n)| n).collect()
     }
 
+    /// The changelog entries of a catalog app after `from` up to `to`,
+    /// newest first. Versions that aren't x.y.z (image build tags) give none.
+    pub(crate) fn app_notes_in_range(
+        app: &serde_json::Value,
+        from: Option<&str>,
+        to: Option<&str>,
+    ) -> Vec<crate::domain::AppVersionNote> {
+        let (Some(lo), Some(hi)) = (
+            from.and_then(Self::parse_version),
+            to.and_then(Self::parse_version),
+        ) else {
+            return Vec::new();
+        };
+        let list: Vec<crate::domain::AppVersionNote> = app
+            .get("changelog")
+            .cloned()
+            .and_then(|v| serde_json::from_value(v).ok())
+            .unwrap_or_default();
+        let mut out: Vec<(semver::Version, crate::domain::AppVersionNote)> = list
+            .into_iter()
+            .filter_map(|n| Self::parse_version(&n.version).map(|v| (v, n)))
+            .filter(|(v, _)| *v > lo && *v <= hi)
+            .collect();
+        out.sort_by(|a, b| b.0.cmp(&a.0));
+        out.dedup_by(|a, b| a.0 == b.0);
+        out.into_iter().map(|(_, n)| n).collect()
+    }
+
     /// Apps added, removed or changed in version between two catalogs.
     pub(crate) fn diff_catalog(
         old: &[serde_json::Value],
@@ -246,10 +274,12 @@ impl UpdaterAdapter {
                     from: None,
                     to,
                     installed: is_installed(id),
+                    notes: Vec::new(),
                 }),
                 Some((_, prev)) => {
                     let from = field(prev, "version");
                     if from != to {
+                        let notes = Self::app_notes_in_range(app, from.as_deref(), to.as_deref());
                         out.push(CatalogChange {
                             id: id.clone(),
                             name,
@@ -257,6 +287,7 @@ impl UpdaterAdapter {
                             from,
                             to,
                             installed: is_installed(id),
+                            notes,
                         });
                     }
                 }
@@ -271,6 +302,7 @@ impl UpdaterAdapter {
                     from: field(app, "version"),
                     to: None,
                     installed: is_installed(id),
+                    notes: Vec::new(),
                 });
             }
         }
@@ -872,6 +904,50 @@ mod tests {
         assert_eq!(d[0].to.as_deref(), Some("0.34.0"));
         assert_eq!(d[1].change, "added");
         assert_eq!(d[2].change, "removed");
+    }
+
+    #[test]
+    fn catalog_diff_carries_every_app_version_since_the_installed_one() {
+        let old: Vec<serde_json::Value> =
+            serde_json::from_str(r#"[{"id":"xng","name":"xng","version":"0.35.6"}]"#).unwrap();
+        let new: Vec<serde_json::Value> = serde_json::from_str(
+            r#"[{"id":"xng","name":"xng","version":"0.38.0","changelog":[
+                {"version":"0.38.0","changes":["c"]},
+                {"version":"0.36.0","changes":["a"]},
+                {"version":"0.37.0","changes":["b"]},
+                {"version":"0.35.6","changes":["already installed"]},
+                {"version":"0.39.0","changes":["not offered"]}]}]"#,
+        )
+        .unwrap();
+        let d = UpdaterAdapter::diff_catalog(&old, &new, &["xng".to_string()]);
+        let got: Vec<&str> = d[0].notes.iter().map(|n| n.version.as_str()).collect();
+        assert_eq!(got, vec!["0.38.0", "0.37.0", "0.36.0"]);
+        // Build tags aren't versions: no notes rather than wrong ones.
+        let app: serde_json::Value = serde_json::from_str(
+            r#"{"changelog":[{"version":"1.0.0","changes":["x"]}]}"#,
+        )
+        .unwrap();
+        assert!(UpdaterAdapter::app_notes_in_range(&app, Some("latest-build-1"), Some("1.0.0")).is_empty());
+    }
+
+    /// The catalog's changelogs must parse, newest first, and the newest
+    /// entry must be the app's version.
+    #[test]
+    fn published_app_changelogs_are_valid() {
+        let catalog: Vec<crate::domain::CatalogApp> = serde_json::from_str(include_str!(
+            "../../../../armbian/userpatches/extensions/airwaves-os/config/catalog.json"
+        ))
+        .unwrap();
+        for app in catalog.iter().filter(|a| !a.changelog.is_empty()) {
+            assert_eq!(app.changelog[0].version, app.version, "{}", app.id);
+            let versions: Vec<semver::Version> = app
+                .changelog
+                .iter()
+                .map(|n| UpdaterAdapter::parse_version(&n.version).expect("x.y.z"))
+                .collect();
+            assert!(versions.windows(2).all(|w| w[0] > w[1]), "{}: newest first", app.id);
+            assert!(app.changelog.iter().all(|n| !n.changes.is_empty()), "{}", app.id);
+        }
     }
 
     /// notes.json must parse, and each entry's areas must be known ones.

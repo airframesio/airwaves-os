@@ -107,7 +107,9 @@ yet.
 
 The container serves its own web page on a published port: xng's dashboard,
 tar1090, AIS-catcher, ACARS Hub. Airwaves OS links to it ("Open" on the app
-page) at `http://<device>:<port><path>`.
+page) at `http://<device>:<port><path>`. xng's pages can be turned off
+(`XNG_WEB_UI=false`): the manager then leaves its port unpublished and the
+control app hides the links.
 
 ```json
 {
@@ -205,6 +207,23 @@ Guidelines:
 - Order: the screen people use most first; 2 to 7 images.
 - Only images you may redistribute: the app's own repository under its
   license, or ones you captured yourself.
+
+## 4a. What changed in each version (`changelog`)
+
+Apps with x.y.z versions can list, newest first, what each version brings.
+When an Airwaves OS update moves the app to a new version, the Updates page
+shows every entry after the version on the device up to the new one.
+
+```json
+"changelog": [
+  { "version": "0.38.0", "released": "2026-12-13", "changes": ["HFDL can also be sent to HFDL Observer."] },
+  { "version": "0.37.0", "released": "2026-12-12", "changes": ["New rail mode, ITC."] }
+]
+```
+
+The first entry's version must be the entry's `version` (`cargo test`
+checks). Write for someone with the device: what they will notice, in US
+English, no PR numbers. Keep the entries of earlier versions when you bump.
 
 ## 5. Checklist for a new app
 

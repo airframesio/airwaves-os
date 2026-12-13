@@ -2,11 +2,11 @@
   {
     "id": "xng",
     "name": "xng: Feed Airframes",
-    "version": "0.35.6",
+    "version": "0.38.0",
     "category": "decoder",
-    "description": "One decoder for every SDR: ACARS, VDL2, HFDL, ADS-B, AIS, satellite, airband voice and more, fed to Airframes under one station ID.",
-    "long_description": "xng decodes VHF ACARS, VDL Mode 2, HFDL, Mode S/ADS-B, UAT, AIS, Inmarsat Aero, Iridium and more in one process. Airwaves gives each free SDR a mode that suits its hardware (HF receivers decode HFDL; RTL-SDRs take ACARS, VDL2, ADS-B and AIS in turn), picks channels from xng's built-in plans and feeds Airframes with one station ID, suffixed per mode (XX-KSEA-ACARS, XX-KSEA-VDL2, ...). The install flow lists your radios, shows which ones other apps use or could give up, and lets you pick a mode, channels and gain for each. Once installed, xng's own web dashboard runs on port 8090: a live map of aircraft, vessels, beacons and satellites, a tabbed table of everything heard, a filterable message stream with the full decode of each message, and a page to listen to airband channels in the browser with live transcripts. Airwaves OS also shows xng's messages on Live messages and its positions on the Map, and its settings live on the Feed Airframes page.",
-    "image": "ghcr.io/airframesio/xng:0.35.6",
+    "description": "One decoder for every SDR: ACARS, VDL2, HFDL, ADS-B, AIS, satellite, airband voice, drones, rail and more, fed to Airframes under one station ID.",
+    "long_description": "xng decodes VHF ACARS, VDL Mode 2, HFDL, Mode S/ADS-B, UAT, AIS, Inmarsat Aero, Iridium, radiosondes, rail data radio and more in one process, and with a HackRF finds drones (Remote ID, DJI DroneID, drone control links, FPV video) and Bluetooth devices. Airwaves gives each free SDR a mode that suits its hardware (HF receivers decode HFDL; RTL-SDRs take ACARS, VDL2, ADS-B and AIS in turn), picks channels from xng's built-in plans and feeds Airframes with one station ID, suffixed per mode (XX-KSEA-ACARS, XX-KSEA-VDL2, ...). The install flow lists your radios, shows which ones other apps use or could give up, and lets you pick a mode, channels and gain for each. Once installed, xng's own web interface runs on port 8090 (turn it off in its settings to keep it off your network): a live map of aircraft, vessels, beacons and satellites, a tabbed table of everything heard, a filterable message stream with the full decode of each message, and a page to listen to airband channels in the browser with live transcripts. Airwaves OS also shows xng's messages on Live messages and its positions on the Map, and its settings live on the Feed Airframes page.",
+    "image": "ghcr.io/airframesio/xng:0.38.0",
     "icon": null,
     "ports": [
       {
@@ -40,7 +40,9 @@
       "XNG_SONDEHUB": "false",
       "XNG_SONDEHUB_EMAIL": "",
       "XNG_APRS": "false",
-      "XNG_APRS_CALLSIGN": ""
+      "XNG_APRS_CALLSIGN": "",
+      "XNG_WEB_UI": "true",
+      "XNG_AIRFRAMES_DRONES": "false"
     },
     "config_fields": [
       {
@@ -52,12 +54,24 @@
         "help": "Your Airframes station ident, for example XX-KSEA. xng adds -ACARS, -VDL2, -HFDL and so on per mode."
       },
       {
+        "key": "XNG_WEB_UI",
+        "label": "xng web interface",
+        "kind": "select",
+        "default": "true",
+        "options": [
+          "true",
+          "false"
+        ],
+        "required": false,
+        "help": "Serve xng's own web interface (live map, message stream, airband and radiosonde pages) on port 8090 of this device. Off keeps it off your network; Airwaves OS pages that show xng data keep working."
+      },
+      {
         "key": "XNG_MODES",
         "label": "SDR modes (optional)",
         "kind": "text",
         "default": "",
         "required": false,
-        "help": "Leave blank to let Airwaves choose. Otherwise serial=mode, comma separated, e.g. 00000001=acars, 00000002=adsb@40. Modes: airband, acars, vdl2, hfdl, adsb, uat, ads-l, aero, iridium, std-c, ais, vdes, dsc, navtex, sonde, sarsat, vor, ils, dme, aprs, meshtastic, meshcore, pocsag, flex, eot, atcs, time, or off. aero, vor, ils and dme need their channels in Channels per radio."
+        "help": "Leave blank to let Airwaves choose. Otherwise serial=mode, comma separated, e.g. 00000001=acars, 00000002=adsb@40. Modes: airband, acars, vdl2, hfdl, adsb, uat, ads-l, aero, iridium, std-c, ais, vdes, dsc, navtex, sonde, sarsat, vor, ils, dme, aprs, meshtastic, meshcore, fanet, pocsag, flex, eot, atcs, itc, time, rid-wifi, dji-droneid, drone-link, fpv, analog-video, ble, ble5, bt-classic, or off. aero, vor, ils and dme need their channels in Channels per radio. The drone and Bluetooth modes need a HackRF of their own."
       },
       {
         "key": "XNG_CHANNELS",
@@ -78,6 +92,18 @@
         ],
         "required": false,
         "help": "Send decoded messages to Airframes.io."
+      },
+      {
+        "key": "XNG_AIRFRAMES_DRONES",
+        "label": "Feed drone detections to Airframes",
+        "kind": "select",
+        "default": "false",
+        "options": [
+          "false",
+          "true"
+        ],
+        "required": false,
+        "help": "Also send drones found by the drone modes (Remote ID, DJI DroneID, drone links, FPV video) to Airframes. Off keeps them on this device. Needs xng 0.37 or newer."
       },
       {
         "key": "XNG_AIRBAND_CHANNELS",
@@ -195,8 +221,9 @@
     "install_notes": [
       "Uses every SDR that no other app has been given. Stop or reassign other decoders first if you want xng to use their radios.",
       "Set your station location in Settings so ADS-B and the map have a receiver position.",
-      "The xng dashboard (map and live messages) is on port 8090.",
-      "To feed ATC audio, set one or more SDRs to airband, list the channels, and sign this device in to Airframes."
+      "The xng web interface (map, live messages, airband and radiosondes) is on port 8090; turn it off in xng's settings if you don't want it on your network.",
+      "To feed ATC audio, set one or more SDRs to airband, list the channels, and sign this device in to Airframes.",
+      "The drone and Bluetooth modes need a HackRF given to them alone."
     ],
     "outputs": [
       {
@@ -215,9 +242,14 @@
         "description": "Live airband channels to listen to in the browser, fed to atc.airframes.io when ATC feeding is on."
       },
       {
+        "kind": "tracking",
+        "label": "Drones",
+        "description": "Remote ID, DJI DroneID, drone control links and FPV video found by a HackRF, on the xng dashboard's Drones view; fed to Airframes only when you turn that on."
+      },
+      {
         "kind": "web",
-        "label": "xng dashboard",
-        "description": "Live map, entity table and message stream.",
+        "label": "xng web interface",
+        "description": "Live map, entity table, message stream, airband and radiosonde pages, and the drone and rail views.",
         "protocol": "http",
         "port": 8090
       },
@@ -333,6 +365,56 @@
       {
         "kind": "beast",
         "port": 30005
+      }
+    ],
+    "changelog": [
+      {
+        "version": "0.38.0",
+        "released": "2026-12-13",
+        "changes": [
+          "The Airframes connection now opens every feed as soon as it connects and reports each radio's real health (overflows, lost samples, noise floor), so Airframes can tell a quiet radio from a stopped one.",
+          "Airwaves OS shows that connection on the Feed Airframes page: connected or not, the account it is linked to and the state of each feed.",
+          "HFDL can also be sent in dumphfdl's format to HFDL Observer and other tools that read it.",
+          "Rail ATCS decodes more real packets and Siemens code line groups."
+        ]
+      },
+      {
+        "version": "0.37.0",
+        "released": "2026-12-12",
+        "changes": [
+          "New rail mode, ITC: the 220 MHz Positive Train Control radio (wayside status, base station beacons, time and slot control), with a rail view in the dashboard.",
+          "Rail ATCS names 362 message types (was 53) and splits about 60 of them into fields; end-of-train decoding is stricter and reads the revised two-way layout.",
+          "Iridium decodes a busy band 13 times faster and sheds work instead of dropping samples when it falls behind.",
+          "One drone-link pass now also names Remote ID, Wi-Fi and Bluetooth drones.",
+          "Drone detections are sent to Airframes only when you turn that on."
+        ]
+      },
+      {
+        "version": "0.36.0",
+        "released": "2026-12-09",
+        "changes": [
+          "Drones: Remote ID over Wi-Fi and Bluetooth, DJI DroneID, encrypted drone control links, analog FPV video (with a live view) and RF fingerprinting, all in a new Drones view on the dashboard. These modes need a HackRF.",
+          "Bluetooth LE, Bluetooth 5 long range and Bluetooth Classic receivers.",
+          "FANET paragliders, gliders and weather stations, on LoRa and on the ADS-L channels; ADS-L on all three bands.",
+          "Better decoding everywhere, measured against the usual decoders: ACARS, ADS-B, AIS (with much less CPU), APRS, HFDL and Inmarsat Aero on weak signals.",
+          "Second-generation SARSAT beacons, real EPIRB decoding and VHF DSC channel 70; UAT weather graphics (FIS-B); more radiosonde types (iMet-4, MTS01, LMS6-1680).",
+          "RTL-SDR radios start streaming cleanly on first read, and Airspy radios use less CPU.",
+          "Each mode can feed several destinations at once."
+        ]
+      },
+      {
+        "version": "0.35.8",
+        "released": "2026-12-08",
+        "changes": [
+          "Radiosondes: weak Meteomodem M10/M20, Graw DFM-09 and Lockheed LMS6 sondes decode where auto_rx loses them, and RS92-NGP is supported."
+        ]
+      },
+      {
+        "version": "0.35.7",
+        "released": "2026-12-08",
+        "changes": [
+          "Once signed in to Airframes, xng links the stations it feeds to your account, and renames on the website follow."
+        ]
       }
     ]
   },

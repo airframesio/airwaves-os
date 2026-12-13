@@ -125,7 +125,11 @@ manager on every check (`release_notes` and `catalog_changes` in
 - **App catalog changes**, computed: when a catalog update is pending, the
   manager compares the installed `/etc/airwaves/catalog.json` with the
   manifest's catalog and lists apps added, removed or changed in version
-  (xng 0.33.0 -> 0.34.0), installed apps first. Nothing to write.
+  (xng 0.33.0 -> 0.34.0), installed apps first. An app whose entry has a
+  `changelog` also carries `notes`: every changelog entry after the installed
+  version up to the new one, newest first, so someone on xng 0.35.6 offered
+  0.38.0 reads what 0.35.7, 0.35.8, 0.36.0, 0.37.0 and 0.38.0 bring. Versions
+  that aren't `x.y.z` (image build tags such as `latest-build-845`) get none.
 
 Writing notes: say what someone with the device will notice, in US English,
 without PR numbers or internal names ("The Backups page loads again", not

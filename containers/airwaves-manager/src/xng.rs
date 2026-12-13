@@ -70,6 +70,17 @@ pub const APRS_KEY: &str = "XNG_APRS";
 /// APRS callsign with SSID (default the sonde callsign).
 pub const APRS_CALLSIGN_KEY: &str = "XNG_APRS_CALLSIGN";
 /// Radiosonde history inside the container (the cache volume).
+/// Publish xng's own web interface (dashboard, airband and sonde pages) on
+/// the device's port 8090. Off keeps it on the app network, where Airwaves
+/// OS still reads it.
+pub const WEB_UI_KEY: &str = "XNG_WEB_UI";
+/// Feed drone detections to Airframes (`[outputs.airframes] drones`).
+pub const DRONES_KEY: &str = "XNG_AIRFRAMES_DRONES";
+/// First xng that reads `drones` under `[outputs.airframes]`; older images
+/// refuse a station file that has it.
+pub const DRONES_XNG: (u32, u32, u32) = (0, 37, 0);
+/// The container port xng serves its web interface and API on.
+pub const HTTP_CONTAINER_PORT: u16 = 8080;
 pub const CONTAINER_SONDE_HISTORY: &str = "/var/cache/xng/sondes";
 /// Optional per-SDR channel lists for plan modes,
 /// `<serial|id>=<mhz>/<mhz>/...` separated by commas or newlines. SDRs not
@@ -129,8 +140,21 @@ pub const CONTAINER_ATC_CREDENTIALS: &str = "/etc/xng/atc.json";
 pub const MODES: &[&str] = &[
     "airband", "acars", "vdl2", "hfdl", "adsb", "uat", "ads-l", "aero", "iridium", "std-c",
     "ais", "vdes", "dsc", "navtex", "sonde", "sarsat", "vor", "ils", "dme", "aprs",
-    "meshtastic", "meshcore", "pocsag", "flex", "eot", "atcs", "time",
+    "meshtastic", "meshcore", "fanet", "pocsag", "flex", "eot", "atcs", "itc", "time",
+    "rid-wifi", "dji-droneid", "drone-link", "fpv", "analog-video", "ble", "ble5", "bt-classic",
 ];
+
+/// First xng release that runs each newer mode; older images refuse a
+/// station file that names it.
+pub fn mode_min_xng(mode: &str) -> Option<(u32, u32, u32)> {
+    match mode {
+        "fanet" | "rid-wifi" | "dji-droneid" | "drone-link" | "fpv" | "analog-video" | "ble"
+        | "ble5" | "bt-classic" => Some((0, 36, 0)),
+        "itc" => Some((0, 37, 0)),
+        _ => None,
+    }
+}
+
 
 /// Modes xng has no built-in channel plan for: the radio needs its own list.
 pub fn needs_channels(mode: &str) -> bool {
@@ -234,6 +258,18 @@ pub fn mode_band_mhz(mode: &str) -> Option<(f64, f64)> {
         "eot" => (452.9, 458.0),
         "atcs" => (896.0, 936.0),
         "time" => (2.5, 20.0),
+        // FANET on the ADS-L channels: 868.2 (EU) and 920.8 MHz.
+        "fanet" => (868.0, 921.0),
+        // ITC (rail PTC) channels 80 to 220 on the 25 kHz raster.
+        "itc" => (219.5, 223.1),
+        // 2.4 GHz Wi-Fi channel 6 and the drone control/video bands.
+        "rid-wifi" => (2400.0, 2483.5),
+        "drone-link" => (2400.0, 2483.5),
+        "dji-droneid" => (2399.0, 5832.0),
+        // 5.8 GHz analog FPV video.
+        "fpv" | "analog-video" => (5645.0, 5945.0),
+        // Bluetooth advertising channels (2402, 2426, 2480 MHz).
+        "ble" | "ble5" | "bt-classic" => (2402.0, 2480.0),
         _ => return None,
     })
 }
@@ -261,7 +297,7 @@ pub fn supported_modes(device_type: &SdrType) -> Vec<&'static str> {
 pub fn max_span_mhz(mode: &str) -> f64 {
     match mode {
         "hfdl" | "dsc" | "navtex" | "time" => 0.6,
-        "meshtastic" | "meshcore" | "ads-l" => 1.6,
+        "meshtastic" | "meshcore" | "ads-l" | "fanet" => 1.6,
         _ => 1.9,
     }
 }
@@ -269,7 +305,11 @@ pub fn max_span_mhz(mode: &str) -> f64 {
 /// Modes that decode the whole capture at one frequency; they take no
 /// channel list.
 pub fn is_wideband(mode: &str) -> bool {
-    matches!(mode, "adsb" | "uat")
+    matches!(
+        mode,
+        "adsb" | "uat" | "rid-wifi" | "dji-droneid" | "drone-link" | "fpv" | "analog-video"
+            | "ble" | "ble5" | "bt-classic"
+    )
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -820,6 +860,8 @@ pub fn sonde_outputs(
 struct AirframesOutput {
     enabled: bool,
     auto_suffix: bool,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    drones: bool,
 }
 
 #[derive(Serialize)]
@@ -1221,6 +1263,7 @@ pub fn render_station(
 }
 
 /// [`render_station`] with the radiosonde block.
+#[cfg(test)]
 pub fn render_station_with(
     station_id: &str,
     feed_airframes: bool,
@@ -1228,6 +1271,20 @@ pub fn render_station_with(
     sessions: &[Session],
     airband: &Airband,
     sonde: Option<SondeOutputsFile>,
+) -> String {
+    render_station_full(station_id, feed_airframes, receiver_pos, sessions, airband, sonde, false)
+}
+
+/// [`render_station_with`], also feeding drone detections to Airframes
+/// when `drones` is set (xng [`DRONES_XNG`] or newer only).
+pub fn render_station_full(
+    station_id: &str,
+    feed_airframes: bool,
+    receiver_pos: Option<(f64, f64)>,
+    sessions: &[Session],
+    airband: &Airband,
+    sonde: Option<SondeOutputsFile>,
+    drones: bool,
 ) -> String {
     let pos = receiver_pos.map(|(lat, lon)| format!("{lat:.4},{lon:.4}"));
     let has_airband = sessions.iter().any(|s| s.mode == "airband");
@@ -1255,6 +1312,7 @@ pub fn render_station_with(
             airframes: AirframesOutput {
                 enabled: feed_airframes,
                 auto_suffix: true,
+                drones: drones && feed_airframes,
             },
             airband: airband_outputs,
             sonde,
@@ -1294,6 +1352,22 @@ pub fn render_station_with(
         "# Written by airwaves-manager from the xng app settings; edits are\n\
          # replaced on the next install or reconfigure.\n{body}"
     )
+}
+
+/// Publish xng's web interface on the host, or not (XNG_WEB_UI, on by
+/// default). Without the host port it stays reachable on the app network
+/// as `airwaves-xng:8080`, which is all Airwaves OS itself needs.
+pub fn apply_web_ui(app: &mut CatalogApp) {
+    let on = app
+        .env
+        .get(WEB_UI_KEY)
+        .map(|v| v.trim().to_ascii_lowercase())
+        .is_none_or(|v| !matches!(v.as_str(), "false" | "0" | "no" | "off"));
+    if !on {
+        for p in app.ports.iter_mut().filter(|p| p.container_port == HTTP_CONTAINER_PORT) {
+            p.host_port = None;
+        }
+    }
 }
 
 /// Station idents are short uppercase tokens (letters, digits, '-', '_').
@@ -1418,6 +1492,18 @@ pub async fn prepare(
         ));
     }
 
+    // Modes newer than the installed xng.
+    if let Some((s, v)) = sessions.iter().find_map(|s| {
+        mode_min_xng(&s.mode)
+            .filter(|v| !image_at_least(&app.image, *v))
+            .map(|v| (s, v))
+    }) {
+        return Err(AppError::BadRequest(format!(
+            "{} needs xng {}.{}.{} or newer, and this device has {}. Update xng first.",
+            s.mode, v.0, v.1, v.2, app.image
+        )));
+    }
+
     let mut sessions = sessions;
     if !image_hears_wide_airband(&app.image) {
         for s in sessions.iter_mut().filter(|s| s.mode == "airband") {
@@ -1500,7 +1586,20 @@ pub async fn prepare(
     } else {
         None
     };
-    let toml = render_station_with(&station_id, feed, receiver_pos(config), &sessions, &airband, sonde);
+    let drones = flag(DRONES_KEY, false);
+    if drones && feed && !image_at_least(&app.image, DRONES_XNG) {
+        tracing::info!("xng drones: this xng image can't feed drone detections; update xng to use it");
+    }
+    let drones = drones && image_at_least(&app.image, DRONES_XNG);
+    let toml = render_station_full(
+        &station_id,
+        feed,
+        receiver_pos(config),
+        &sessions,
+        &airband,
+        sonde,
+        drones,
+    );
     let dir = apps_dir().join(APP_ID);
     tokio::fs::create_dir_all(&dir)
         .await
@@ -1661,6 +1760,69 @@ mod tests {
         // xng 0.30.1 captures airband at its plan rate: 2 MHz per radio.
         assert!(!image_hears_wide_airband("ghcr.io/airframesio/xng:0.30.1"));
         assert!(image_hears_wide_airband("ghcr.io/airframesio/xng:0.31.0"));
+    }
+
+    #[test]
+    fn drone_and_bluetooth_modes_need_a_hackrf_of_their_own() {
+        let rtl = vec![dev("usb-1-1", SdrType::RtlSdr, Some("1"))];
+        assert!(sessions(&rtl, "1=rid-wifi").unwrap_err().contains("can't tune"));
+        assert!(sessions(&rtl, "1=ble").unwrap_err().contains("can't tune"));
+        // ITC (220 MHz) and FANET (868/921 MHz) are in an RTL-SDR's range.
+        assert_eq!(sessions(&rtl, "1=itc").unwrap()[0].mode, "itc");
+        assert_eq!(sessions(&rtl, "1=fanet").unwrap()[0].mode, "fanet");
+        let hackrf = vec![dev("usb-1-2", SdrType::HackRf, Some("2"))];
+        for m in ["rid-wifi", "dji-droneid", "drone-link", "fpv", "analog-video", "ble", "ble5", "bt-classic"] {
+            assert_eq!(sessions(&hackrf, &format!("2={m}")).unwrap()[0].mode, m);
+        }
+        assert!(sessions(&hackrf, "2=rid-wifi+ble").unwrap_err().contains("own"));
+    }
+
+    #[test]
+    fn newer_modes_say_which_xng_they_need() {
+        assert_eq!(mode_min_xng("itc"), Some((0, 37, 0)));
+        assert_eq!(mode_min_xng("ble"), Some((0, 36, 0)));
+        assert_eq!(mode_min_xng("acars"), None);
+        assert!(!image_at_least("ghcr.io/airframesio/xng:0.35.6", mode_min_xng("fanet").unwrap()));
+        assert!(image_at_least("ghcr.io/airframesio/xng:0.38.0", mode_min_xng("itc").unwrap()));
+    }
+
+    #[test]
+    fn drone_feeding_goes_in_the_airframes_block() {
+        let d = vec![dev("usb-1-2", SdrType::HackRf, Some("2"))];
+        let s = sessions(&d, "2=rid-wifi").unwrap();
+        let on = render_station_full("XX", true, None, &s, &Airband::default(), None, true);
+        let v: toml::Value = toml::from_str(&on).unwrap();
+        assert_eq!(v["outputs"]["airframes"]["drones"].as_bool(), Some(true));
+        // Off, or with feeding off, the key is left out (older xng refuse it).
+        let off = render_station_full("XX", true, None, &s, &Airband::default(), None, false);
+        assert!(!off.contains("drones"));
+        let no_feed = render_station_full("XX", false, None, &s, &Airband::default(), None, true);
+        assert!(!no_feed.contains("drones"));
+    }
+
+    #[test]
+    fn web_interface_is_published_unless_turned_off() {
+        let catalog: Vec<CatalogApp> = serde_json::from_str(include_str!(
+            "../../../armbian/userpatches/extensions/airwaves-os/config/catalog.json"
+        ))
+        .unwrap();
+        let xng = catalog.iter().find(|a| a.id == APP_ID).unwrap().clone();
+        assert_eq!(xng.env.get(WEB_UI_KEY).map(String::as_str), Some("true"));
+        let host = |a: &CatalogApp| {
+            a.ports.iter().find(|p| p.container_port == HTTP_CONTAINER_PORT).unwrap().host_port
+        };
+        let mut on = xng.clone();
+        apply_web_ui(&mut on);
+        assert_eq!(host(&on), Some(8090));
+        let mut off = xng.clone();
+        off.env.insert(WEB_UI_KEY.into(), "false".into());
+        apply_web_ui(&mut off);
+        assert_eq!(host(&off), None);
+        // Older recorded settings have no key: on.
+        let mut old = xng;
+        old.env.remove(WEB_UI_KEY);
+        apply_web_ui(&mut old);
+        assert_eq!(host(&old), Some(8090));
     }
 
     #[test]
@@ -2061,7 +2223,13 @@ mod tests {
         assert!(!hf.contains(&"adsb") && !hf.contains(&"sonde"));
         let airspy = supported_modes(&SdrType::Airspy);
         assert!(airspy.contains(&"adsb") && !airspy.contains(&"hfdl"));
-        assert_eq!(supported_modes(&SdrType::RtlSdr).len(), MODES.len());
+        // RTL-SDRs tune everything below 1.77 GHz; the 2.4/5.8 GHz drone
+        // and Bluetooth modes are HackRF only.
+        let rtl = supported_modes(&SdrType::RtlSdr);
+        assert_eq!(rtl.len(), MODES.len() - 8);
+        assert!(rtl.contains(&"itc") && rtl.contains(&"fanet") && !rtl.contains(&"ble"));
+        assert!(!supported_modes(&SdrType::HackRf).contains(&"navtex"));
+        assert_eq!(supported_modes(&SdrType::HackRf).len(), MODES.len() - 1);
         assert!(supported_modes(&SdrType::FuncubeDongle).is_empty());
     }
 

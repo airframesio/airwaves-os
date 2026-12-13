@@ -274,6 +274,17 @@ pub struct FeedConfig {
     pub app_id: Option<String>,
 }
 
+/// What changed in one version of a catalog app.
+#[derive(Debug, Serialize, Deserialize, Clone, Default, PartialEq)]
+pub struct AppVersionNote {
+    pub version: String,
+    /// YYYY-MM-DD.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub released: String,
+    #[serde(default)]
+    pub changes: Vec<String>,
+}
+
 /// App catalog entry
 #[derive(Debug, Serialize, Deserialize, Clone, Default)]
 pub struct CatalogApp {
@@ -319,6 +330,10 @@ pub struct CatalogApp {
     /// brings, shown as a filmstrip on the catalog page. See docs/APP-SDK.md.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub screenshots: Vec<AppScreenshot>,
+    /// Plain-language changes per app version, newest first, so an update
+    /// can list everything between the installed version and the new one.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub changelog: Vec<AppVersionNote>,
     /// Extra mounts, Docker bind syntax ("source:target[:ro]"). A source of
     /// `{{APP_DIR}}` becomes the app's host config directory
     /// (/etc/airwaves/apps/<id>), created on install; any other source without
@@ -734,6 +749,10 @@ pub struct CatalogChange {
     pub to: Option<String>,
     /// True when this app is installed on the device.
     pub installed: bool,
+    /// Updates: the target catalog's changelog for every version after
+    /// `from` up to `to`, newest first.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub notes: Vec<AppVersionNote>,
 }
 
 /// What the manager asks the host updater to do (written to request.json).

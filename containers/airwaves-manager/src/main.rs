@@ -35,6 +35,7 @@ mod signal_check;
 mod sonde_scan;
 mod usb_buses;
 mod xng;
+mod xng_gateway;
 mod xng_live;
 mod xng_radios;
 mod ws;
@@ -120,6 +121,7 @@ fn api_router(state: AppState) -> Router {
         .route("/api/v1/apps/catalog", axum::routing::get(handlers::apps::list_catalog))
         .route("/api/v1/apps/install", axum::routing::post(handlers::apps::install_app))
         .route("/api/v1/apps/xng/radios", axum::routing::get(xng_radios::get_radios))
+        .route("/api/v1/apps/xng/airframes", axum::routing::get(xng_gateway::get_gateway))
         .route("/api/v1/apps/plane-watch/status", axum::routing::get(planewatch::get_status))
         .route("/api/v1/apps/{id}/sources", axum::routing::get(app_sources::get_sources))
         .route(
