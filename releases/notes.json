@@ -4,7 +4,7 @@
   "releases": [
     {
       "version": "1.0.66",
-      "released": "",
+      "released": "2026-12-13",
       "title": "xng 0.38: drones, rail and a switch for its web interface",
       "summary": "xng 0.38.0 adds drone, Bluetooth and rail modes, the Updates page lists every change in an app since the version you run, and xng's own web interface can be turned off.",
       "changes": [
