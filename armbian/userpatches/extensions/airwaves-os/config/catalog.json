@@ -42,7 +42,7 @@
       "XNG_APRS": "false",
       "XNG_APRS_CALLSIGN": "",
       "XNG_WEB_UI": "true",
-      "XNG_AIRFRAMES_DRONES": "false"
+      "XNG_AIRFRAMES_DRONES": "true"
     },
     "config_fields": [
       {
@@ -97,13 +97,13 @@
         "key": "XNG_AIRFRAMES_DRONES",
         "label": "Feed drone detections to Airframes",
         "kind": "select",
-        "default": "false",
+        "default": "true",
         "options": [
-          "false",
-          "true"
+          "true",
+          "false"
         ],
         "required": false,
-        "help": "Also send drones found by the drone modes (Remote ID, DJI DroneID, drone links, FPV video) to Airframes. Off keeps them on this device. Needs xng 0.37 or newer."
+        "help": "Send drones found by the drone modes (Remote ID, DJI DroneID, drone links, FPV video) to Airframes. On by default; it matters only when a radio runs a drone mode. xng sends them only once Airframes takes drone reports, so they start flowing by themselves. Off keeps them on this device. Needs xng 0.37 or newer."
       },
       {
         "key": "XNG_AIRBAND_CHANNELS",

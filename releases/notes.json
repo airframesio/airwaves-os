@@ -18,7 +18,7 @@
         },
         {
           "area": "manager",
-          "text": "xng can send the drones it finds to Airframes. It is off until you turn it on in xng's settings."
+          "text": "xng shares the drones it finds with Airframes when a radio runs a drone mode (you can turn this off in xng's settings). Like every mode, drone reports are sent only once Airframes takes them, so they start flowing by themselves without an update."
         },
         {
           "area": "manager",

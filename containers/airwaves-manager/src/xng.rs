@@ -76,6 +76,12 @@ pub const APRS_CALLSIGN_KEY: &str = "XNG_APRS_CALLSIGN";
 pub const WEB_UI_KEY: &str = "XNG_WEB_UI";
 /// Feed drone detections to Airframes (`[outputs.airframes] drones`).
 pub const DRONES_KEY: &str = "XNG_AIRFRAMES_DRONES";
+/// Modes whose whole output is drone detections (xng's
+/// `airframes_quic::is_drone_mode`); `ble`/`ble5` are general Bluetooth.
+pub fn is_drone_mode(mode: &str) -> bool {
+    matches!(mode, "rid-wifi" | "dji-droneid" | "drone-link" | "fpv" | "analog-video")
+}
+
 /// First xng that reads `drones` under `[outputs.airframes]`; older images
 /// refuse a station file that has it.
 pub const DRONES_XNG: (u32, u32, u32) = (0, 37, 0);
@@ -1586,7 +1592,11 @@ pub async fn prepare(
     } else {
         None
     };
-    let drones = flag(DRONES_KEY, false);
+    // On unless the user turned it off, and written only when a radio runs a
+    // drone mode. xng sends drone reports only for the modes the feed gateway
+    // lists in its WELCOME, so they start flowing by themselves once
+    // Airframes takes them.
+    let drones = flag(DRONES_KEY, true) && sessions.iter().any(|s| is_drone_mode(&s.mode));
     if drones && feed && !image_at_least(&app.image, DRONES_XNG) {
         tracing::info!("xng drones: this xng image can't feed drone detections; update xng to use it");
     }
@@ -1798,6 +1808,8 @@ mod tests {
         assert!(!off.contains("drones"));
         let no_feed = render_station_full("XX", false, None, &s, &Airband::default(), None, true);
         assert!(!no_feed.contains("drones"));
+        assert!(is_drone_mode("rid-wifi") && is_drone_mode("fpv"));
+        assert!(!is_drone_mode("ble") && !is_drone_mode("acars"));
     }
 
     #[test]
