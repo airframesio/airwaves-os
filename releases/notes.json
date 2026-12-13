@@ -3,6 +3,46 @@
   "_comment": "Plain-language notes for each Airwaves OS release, shown on the control panel's Updates page. Add an entry before pinning a release (scripts/pin-manifest.py checks). Areas: manager (System manager), control (Control panel), catalog (App catalog: app versions), system (host OS files and scripts).",
   "releases": [
     {
+      "version": "1.0.66",
+      "released": "",
+      "title": "xng 0.38: drones, rail and a switch for its web interface",
+      "summary": "xng 0.38.0 adds drone, Bluetooth and rail modes, the Updates page lists every change in an app since the version you run, and xng's own web interface can be turned off.",
+      "changes": [
+        {
+          "area": "catalog",
+          "text": "xng 0.38.0: finds drones (Remote ID, DJI DroneID, drone control links, FPV video) and Bluetooth devices with a HackRF, decodes FANET paragliders and the ITC rail radio, decodes ACARS, ADS-B, AIS, HFDL and Inmarsat Aero better with less CPU, and runs Iridium 13 times faster. It also links the stations it feeds to your Airframes account."
+        },
+        {
+          "area": "manager",
+          "text": "The new xng modes can be picked for a radio: ITC and FANET on any radio that tunes them, and the drone and Bluetooth modes on a HackRF of their own. A mode the installed xng doesn't have yet is refused with the version it needs."
+        },
+        {
+          "area": "manager",
+          "text": "xng shares the drones it finds with Airframes when a radio runs a drone mode (you can turn this off in xng's settings). Like every mode, drone reports are sent only once Airframes takes them, so they start flowing by themselves without an update."
+        },
+        {
+          "area": "manager",
+          "text": "xng's own web interface on port 8090 has an on/off setting, on by default. Off keeps it off your network; Live messages, the Map and the other Airwaves OS pages keep showing xng's data."
+        },
+        {
+          "area": "manager",
+          "text": "When an update changes an app's version, the Updates page lists what changed in every version between the one you run and the new one, not just the version numbers."
+        },
+        {
+          "area": "control",
+          "text": "Feed Airframes shows xng's connection to Airframes: connected or not, the account it is linked to and the state of each feed with its radio's health."
+        },
+        {
+          "area": "control",
+          "text": "Feed Airframes has switches for xng's web interface and for feeding drones, and an Open xng button while the web interface is on."
+        },
+        {
+          "area": "manager",
+          "text": "SDR diagnostics no longer blames USB when xng's decoders are what falls behind, and gives Iridium and ADS-B advice that fits them instead of suggesting fewer channels."
+        }
+      ]
+    },
+    {
       "version": "1.0.65",
       "released": "2026-12-12",
       "title": "Plane.Watch feeding that sets itself up",

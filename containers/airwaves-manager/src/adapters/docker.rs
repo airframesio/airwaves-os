@@ -535,6 +535,13 @@ impl DockerPort for DockerAdapter {
     }
 
     async fn install_app(&self, app: &CatalogApp) -> Result<ContainerInfo, AppError> {
+        // xng's web interface is published on the host only while its
+        // setting is on; every path that creates the container comes here.
+        let mut app = app.clone();
+        if app.id == crate::xng::APP_ID {
+            crate::xng::apply_web_ui(&mut app);
+        }
+        let app = &app;
         // Pull image
         let mut stream = self.client.create_image(
             Some(CreateImageOptions {
