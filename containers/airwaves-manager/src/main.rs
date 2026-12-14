@@ -30,6 +30,7 @@ mod ports;
 mod profiling;
 mod sdr;
 mod sdr_diagnostics;
+mod radio_settings;
 mod sdr_models;
 mod sdr_serials;
 mod signal_check;
@@ -102,6 +103,9 @@ fn api_router(state: AppState) -> Router {
         .route("/api/v1/hardware/sdr/sonde-scan", axum::routing::get(sonde_scan::get_sonde_scan))
         .route("/api/v1/hardware/sdr/{id}", axum::routing::put(handlers::hardware::update_sdr))
         .route("/api/v1/hardware/sdr/{id}/model", axum::routing::put(handlers::hardware::set_sdr_model))
+        .route("/api/v1/hardware/sdr/settings", axum::routing::get(handlers::hardware::list_sdr_settings))
+        .route("/api/v1/hardware/sdr/{id}/settings", axum::routing::put(handlers::hardware::set_sdr_settings))
+        .route("/api/v1/hardware/sdrplay-license", axum::routing::put(handlers::hardware::set_sdrplay_license))
         // Network endpoints
         .route("/api/v1/network/interfaces", axum::routing::get(handlers::network::list_interfaces))
         // WiFi endpoints

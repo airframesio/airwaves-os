@@ -381,6 +381,20 @@ pub fn image_hears_wide_airband(image: &str) -> bool {
 /// for these (they scan by default either way).
 pub const SONDE_SCAN_XNG: (u32, u32, u32) = (0, 35, 0);
 
+/// First xng with SDRplay support in its image (SoapySDRPlay3, SDRplay's
+/// API downloaded on the device once the license is accepted) and the
+/// `bandwidth=` radio key (xng #415).
+pub const SDRPLAY_XNG: (u32, u32, u32) = (0, 40, 0);
+
+/// Container env that lets xng download SDRplay's API (the user accepted
+/// SDRplay's license on the Radios page).
+pub const SDRPLAY_LICENSE_ENV: &str = "XNG_SDRPLAY_LICENSE";
+
+/// True when the xng image runs SDRplay radios and reads `bandwidth=`.
+pub fn image_runs_sdrplay(image: &str) -> bool {
+    image_at_least(image, SDRPLAY_XNG)
+}
+
 /// True when the xng image takes `[session.sonde]`.
 pub fn image_scans_sondes(image: &str) -> bool {
     image_at_least(image, SONDE_SCAN_XNG)
@@ -1504,12 +1518,53 @@ pub async fn prepare(
             })
         })
         .collect();
-    let sessions = sessions_with_channels(
+    let mut sessions = sessions_with_channels(
         free,
         env.get(MODES_KEY).map(String::as_str).unwrap_or(""),
         env.get(CHANNELS_KEY).map(String::as_str).unwrap_or(""),
     )
     .map_err(AppError::BadRequest)?;
+    // SDRplay radios need SDRplay's API, which xng downloads only once the
+    // user accepted SDRplay's license, and an xng that has the support.
+    let device_of = |id: &str| devices.iter().find(|d| d.id == id);
+    let sdrplay_image = image_runs_sdrplay(&app.image);
+    let sdrplay_license = crate::radio_settings::sdrplay_license_accepted(config);
+    let sdrplay_skipped = if sdrplay_image && sdrplay_license {
+        None
+    } else if !sdrplay_image {
+        Some(format!(
+            "SDRplay radios need xng {}.{}.{} or newer, and this device has {}. Update xng first.",
+            SDRPLAY_XNG.0, SDRPLAY_XNG.1, SDRPLAY_XNG.2, app.image
+        ))
+    } else {
+        Some("SDRplay radios need SDRplay's API: accept SDRplay's license on the Radios page first.".to_string())
+    };
+    if let Some(why) = &sdrplay_skipped {
+        let before = sessions.len();
+        sessions.retain(|s| !device_of(&s.device_id).is_some_and(crate::radio_settings::is_sdrplay));
+        if sessions.len() < before {
+            tracing::warn!("xng: leaving SDRplay radios out. {why}");
+            if sessions.is_empty() {
+                return Err(AppError::BadRequest(why.clone()));
+            }
+        }
+    }
+    let uses_sdrplay = sessions
+        .iter()
+        .any(|s| device_of(&s.device_id).is_some_and(crate::radio_settings::is_sdrplay));
+    // Each radio's settings (bias tee, gain stages, filter, antenna,
+    // notches) go on its sdr string; every session of a radio gets the same
+    // keys, so shared captures still open it once.
+    for s in sessions.iter_mut() {
+        if let Some(d) = device_of(&s.device_id) {
+            let rs = crate::radio_settings::for_device(config, d);
+            if !rs.gains.is_empty() {
+                // Named stages replace the mode's overall gain.
+                s.gain = None;
+            }
+            s.sdr.push_str(&rs.sdr_args(sdrplay_image));
+        }
+    }
     let mut radios_seen = std::collections::HashSet::new();
     if sessions.iter().any(|s| !radios_seen.insert(s.device_id.as_str()))
         && !image_shares_radios(&app.image)
@@ -1538,7 +1593,6 @@ pub async fn prepare(
         )));
     }
 
-    let mut sessions = sessions;
     if !image_hears_wide_airband(&app.image) {
         for s in sessions.iter_mut().filter(|s| s.mode == "airband") {
             s.airband_span_mhz = s.airband_span_mhz.min(AIRBAND_MAX_SPAN_MHZ);
@@ -1658,6 +1712,11 @@ pub async fn prepare(
         .map_err(|e| AppError::Internal(format!("write {}: {e}", path.display())))?;
 
     app.env.insert(STATION_ID_KEY.to_string(), station_id);
+    if uses_sdrplay {
+        app.env.insert(SDRPLAY_LICENSE_ENV.to_string(), "accept".to_string());
+    } else {
+        app.env.remove(SDRPLAY_LICENSE_ENV);
+    }
     record_sessions(&mut app.env, &sessions);
     app.env.insert(
         crate::sdr::SDR_USB_ACCESS_ENV_KEY.to_string(),
@@ -1808,6 +1867,8 @@ mod tests {
         // xng 0.30.1 captures airband at its plan rate: 2 MHz per radio.
         assert!(!image_hears_wide_airband("ghcr.io/airframesio/xng:0.30.1"));
         assert!(image_hears_wide_airband("ghcr.io/airframesio/xng:0.31.0"));
+        assert!(!image_runs_sdrplay("ghcr.io/airframesio/xng:0.39.1"));
+        assert!(image_runs_sdrplay("ghcr.io/airframesio/xng:0.40.0"));
     }
 
     #[test]

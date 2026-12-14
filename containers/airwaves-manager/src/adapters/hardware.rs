@@ -11,12 +11,17 @@ const KNOWN_SDR_DEVICES: &[(u16, u16, &str, &str)] = &[
     (0x1d50, 0x60a1, "Airspy", "airspy"),
     (0x03eb, 0x800c, "Airspy HF+", "airspy_hf"),
     // HackRF
-    (0x1d50, 0x6089, "HackRF One", "hackrf"),
+    // HackRF One and HackRF Pro share this id; the catalog tells them
+    // apart by the product string.
+    (0x1d50, 0x6089, "HackRF", "hackrf"),
     // SDRplay
     (0x1df7, 0x2500, "SDRplay RSP1", "sdr_play"),
     (0x1df7, 0x3000, "SDRplay RSP1A", "sdr_play"),
     (0x1df7, 0x3010, "SDRplay RSP2", "sdr_play"),
     (0x1df7, 0x3020, "SDRplay RSPduo", "sdr_play"),
+    (0x1df7, 0x3030, "SDRplay RSPdx", "sdr_play"),
+    (0x1df7, 0x3050, "SDRplay RSP1B", "sdr_play"),
+    (0x1df7, 0x3060, "SDRplay RSPdx-R2", "sdr_play"),
     // Funcube
     (0x04d8, 0xfb31, "Funcube Dongle Pro", "funcube_dongle"),
     (0x04d8, 0xfb56, "Funcube Dongle Pro+", "funcube_dongle"),
@@ -81,6 +86,34 @@ impl HardwareAdapter {
                 usb_port: Some("2-1".to_string()),
                 model: None,
             },
+            SdrDevice {
+                id: "1d50:6089-0000000000000000a06063c8234e925f-bus002-dev004".to_string(),
+                name: "HackRF Pro".to_string(),
+                device_type: SdrType::HackRf,
+                vendor_id: 0x1d50,
+                product_id: 0x6089,
+                serial: Some("0000000000000000a06063c8234e925f".to_string()),
+                status: "available".to_string(),
+                assigned_to: None,
+                configured_name: None,
+                configured_serial: None,
+                usb_port: Some("2-2".to_string()),
+                model: None,
+            },
+            SdrDevice {
+                id: "1df7:3050-2305077F21-bus002-dev005".to_string(),
+                name: "SDRplay RSP1B".to_string(),
+                device_type: SdrType::SdrPlay,
+                vendor_id: 0x1df7,
+                product_id: 0x3050,
+                serial: Some("2305077F21".to_string()),
+                status: "available".to_string(),
+                assigned_to: None,
+                configured_name: None,
+                configured_serial: None,
+                usb_port: Some("2-3".to_string()),
+                model: None,
+            },
         ]
     }
 
@@ -115,6 +148,26 @@ impl HardwareAdapter {
                 bus: 2,
                 address: 3,
                 port: Some("2-1".to_string()),
+            },
+            UsbDevice {
+                vendor_id: 0x1d50,
+                product_id: 0x6089,
+                vendor_name: Some("Great Scott Gadgets".to_string()),
+                product_name: Some("HackRF Pro".to_string()),
+                serial: Some("0000000000000000a06063c8234e925f".to_string()),
+                bus: 2,
+                address: 4,
+                port: Some("2-2".to_string()),
+            },
+            UsbDevice {
+                vendor_id: 0x1df7,
+                product_id: 0x3050,
+                vendor_name: Some("SDRplay".to_string()),
+                product_name: Some("RSP1B".to_string()),
+                serial: Some("2305077F21".to_string()),
+                bus: 2,
+                address: 5,
+                port: Some("2-3".to_string()),
             },
         ]
     }
@@ -208,6 +261,9 @@ impl HardwarePort for HardwareAdapter {
         if self.simulate {
             let mut devices = Self::simulated_sdr_devices();
             crate::sdr_serials::apply_simulated_serials(&mut devices);
+            for d in &mut devices {
+                d.model = Some(crate::sdr_models::for_device(d).id.clone());
+            }
             return Ok(devices);
         }
 
@@ -270,5 +326,30 @@ impl HardwarePort for HardwareAdapter {
             .collect();
 
         Ok(sdr_devices)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Every model in the SDR catalog is detected (the RSP1B, RSPdx and
+    /// RSPdx-R2 were missing, so they never showed up as radios).
+    #[test]
+    fn every_catalog_usb_id_is_detected() {
+        for m in &crate::sdr_models::catalog().models {
+            for (v, p) in &m.usb {
+                let vid = u16::from_str_radix(v, 16).unwrap();
+                let pid = u16::from_str_radix(p, 16).unwrap();
+                let (_, t) = HardwareAdapter::classify_sdr(vid, pid)
+                    .unwrap_or_else(|| panic!("{} ({v}:{p}) is not detected", m.id));
+                assert_eq!(
+                    serde_json::to_value(&t).unwrap().as_str().unwrap(),
+                    m.driver,
+                    "{} detected as the wrong type",
+                    m.id
+                );
+            }
+        }
     }
 }
