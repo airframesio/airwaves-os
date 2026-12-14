@@ -81,9 +81,10 @@ Local military view (`src/military.rs`, `GET /api/v1/military`,
 keeps military aircraft (xng/readsb military flag, public military ICAO
 blocks, a short list of military-only callsigns, the user's watch list in
 `preferences.military_watchlist`) and AIS ship type 35, in memory (tracks
-2 h, sightings 24 h). Orbits: signed turns between consecutive segments,
-a full 360 degree lap within 90 min, laps with close centers merge (same rule
-as api-server `src/military/orbits.ts`; keep them alike). Nothing is fetched
+6 h, sightings 24 h). Orbits are a port of api-server `src/military/orbits.ts`
+(signed turns, full laps within 90 min, laps within 10 min and 40 NM merge,
+holding patterns, racetracks by covariance axes) with its spec cases; change
+both together. Nothing is fetched
 from the internet.
 
 ## App catalog
