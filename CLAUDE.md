@@ -76,6 +76,16 @@ xng's own `signal` numbers (`fetch_radio_health`, xng 0.32+, same rule); other
 radios in use come back "unavailable".
 `GET /hardware/sdr/signal-checks` lists the latest results.
 
+Local military view (`src/military.rs`, `GET /api/v1/military`,
+`PUT /api/v1/military/watchlist`): a 10 s sampler over the map's vehicles
+keeps military aircraft (xng/readsb military flag, public military ICAO
+blocks, a short list of military-only callsigns, the user's watch list in
+`preferences.military_watchlist`) and AIS ship type 35, in memory (tracks
+2 h, sightings 24 h). Orbits: signed turns between consecutive segments,
+a full 360 degree lap within 90 min, laps with close centers merge (same rule
+as api-server `src/military/orbits.ts`; keep them alike). Nothing is fetched
+from the internet.
+
 ## App catalog
 
 How to write a catalog entry, native screens (`control_page`), the app's own

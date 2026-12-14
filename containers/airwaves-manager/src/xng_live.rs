@@ -365,6 +365,8 @@ fn aircraft_vehicle(a: &Value) -> Option<Vehicle> {
         squawk: text(&a["squawk"]).or_else(|| a["squawk"].as_u64().map(|n| format!("{n:04}"))),
         seen: age(&a["seen"], now_s()),
         trail: trail(&a["trail"]),
+        country: text(&a["country"]),
+        military: a["military"].as_bool().unwrap_or(false),
         ..Default::default()
     })
 }
@@ -394,6 +396,7 @@ fn vessel_vehicle(v: &Value) -> Option<Vehicle> {
         length: num(&v["length"]).filter(|l| *l > 0.0 && *l < 1000.0),
         seen: age(&v["seen"], now_s()),
         trail: trail(&v["trail"]),
+        country: text(&v["country"]),
         ..Default::default()
     })
 }

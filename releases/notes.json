@@ -3,6 +3,30 @@
   "_comment": "Plain-language notes for each Airwaves OS release, shown on the control panel's Updates page. Add an entry before pinning a release (scripts/pin-manifest.py checks). Areas: manager (System manager), control (Control panel), catalog (App catalog: app versions), system (host OS files and scripts).",
   "releases": [
     {
+      "version": "1.0.67",
+      "released": "",
+      "title": "A Military page built from what your device hears",
+      "summary": "A new Military page lists the military aircraft and naval vessels your own radios pick up, draws their tracks and spots the orbits tankers and surveillance aircraft fly.",
+      "changes": [
+        {
+          "area": "manager",
+          "text": "The device keeps the military aircraft and naval vessels it hears: aircraft from the public military address ranges, the decoder's aircraft database, military callsigns and your own watch list, and ships that send AIS type 35 (military operations). Tracks are kept for two hours and sightings for a day, on the device only."
+        },
+        {
+          "area": "manager",
+          "text": "Aircraft flying circles or racetracks are spotted as they fly them, with the number of laps, the size of the pattern, its direction and its altitude."
+        },
+        {
+          "area": "control",
+          "text": "The Military page shows what is up now on a map with tracks and orbit outlines, each aircraft's role (tanker, surveillance, airlift, VIP and more), the orbits of the last day, naval vessels when AIS is received, and everything heard in the last 24 hours."
+        },
+        {
+          "area": "control",
+          "text": "A watch list on the Military page adds aircraft you know are military but fly on civil addresses."
+        }
+      ]
+    },
+    {
       "version": "1.0.66",
       "released": "2026-12-13",
       "title": "xng 0.38: drones, rail and a switch for its web interface",
