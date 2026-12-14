@@ -86,6 +86,34 @@ impl HardwareAdapter {
                 usb_port: Some("2-1".to_string()),
                 model: None,
             },
+            SdrDevice {
+                id: "1d50:6089-0000000000000000a06063c8234e925f-bus002-dev004".to_string(),
+                name: "HackRF Pro".to_string(),
+                device_type: SdrType::HackRf,
+                vendor_id: 0x1d50,
+                product_id: 0x6089,
+                serial: Some("0000000000000000a06063c8234e925f".to_string()),
+                status: "available".to_string(),
+                assigned_to: None,
+                configured_name: None,
+                configured_serial: None,
+                usb_port: Some("2-2".to_string()),
+                model: None,
+            },
+            SdrDevice {
+                id: "1df7:3050-2305077F21-bus002-dev005".to_string(),
+                name: "SDRplay RSP1B".to_string(),
+                device_type: SdrType::SdrPlay,
+                vendor_id: 0x1df7,
+                product_id: 0x3050,
+                serial: Some("2305077F21".to_string()),
+                status: "available".to_string(),
+                assigned_to: None,
+                configured_name: None,
+                configured_serial: None,
+                usb_port: Some("2-3".to_string()),
+                model: None,
+            },
         ]
     }
 
@@ -120,6 +148,26 @@ impl HardwareAdapter {
                 bus: 2,
                 address: 3,
                 port: Some("2-1".to_string()),
+            },
+            UsbDevice {
+                vendor_id: 0x1d50,
+                product_id: 0x6089,
+                vendor_name: Some("Great Scott Gadgets".to_string()),
+                product_name: Some("HackRF Pro".to_string()),
+                serial: Some("0000000000000000a06063c8234e925f".to_string()),
+                bus: 2,
+                address: 4,
+                port: Some("2-2".to_string()),
+            },
+            UsbDevice {
+                vendor_id: 0x1df7,
+                product_id: 0x3050,
+                vendor_name: Some("SDRplay".to_string()),
+                product_name: Some("RSP1B".to_string()),
+                serial: Some("2305077F21".to_string()),
+                bus: 2,
+                address: 5,
+                port: Some("2-3".to_string()),
             },
         ]
     }
@@ -213,6 +261,9 @@ impl HardwarePort for HardwareAdapter {
         if self.simulate {
             let mut devices = Self::simulated_sdr_devices();
             crate::sdr_serials::apply_simulated_serials(&mut devices);
+            for d in &mut devices {
+                d.model = Some(crate::sdr_models::for_device(d).id.clone());
+            }
             return Ok(devices);
         }
 
