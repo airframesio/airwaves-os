@@ -245,6 +245,14 @@ pub async fn list_sdr_settings(State(state): State<AppState>) -> Result<Json<Val
     Ok(Json(serde_json::json!({
         "radios": crate::radio_settings::all(&config),
         "sdrplay_license": sdrplay_license_view(&config),
+        "converter_presets": crate::radio_settings::CONVERTER_PRESETS
+            .iter()
+            .map(|(name, mhz)| serde_json::json!({ "name": name, "offset_mhz": mhz }))
+            .collect::<Vec<_>>(),
+        "offset_min_xng": {
+            "airspy": format!("{}.{}.{}", crate::xng::OFFSET_NATIVE_XNG.0, crate::xng::OFFSET_NATIVE_XNG.1, crate::xng::OFFSET_NATIVE_XNG.2),
+            "other": format!("{}.{}.{}", crate::xng::OFFSET_SOAPY_XNG.0, crate::xng::OFFSET_SOAPY_XNG.1, crate::xng::OFFSET_SOAPY_XNG.2),
+        },
     })))
 }
 
@@ -287,6 +295,7 @@ pub async fn set_sdr_settings(
         hardware.remove(crate::radio_settings::SETTINGS_KEY);
     }
     let config = config.save().await?;
+    crate::radio_settings::load_offsets(&config);
     let restarting = restart_xng(&state, &config);
     let _ = state.events_tx.send(crate::ws::Event::SdrDeviceChanged {
         action: "updated".to_string(),
@@ -298,6 +307,53 @@ pub async fn set_sdr_settings(
         "settings": settings,
         "restarting": restarting,
     })))
+}
+
+/// Set (or clear) the converter offset of radios by settings key, keeping
+/// their other settings. Used when an offset was typed onto xng's radio
+/// record on the app's settings page.
+pub(crate) async fn save_radio_offsets(
+    state: &AppState,
+    offsets: &[(String, Option<f64>)],
+) -> Result<AirwavesConfig, AppError> {
+    // Typed records name the radio as xng does; keep the offset under the
+    // radio's own settings key.
+    let devices = {
+        let before = state.config.read_config().await?;
+        let mut devices = state.hardware.list_sdr_devices().unwrap_or_default();
+        crate::sdr::annotate_sdr_devices(&mut devices, &before);
+        apply_sdr_overrides(&mut devices, &before);
+        devices
+    };
+    let mut config = state.config.edit_config().await?;
+    let mut all = crate::radio_settings::all(&config);
+    for (key, offset) in offsets {
+        let key = &crate::radio_settings::record_key_for(key, &devices);
+        let mut s = all.remove(key).unwrap_or_default();
+        s.offset_mhz = *offset;
+        crate::radio_settings::RadioSettings {
+            offset_mhz: s.offset_mhz,
+            ..Default::default()
+        }
+        .validate(&Default::default())
+        .map_err(AppError::BadRequest)?;
+        tracing::info!("Radio {key}: frequency offset {offset:?} MHz (typed on xng's radio record)");
+        if !s.is_empty() {
+            all.insert(key.clone(), s);
+        }
+    }
+    let hardware = ensure_object(&mut config.hardware);
+    if all.is_empty() {
+        hardware.remove(crate::radio_settings::SETTINGS_KEY);
+    } else {
+        hardware.insert(
+            crate::radio_settings::SETTINGS_KEY.to_string(),
+            serde_json::to_value(&all).map_err(|e| AppError::Internal(e.to_string()))?,
+        );
+    }
+    let config = config.save().await?;
+    crate::radio_settings::load_offsets(&config);
+    Ok(config)
 }
 
 #[derive(Debug, Deserialize)]
@@ -323,6 +379,7 @@ pub async fn set_sdrplay_license(
         hardware.remove(crate::radio_settings::SDRPLAY_LICENSE_KEY);
     }
     let config = config.save().await?;
+    crate::radio_settings::load_offsets(&config);
     let restarting = restart_xng(&state, &config);
     let mut view = sdrplay_license_view(&config);
     view["restarting"] = serde_json::json!(restarting);

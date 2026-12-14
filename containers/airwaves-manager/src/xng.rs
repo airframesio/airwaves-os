@@ -260,6 +260,23 @@ fn tuning_range_mhz(device_type: &SdrType) -> &'static [(f64, f64)] {
     }
 }
 
+/// What a radio tunes (MHz) as the user sees it: its type's range shifted
+/// down by the frequency converter in front of it (a 120 MHz SpyVerter
+/// makes an Airspy's 24 MHz floor 0, so it hears HF).
+fn device_ranges_mhz(d: &SdrDevice) -> Vec<(f64, f64)> {
+    shifted_ranges(tuning_range_mhz(&d.device_type), crate::radio_settings::offset_mhz(d))
+}
+
+fn shifted_ranges(ranges: &[(f64, f64)], offset_mhz: f64) -> Vec<(f64, f64)> {
+    ranges
+        .iter()
+        .filter_map(|(a, b)| {
+            let (a, b) = ((a - offset_mhz).max(0.0), b - offset_mhz);
+            (b > a).then_some((a, b))
+        })
+        .collect()
+}
+
 /// The band (MHz) each mode needs; a radio supports the mode when it can
 /// tune the whole band.
 pub fn mode_band_mhz(mode: &str) -> Option<(f64, f64)> {
@@ -308,9 +325,18 @@ pub fn mode_band_mhz(mode: &str) -> Option<(f64, f64)> {
     })
 }
 
-/// Modes this kind of radio can run, in [`MODES`] order.
+/// Modes this kind of radio can run, in [`MODES`] order (no converter).
+#[cfg(test)]
 pub fn supported_modes(device_type: &SdrType) -> Vec<&'static str> {
-    let ranges = tuning_range_mhz(device_type);
+    modes_within(device_type, tuning_range_mhz(device_type))
+}
+
+/// Modes this radio can run, counting a converter in front of it.
+pub fn supported_modes_for(d: &SdrDevice) -> Vec<&'static str> {
+    modes_within(&d.device_type, &device_ranges_mhz(d))
+}
+
+fn modes_within(device_type: &SdrType, ranges: &[(f64, f64)]) -> Vec<&'static str> {
     if driver(device_type).is_none() {
         return Vec::new();
     }
@@ -385,6 +411,21 @@ pub const SONDE_SCAN_XNG: (u32, u32, u32) = (0, 35, 0);
 /// API downloaded on the device once the license is accepted) and the
 /// `bandwidth=` radio key (xng #415).
 pub const SDRPLAY_XNG: (u32, u32, u32) = (0, 40, 0);
+
+/// First xng that applies `offset=` (a frequency converter) on SoapySDR
+/// radios (RTL-SDR, HackRF, SDRplay).
+pub const OFFSET_SOAPY_XNG: (u32, u32, u32) = (0, 38, 0);
+/// First xng that applies `offset=` on its native Airspy and Airspy HF+
+/// backends too (and reads `upconverter=`/`downconverter=`).
+pub const OFFSET_NATIVE_XNG: (u32, u32, u32) = (0, 41, 0);
+
+/// True when the xng image tunes this kind of radio through a converter.
+pub fn image_applies_offset(image: &str, device_type: &SdrType) -> bool {
+    match device_type {
+        SdrType::Airspy | SdrType::AirspyHf => image_at_least(image, OFFSET_NATIVE_XNG),
+        _ => image_at_least(image, OFFSET_SOAPY_XNG),
+    }
+}
 
 /// Container env that lets xng download SDRplay's API (the user accepted
 /// SDRplay's license on the Radios page).
@@ -478,6 +519,19 @@ pub fn default_mode(device_type: &SdrType, rtl_index: usize) -> &'static str {
         SdrType::AirspyHf => "hfdl",
         SdrType::RtlSdr => ["acars", "vdl2", "adsb", "ais"][rtl_index % 4],
         _ => "vdl2",
+    }
+}
+
+/// [`default_mode`] for a radio as it is now, converter included: the usual
+/// default when the radio can still tune it, else the first mode it can, else
+/// `off` (a downconverter can put every mode out of reach).
+pub fn default_mode_for(d: &SdrDevice, rtl_index: usize) -> &'static str {
+    let usual = default_mode(&d.device_type, rtl_index);
+    let modes = supported_modes_for(d);
+    if modes.contains(&usual) {
+        usual
+    } else {
+        modes.first().copied().unwrap_or("off")
     }
 }
 
@@ -650,7 +704,7 @@ pub fn sessions_with_channels<'a>(
         let is_rtl = matches!(d.device_type, SdrType::RtlSdr);
         let (modes, gain) = match chosen {
             Some(o) => (o.modes.clone(), o.gain),
-            None => (vec![default_mode(&d.device_type, rtl_index).to_string()], None),
+            None => (vec![default_mode_for(d, rtl_index).to_string()], None),
         };
         if is_rtl {
             rtl_index += 1;
@@ -717,14 +771,14 @@ fn check_radio_mode(
     // channels listed for it (ILS localizers on an Airspy HF+), so a
     // channel list is checked channel by channel instead.
     if chosen && !is_wideband(mode) && !channels.is_empty() && mode_band_mhz(mode).is_some() {
-        let ranges = tuning_range_mhz(&d.device_type);
+        let ranges = device_ranges_mhz(d);
         if let Some(f) = channels.iter().find(|f| {
             let mhz: f64 = f.parse().unwrap_or(0.0);
             !ranges.iter().any(|(a, b)| *a <= mhz && mhz <= *b)
         }) {
             return Err(format!("{name} can't tune {f} MHz; pick another channel or radio"));
         }
-    } else if chosen && !supported_modes(&d.device_type).contains(&mode) {
+    } else if chosen && !supported_modes_for(d).contains(&mode) {
         let (lo, hi) = mode_band_mhz(mode).unwrap_or_default();
         return Err(format!(
             "{name} can't tune {mode} ({lo} to {hi} MHz); pick another mode for it"
@@ -1555,6 +1609,25 @@ pub async fn prepare(
     // Each radio's settings (bias tee, gain stages, filter, antenna,
     // notches) go on its sdr string; every session of a radio gets the same
     // keys, so shared captures still open it once.
+    // A converter in front of a radio needs an xng that tunes through it;
+    // an older one would tune the radio to the wanted frequency itself.
+    let before = sessions.len();
+    sessions.retain(|s| {
+        let Some(d) = device_of(&s.device_id) else { return true };
+        let has_offset = crate::radio_settings::for_device(config, d).offset_mhz.is_some();
+        !has_offset || image_applies_offset(&app.image, &d.device_type)
+    });
+    if sessions.len() < before {
+        let why = format!(
+            "A frequency offset (upconverter) on an Airspy needs xng {}.{}.{} or newer ({}.{}.{} for other radios), and this device has {}. Update xng first.",
+            OFFSET_NATIVE_XNG.0, OFFSET_NATIVE_XNG.1, OFFSET_NATIVE_XNG.2,
+            OFFSET_SOAPY_XNG.0, OFFSET_SOAPY_XNG.1, OFFSET_SOAPY_XNG.2, app.image
+        );
+        tracing::warn!("xng: leaving radios with a frequency offset out. {why}");
+        if sessions.is_empty() {
+            return Err(AppError::BadRequest(why));
+        }
+    }
     for s in sessions.iter_mut() {
         if let Some(d) = device_of(&s.device_id) {
             let rs = crate::radio_settings::for_device(config, d);
@@ -1563,6 +1636,7 @@ pub async fn prepare(
                 s.gain = None;
             }
             s.sdr.push_str(&rs.sdr_args(sdrplay_image));
+            s.sdr.push_str(&rs.offset_arg());
         }
     }
     let mut radios_seen = std::collections::HashSet::new();
@@ -1739,6 +1813,21 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_converter_shifts_what_a_radio_tunes() {
+        // SpyVerter (120 MHz) on an Airspy: HF opens up, 1090 still fits.
+        let r = shifted_ranges(tuning_range_mhz(&SdrType::Airspy), 120.0);
+        assert_eq!(r, vec![(0.0, 1680.0)]);
+        let hf = modes_within(&SdrType::Airspy, &r);
+        assert!(hf.contains(&"hfdl") && hf.contains(&"adsb"), "{hf:?}");
+        assert!(!supported_modes(&SdrType::Airspy).contains(&"hfdl"));
+        // A downconverter moves the range up.
+        assert_eq!(shifted_ranges(&[(24.0, 1800.0)], -1998.0), vec![(2022.0, 3798.0)]);
+        assert!(image_applies_offset("ghcr.io/airframesio/xng:0.40.0", &SdrType::RtlSdr));
+        assert!(!image_applies_offset("ghcr.io/airframesio/xng:0.40.0", &SdrType::Airspy));
+        assert!(image_applies_offset("ghcr.io/airframesio/xng:0.41.0", &SdrType::Airspy));
+    }
+
+    #[test]
     fn sonde_scan_settings_go_in_the_station_file() {
         let mut s = vec![
             Session {
@@ -1810,6 +1899,27 @@ mod tests {
             usb_port: None,
             model: None,
         }
+    }
+
+    #[test]
+    fn the_default_mode_is_one_the_converter_leaves_in_reach() {
+        let plain = dev("usb-9-1", SdrType::Airspy, Some("DEFAULT-MODE-PLAIN"));
+        assert_eq!(default_mode_for(&plain, 0), "vdl2");
+        // A 1998 MHz downconverter leaves 2022-3798 MHz: VDL2 is out of
+        // reach, so the radio starts on a mode it can tune.
+        let down = dev("usb-9-2", SdrType::Airspy, Some("DEFAULT-MODE-DOWN"));
+        crate::radio_settings::set_offset_for_test("default-mode-down", -1998.0);
+        let m = default_mode_for(&down, 0);
+        assert_ne!(m, "vdl2");
+        assert!(supported_modes_for(&down).contains(&m), "{m}");
+        // With nothing in reach the radio is left off.
+        let none = dev("usb-9-4", SdrType::Airspy, Some("DEFAULT-MODE-NONE"));
+        crate::radio_settings::set_offset_for_test("default-mode-none", -15_000.0);
+        assert_eq!(default_mode_for(&none, 0), "off");
+        // A SpyVerter keeps VDL2 in reach, so the usual default stays.
+        let up = dev("usb-9-3", SdrType::Airspy, Some("DEFAULT-MODE-UP"));
+        crate::radio_settings::set_offset_for_test("default-mode-up", 120.0);
+        assert_eq!(default_mode_for(&up, 0), "vdl2");
     }
 
     #[test]

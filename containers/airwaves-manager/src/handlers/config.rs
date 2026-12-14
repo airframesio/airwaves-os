@@ -142,7 +142,8 @@ pub async fn import_backup(
 
     // Restore config
     *current = config;
-    current.save().await?;
+    let saved = current.save().await?;
+    crate::radio_settings::load_offsets(&saved);
 
     // The catalog in a backup is ignored: it chooses images, mounts and
     // privileges, so it only comes from the update channel.
