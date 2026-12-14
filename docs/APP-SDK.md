@@ -134,8 +134,8 @@ Requirements for the page:
 ## 3a. Apps that need another app (`requires` / `provides`)
 
 A feeder that forwards data decoded by another app declares what it needs,
-and the apps that can serve it declare what they serve. Plane.Watch is the
-first:
+and the apps that can serve it declare what they serve. Plane.Watch and
+Airplanes.live do:
 
 ```jsonc
 // The feeder
@@ -162,12 +162,19 @@ and config changes are refused while the chosen source can't serve the
 data; updates go ahead with the recorded source. Every provider listed must
 `provide` the kind (`cargo test baked_catalog`).
 
-Kinds so far: `beast` (Plane.Watch needs it; xng, readsb and Ultrafeeder
+Kinds so far: `beast` (Plane.Watch and Airplanes.live need it; xng, readsb and Ultrafeeder
 serve it) and `sonde_telemetry` (radiosonde_auto_rx's web API on port 5000,
 which the manager reads for the Map; no app requires it yet).
 
 `tmpfs` takes in-memory mounts in Docker's `--tmpfs` form
 (`"/run:exec,size=64M"`), for images that write logs or run state there.
+
+A feeder network with no image of its own can run another catalog app's
+image under its own id: Airplanes.live (`airplanes-live`) is the Ultrafeeder
+image with no radio, its map off, `BEASTHOST`/`BEASTPORT` as the source and
+`ULTRAFEEDER_CONFIG` naming the network. The manager
+(`src/airplaneslive.rs`) makes its feeder UUID once, and drops the MLAT part
+of `ULTRAFEEDER_CONFIG` when `ENABLE_MLAT` is false.
 
 A config field with `"format": "uuid"` must hold a non-nil UUID when it is
 set or required (Plane.Watch API keys).

@@ -2967,5 +2967,167 @@
         "url": "https://github.com/plane-watch/docker-plane-watch"
       }
     ]
+  },
+  {
+    "id": "airplanes-live",
+    "name": "Airplanes.live Feeder",
+    "description": "Feeds ADS-B aircraft data to the Airplanes.live network from an ADS-B source on this device (xng, readsb or Ultrafeeder), with optional MLAT. No account needed.",
+    "version": "latest-build-845",
+    "category": "feeder",
+    "image": "ghcr.io/sdr-enthusiasts/docker-adsb-ultrafeeder:latest-build-845",
+    "icon": null,
+    "ports": [],
+    "requires_sdr": false,
+    "sdr_types": [],
+    "env": {
+      "BEASTHOST": "",
+      "BEASTPORT": "30005",
+      "LAT": "",
+      "LONG": "",
+      "ALT": "",
+      "ENABLE_MLAT": "true",
+      "MLAT_USER": "",
+      "UUID": "",
+      "ULTRAFEEDER_CONFIG": "adsb,feed.airplanes.live,30004,beast_reduce_plus_out;mlat,feed.airplanes.live,31090,39003",
+      "TAR1090_DISABLE": "true",
+      "GRAPHS1090_DISABLE": "true",
+      "TZ": "UTC"
+    },
+    "config_fields": [
+      {
+        "key": "BEASTHOST",
+        "label": "ADS-B source",
+        "kind": "text",
+        "default": "",
+        "required": false,
+        "help": "Where the Beast data comes from: airwaves-xng, airwaves-readsb, airwaves-ultrafeeder, or the address of a receiver on your network. Set by the Airplanes.live setup."
+      },
+      {
+        "key": "BEASTPORT",
+        "label": "ADS-B source port",
+        "kind": "number",
+        "default": "30005",
+        "required": false,
+        "help": "30005 for apps on this device."
+      },
+      {
+        "key": "MLAT_USER",
+        "label": "Feeder name",
+        "kind": "text",
+        "default": "",
+        "required": false,
+        "help": "Shown on the Airplanes.live MLAT map and sync table. Letters, digits, - and _ only; other characters become _. Leave blank for a generated name."
+      },
+      {
+        "key": "LAT",
+        "label": "Latitude",
+        "kind": "text",
+        "default": "",
+        "required": false,
+        "help": "Antenna latitude in decimal degrees. Required for MLAT. Leave blank to use the location in Settings."
+      },
+      {
+        "key": "LONG",
+        "label": "Longitude",
+        "kind": "text",
+        "default": "",
+        "required": false,
+        "help": "Antenna longitude in decimal degrees. Required for MLAT. Leave blank to use the location in Settings."
+      },
+      {
+        "key": "ALT",
+        "label": "Antenna altitude",
+        "kind": "text",
+        "default": "",
+        "required": false,
+        "help": "Altitude above sea level with unit suffix, e.g. 100ft or 30m. Required for MLAT. Leave blank to use the location in Settings."
+      },
+      {
+        "key": "ENABLE_MLAT",
+        "label": "Enable MLAT",
+        "kind": "select",
+        "default": "true",
+        "options": [
+          "true",
+          "false"
+        ],
+        "required": false,
+        "help": "Multilateration: contributes receiver timing so Airplanes.live can position aircraft that do not broadcast ADS-B locations. Needs accurate latitude, longitude, and altitude."
+      },
+      {
+        "key": "UUID",
+        "label": "Feeder ID",
+        "kind": "text",
+        "default": "",
+        "required": false,
+        "format": "uuid",
+        "help": "Identifies this feeder to Airplanes.live. Leave blank and one is made for you and kept; paste the ID of an earlier Airplanes.live feeder to carry it over."
+      },
+      {
+        "key": "TZ",
+        "label": "Timezone",
+        "kind": "text",
+        "default": "UTC",
+        "required": false
+      }
+    ],
+    "long_description": "Airplanes.live is a community-run, unfiltered flight tracking network and an Airframes partner. This app takes Beast-format ADS-B data from a source you pick (xng is recommended; readsb, Ultrafeeder or a receiver elsewhere on your network also work) and sends it to Airplanes.live. With MLAT on, it also sends receiver timing so Airplanes.live can place aircraft that don't broadcast their position. There is no account or key: Airplanes.live knows a feeder by its ID and its internet address, and https://airplanes.live/myfeed, opened from the same network, shows whether your data is arriving. It is a feeder, not a decoder: it needs an ADS-B source. It runs the Ultrafeeder image with no radio and its map turned off, which is the container Airplanes.live feeders use.",
+    "install_notes": [
+      "Needs an ADS-B source: xng with a radio on ADS-B (recommended), readsb, Ultrafeeder, or a receiver elsewhere on your network.",
+      "No sign up. Once it runs, open https://airplanes.live/myfeed from the same network to see your feed.",
+      "MLAT uses the location in Settings, which must be exact and include the antenna's altitude.",
+      "Already sending to Airplanes.live from the ADS-B Ultrafeeder app? Use one or the other, not both."
+    ],
+    "outputs": [
+      {
+        "kind": "tracking",
+        "label": "Forwarded ADS-B data",
+        "description": "ADS-B positions and MLAT timing fed to the Airplanes.live network."
+      }
+    ],
+    "suggested_feeds": [
+      {
+        "id": "airplanes-live-feed",
+        "name": "Airplanes.live ADS-B",
+        "feed_type": "dedicated_app",
+        "protocol": "tcp",
+        "host": "feed.airplanes.live",
+        "port": 30004,
+        "description": "Track the Airplanes.live feed handled by the Airplanes.live Feeder app."
+      }
+    ],
+    "tmpfs": [
+      "/run:exec,size=256M",
+      "/var/log"
+    ],
+    "requires": [
+      {
+        "kind": "beast",
+        "label": "ADS-B source",
+        "description": "Airplanes.live forwards aircraft decoded by another app. xng is recommended; readsb, Ultrafeeder or a receiver elsewhere on your network work too.",
+        "host_key": "BEASTHOST",
+        "port_key": "BEASTPORT",
+        "providers": [
+          "xng",
+          "readsb",
+          "ultrafeeder"
+        ],
+        "allow_custom": true
+      }
+    ],
+    "links": [
+      {
+        "label": "Airplanes.live",
+        "url": "https://airplanes.live"
+      },
+      {
+        "label": "Check your feed",
+        "url": "https://airplanes.live/myfeed"
+      },
+      {
+        "label": "Ultrafeeder image",
+        "url": "https://github.com/sdr-enthusiasts/docker-adsb-ultrafeeder"
+      }
+    ]
   }
 ]

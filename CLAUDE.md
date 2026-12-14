@@ -118,6 +118,14 @@ xng's `outputs/sonde/predict.rs`); with SondeHub on, SondeHub's prediction is
 fetched and wins. A sonde xng hears too is shown once (`autorx::same_sonde`,
 serials without auto_rx's type prefix).
 
+Airplanes.live feeder (`src/airplaneslive.rs`, catalog id `airplanes-live`):
+the Ultrafeeder image with no radio, fed Beast by another app like
+Plane.Watch (`requires` beast). Installs and re-applies make the feeder UUID
+once and build `ULTRAFEEDER_CONFIG` from `ENABLE_MLAT`;
+`GET /api/v1/apps/airplanes-live/status` adds what
+`api.airplanes.live/feed-status` sees for the device's public address. No
+control app page yet.
+
 ## App catalog
 
 How to write a catalog entry, native screens (`control_page`), the app's own
