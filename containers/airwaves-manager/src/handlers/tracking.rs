@@ -94,7 +94,8 @@ struct ReadsbAircraftMeta {
 ///
 /// `vehicle_type` is "aircraft", "ship", "sonde" (radiosondes and other
 /// balloons), "beacon" (COSPAS-SARSAT and DSC distress positions), "mesh"
-/// (Meshtastic and MeshCore nodes) or "iridium" (Iridium terminal fixes).
+/// (Meshtastic and MeshCore nodes) or "iridium" (Iridium satellites,
+/// ring-alert beams and terminal fixes; see `subtype`).
 /// Altitudes are in feet.
 #[derive(Debug, Serialize, Default)]
 pub struct Vehicle {
@@ -126,7 +127,7 @@ pub struct Vehicle {
     pub length: Option<f64>,
     /// What kind within `vehicle_type`: the beacon mode ("sarsat", "dsc"),
     /// "ads-l" for ADS-L aircraft, the mesh protocol ("meshtastic",
-    /// "meshcore") or the Iridium message type.
+    /// "meshcore") or the Iridium kind ("satellite", "beam", "terminal").
     #[serde(skip_serializing_if = "Option::is_none")]
     pub subtype: Option<String>,
     /// Aircraft: registration, when known.
