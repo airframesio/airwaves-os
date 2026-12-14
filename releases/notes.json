@@ -19,6 +19,10 @@
         {
           "area": "manager",
           "text": "Typing offset=120M onto an XNG_SDR_ entry in xng's settings no longer gets lost: those entries are written by Airwaves OS, so the offset is moved into the radio's Frequency converter setting instead. Converters on an Airspy need xng 0.41 or newer, other radios xng 0.38."
+        },
+        {
+          "area": "catalog",
+          "text": "New app: Airplanes.live Feeder. It sends the aircraft your ADS-B source hears (xng, readsb, Ultrafeeder or a receiver on your network) to Airplanes.live, an Airframes partner, with optional MLAT. No account or key is needed; open airplanes.live/myfeed from the same network to see your feed."
         }
       ]
     },
