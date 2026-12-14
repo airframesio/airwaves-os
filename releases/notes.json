@@ -4,7 +4,7 @@
   "releases": [
     {
       "version": "1.0.68",
-      "released": "2026-12-15",
+      "released": "2026-12-14",
       "title": "Every SDRplay RSP and the HackRF Pro, with radio settings",
       "summary": "SDRplay RSP1B, RSPdx and RSPdx-R2 radios and the HackRF Pro are recognized, and the Radios page now has each radio's bias tee, gain stages, filter, antenna port and notch filters.",
       "changes": [
@@ -19,6 +19,10 @@
         {
           "area": "control",
           "text": "Each radio has a Settings panel with what that model offers: bias tee power for active antennas and LNAs, its gain stages (or automatic gain on SDRplay radios), the IF filter, the antenna port and FM or DAB notch filters. xng restarts with the new settings when you save."
+        },
+        {
+          "area": "catalog",
+          "text": "xng 0.40.0: SDRplay radios, bias tee and filter settings on HackRF and SDRplay, better HackRF gains and many more Iridium frames, and airband on captures wider than 16 MS/s."
         },
         {
           "area": "system",
