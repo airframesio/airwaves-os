@@ -3,7 +3,7 @@
   "_comment": "Plain-language notes for each Airwaves OS release, shown on the control panel's Updates page. Add an entry before pinning a release (scripts/pin-manifest.py checks). Areas: manager (System manager), control (Control panel), catalog (App catalog: app versions), system (host OS files and scripts).",
   "releases": [
     {
-      "version": "1.0.68",
+      "version": "1.0.69",
       "released": "",
       "title": "radiosonde_auto_rx joins the app catalog",
       "summary": "radiosonde_auto_rx can be installed from the app catalog with a guided setup, and the weather balloons it decodes show on the Map with their tracks, telemetry and predicted landing.",
@@ -23,6 +23,34 @@
         {
           "area": "manager",
           "text": "The Map shows radiosonde_auto_rx's sondes with their tracks, a predicted path, burst and landing point worked out on the device from the balloon's own winds (or SondeHub's prediction when you upload to SondeHub). A sonde that xng hears too is shown once. Frames also appear on Live messages."
+        }
+      ]
+    },
+    {
+      "version": "1.0.68",
+      "released": "2026-12-14",
+      "title": "Every SDRplay RSP and the HackRF Pro, with radio settings",
+      "summary": "SDRplay RSP1B, RSPdx and RSPdx-R2 radios and the HackRF Pro are recognized, and the Radios page now has each radio's bias tee, gain stages, filter, antenna port and notch filters.",
+      "changes": [
+        {
+          "area": "manager",
+          "text": "SDRplay RSP1B, RSPdx and RSPdx-R2 radios show up on the Radios page (they weren't recognized before), alongside the RSP1, RSP1A, RSP2 and RSPduo. The HackRF Pro is told apart from the HackRF One."
+        },
+        {
+          "area": "manager",
+          "text": "SDRplay's software can't be shipped with Airwaves OS. Accept SDRplay's license on the Radios page and xng downloads it from sdrplay.com on your device. SDRplay radios need xng 0.40 or newer."
+        },
+        {
+          "area": "control",
+          "text": "Each radio has a Settings panel with what that model offers: bias tee power for active antennas and LNAs, its gain stages (or automatic gain on SDRplay radios), the IF filter, the antenna port and FM or DAB notch filters. xng restarts with the new settings when you save."
+        },
+        {
+          "area": "catalog",
+          "text": "xng 0.40.0: SDRplay radios, bias tee and filter settings on HackRF and SDRplay, better HackRF gains and many more Iridium frames, and airband on captures wider than 16 MS/s."
+        },
+        {
+          "area": "system",
+          "text": "New images give access to the RSP1B, RSPdx and RSPdx-R2 and stop the kernel's TV driver from taking the RSP1."
         }
       ]
     },

@@ -60,6 +60,18 @@ works while xng streams; R2 10/2.5 MS/s, Mini 6/3). A user pick
 with no answer an Airspy is a Mini unless its name says Airspy R2. Anything that packs channels onto radios uses it; the
 control app's `lib/sdrCapabilities.ts` only holds the per-type fallbacks.
 
+Each model's `controls` (bias tee, gain stages by SoapySDR name, filters,
+antenna ports, notches) drive the Radios page settings. `src/radio_settings.rs`
+keeps a radio's choices in `hardware.sdr_settings` (by serial, like model
+picks; `PUT /hardware/sdr/{id}/settings`, `GET /hardware/sdr/settings`),
+checks them against the model and appends them to the radio's xng `sdr`
+string (`bias=1,bandwidth=6M,gain.IFGR=40,antenna=Antenna B,set.rfnotch_ctrl=true`;
+`bandwidth=` only for xng 0.40+). SDRplay's API can't be shipped: after the
+user accepts its license (`PUT /hardware/sdrplay-license`,
+`hardware.sdrplay_license_accepted`) xng gets `XNG_SDRPLAY_LICENSE=accept`
+and downloads it on the device; until then, or on xng older than 0.40,
+SDRplay radios are left out of xng.
+
 SDR diagnostics (`src/sdr_diagnostics.rs`, `GET /api/v1/hardware/sdr/diagnostics`)
 joins the radio list, the USB buses and xng's per-radio health (`/api/radios`,
 xng 0.32+: overflows, lost samples, decoder CPU, noise floor, signals heard;

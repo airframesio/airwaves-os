@@ -37,14 +37,17 @@ SUBSYSTEM=="usb", ATTR{idVendor}=="1d50", ATTR{idProduct}=="60a1", MODE="0666", 
 # Airspy HF+
 SUBSYSTEM=="usb", ATTR{idVendor}=="03eb", ATTR{idProduct}=="800c", MODE="0666", GROUP="plugdev", TAG+="uaccess"
 
-# HackRF One
+# HackRF One / HackRF Pro
 SUBSYSTEM=="usb", ATTR{idVendor}=="1d50", ATTR{idProduct}=="6089", MODE="0666", GROUP="plugdev", TAG+="uaccess"
 
-# SDRplay RSP1 / RSP1A / RSP2 / RSPduo / RSPdx
+# SDRplay RSP1 / RSP1A / RSP2 / RSPduo / RSPdx / RSP1B / RSPdx-R2
 SUBSYSTEM=="usb", ATTR{idVendor}=="1df7", ATTR{idProduct}=="2500", MODE="0666", GROUP="plugdev", TAG+="uaccess"
 SUBSYSTEM=="usb", ATTR{idVendor}=="1df7", ATTR{idProduct}=="3000", MODE="0666", GROUP="plugdev", TAG+="uaccess"
 SUBSYSTEM=="usb", ATTR{idVendor}=="1df7", ATTR{idProduct}=="3010", MODE="0666", GROUP="plugdev", TAG+="uaccess"
 SUBSYSTEM=="usb", ATTR{idVendor}=="1df7", ATTR{idProduct}=="3020", MODE="0666", GROUP="plugdev", TAG+="uaccess"
+SUBSYSTEM=="usb", ATTR{idVendor}=="1df7", ATTR{idProduct}=="3030", MODE="0666", GROUP="plugdev", TAG+="uaccess"
+SUBSYSTEM=="usb", ATTR{idVendor}=="1df7", ATTR{idProduct}=="3050", MODE="0666", GROUP="plugdev", TAG+="uaccess"
+SUBSYSTEM=="usb", ATTR{idVendor}=="1df7", ATTR{idProduct}=="3060", MODE="0666", GROUP="plugdev", TAG+="uaccess"
 
 # FlightAware Pro Stick / Pro Stick Plus
 SUBSYSTEM=="usb", ATTR{idVendor}=="0bda", ATTR{idProduct}=="2838", MODE="0666", GROUP="plugdev", TAG+="uaccess"
@@ -77,6 +80,10 @@ blacklist dvb_usb_v2
 blacklist r820t
 blacklist rtl2832_sdr
 blacklist dvb_core
+# SDRplay RSP1 (and clones): the kernel's msi2500/msi001 V4L2 driver
+# claims it, and then SDRplay's API can't open it.
+blacklist msi2500
+blacklist msi001
 BLACKLIST_EOF
 
 	display_alert "Hardware support configured" "${EXTENSION}" "info"

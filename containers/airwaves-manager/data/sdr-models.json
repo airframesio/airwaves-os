@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "about": "Known SDR models for Airwaves OS. A radio matches the first model whose usb ids match and whose match strings (when given) appear in its USB manufacturer, product or serial string (case-insensitive). Otherwise it takes its driver's fallback. max_rate_msps is the highest rate Airwaves plans the radio at; usable MHz is 80% of it (the part of a capture clear of the anti-alias roll-off, as xng uses). rates_msps lists the only rates a radio can run; rate_range_msps gives the span of the others. bytes_per_sample is USB traffic per complex sample in the radio's native format.",
+  "about": "Known SDR models for Airwaves OS. A radio matches the first model whose usb ids match and whose match strings (when given) appear in its USB manufacturer, product or serial string (case-insensitive). Otherwise it takes its driver's fallback. max_rate_msps is the highest rate Airwaves plans the radio at; usable MHz is 80% of it (the part of a capture clear of the anti-alias roll-off, as xng uses). rates_msps lists the only rates a radio can run; rate_range_msps gives the span of the others. bytes_per_sample is USB traffic per complex sample in the radio's native format. controls lists the settings a radio takes beyond mode and gain (bias tee, gain stages, filters, antenna ports, notch filters), which Airwaves passes to xng.",
   "models": [
     {
       "id": "rtl-sdr-blog-v4",
@@ -12,7 +12,8 @@
       "max_rate_msps": 2.4,
       "tuning_mhz": [[0.5, 1766]],
       "bytes_per_sample": 2,
-      "notes": "R828D tuner with a built-in HF upconverter: HF and MF without direct sampling."
+      "notes": "R828D tuner with a built-in HF upconverter: HF and MF without direct sampling.",
+      "controls": { "bias_tee": true }
     },
     {
       "id": "rtl-sdr-blog-v3",
@@ -24,7 +25,8 @@
       "max_rate_msps": 2.4,
       "tuning_mhz": [[0.5, 1766]],
       "bytes_per_sample": 2,
-      "notes": "R820T2 tuner; below 24 MHz only in direct sampling mode."
+      "notes": "R820T2 tuner; below 24 MHz only in direct sampling mode.",
+      "controls": { "bias_tee": true }
     },
     {
       "id": "nooelec-nesdr-smart",
@@ -35,7 +37,8 @@
       "rate_range_msps": [[0.225, 0.3], [0.9, 3.2]],
       "max_rate_msps": 2.4,
       "tuning_mhz": [[24, 1766]],
-      "bytes_per_sample": 2
+      "bytes_per_sample": 2,
+      "controls": { "bias_tee": true }
     },
     {
       "id": "nooelec-nesdr",
@@ -81,7 +84,8 @@
       "max_rate_msps": 10,
       "tuning_mhz": [[24, 1800]],
       "bytes_per_sample": 3,
-      "notes": "Shares its USB id with the Mini and reports the same strings, so the manager asks the radio for its sample rates (10/2.5 MS/s here, 6/3 on a Mini); the user can also pick the model on the Radios page."
+      "notes": "Shares its USB id with the Mini and reports the same strings, so the manager asks the radio for its sample rates (10/2.5 MS/s here, 6/3 on a Mini); the user can also pick the model on the Radios page.",
+      "controls": { "bias_tee": true }
     },
     {
       "id": "airspy-mini",
@@ -92,7 +96,8 @@
       "max_rate_msps": 6,
       "tuning_mhz": [[24, 1700]],
       "bytes_per_sample": 3,
-      "notes": "Also the fallback for an Airspy that can't be told apart: 10 MS/s fails to open on a Mini."
+      "notes": "Also the fallback for an Airspy that can't be told apart: 10 MS/s fails to open on a Mini.",
+      "controls": { "bias_tee": true }
     },
     {
       "id": "airspy-hf-plus",
@@ -105,6 +110,48 @@
       "bytes_per_sample": 4
     },
     {
+      "id": "hackrf-pro",
+      "name": "HackRF Pro",
+      "driver": "hack_rf",
+      "usb": [["1d50", "6089"]],
+      "rate_range_msps": [[2, 20]],
+      "max_rate_msps": 20,
+      "tuning_mhz": [[0.1, 6000]],
+      "bytes_per_sample": 2,
+      "notes": "Same USB id as the One; told apart by its product string. 8-bit over USB, up to 20 MS/s; xng runs it at 8 MS/s or more (10 for Iridium).",
+      "controls": {
+        "bias_tee": true,
+        "agc": false,
+        "gains": [
+          {
+            "name": "AMP",
+            "label": "RF amplifier",
+            "min": 0,
+            "max": 14,
+            "step": 14,
+            "help": "14 dB at the antenna input. On for weak satellite signals with a passive antenna; off behind a powered LNA or near strong transmitters."
+          },
+          {
+            "name": "LNA",
+            "label": "LNA (IF) gain",
+            "min": 0,
+            "max": 40,
+            "step": 8
+          },
+          {
+            "name": "VGA",
+            "label": "VGA (baseband) gain",
+            "min": 0,
+            "max": 62,
+            "step": 2
+          }
+        ],
+        "bandwidths_mhz": [1.75, 2.5, 3.5, 5, 5.5, 6, 7, 8, 9, 10, 12, 14, 15, 20, 24, 28],
+        "defaults_note": "With no gain set, xng picks per mode: Iridium, Inmarsat and other L-band modes use amplifier 14, LNA 40, VGA 20 (amplifier off when the bias tee powers an active antenna); other modes LNA 32, VGA 20. The filter follows the sample rate (3/4 of it)."
+      },
+      "match": { "product": ["HackRF Pro"] }
+    },
+    {
       "id": "hackrf-one",
       "name": "HackRF One",
       "driver": "hack_rf",
@@ -113,68 +160,323 @@
       "max_rate_msps": 20,
       "tuning_mhz": [[1, 6000]],
       "bytes_per_sample": 2,
-      "notes": "20 MS/s is 40 MB/s, a whole USB 2.0 controller."
+      "notes": "8-bit. xng runs it at 8 MS/s or more (10 for Iridium): lower rates alias. 20 MS/s is 40 MB/s, a whole USB 2.0 controller.",
+      "controls": {
+        "bias_tee": true,
+        "agc": false,
+        "gains": [
+          {
+            "name": "AMP",
+            "label": "RF amplifier",
+            "min": 0,
+            "max": 14,
+            "step": 14,
+            "help": "14 dB at the antenna input. On for weak satellite signals with a passive antenna; off behind a powered LNA or near strong transmitters."
+          },
+          {
+            "name": "LNA",
+            "label": "LNA (IF) gain",
+            "min": 0,
+            "max": 40,
+            "step": 8
+          },
+          {
+            "name": "VGA",
+            "label": "VGA (baseband) gain",
+            "min": 0,
+            "max": 62,
+            "step": 2
+          }
+        ],
+        "bandwidths_mhz": [1.75, 2.5, 3.5, 5, 5.5, 6, 7, 8, 9, 10, 12, 14, 15, 20, 24, 28],
+        "defaults_note": "With no gain set, xng picks per mode: Iridium, Inmarsat and other L-band modes use amplifier 14, LNA 40, VGA 20 (amplifier off when the bias tee powers an active antenna); other modes LNA 32, VGA 20. The filter follows the sample rate (3/4 of it)."
+      }
     },
     {
       "id": "sdrplay-rsp1",
       "name": "SDRplay RSP1",
       "driver": "sdr_play",
       "usb": [["1df7", "2500"]],
-      "rate_range_msps": [[2, 10]],
+      "rate_range_msps": [[2, 10.66]],
       "max_rate_msps": 8,
       "tuning_mhz": [[0.01, 2000]],
-      "bytes_per_sample": 4
+      "bytes_per_sample": 4,
+      "notes": "The original RSP (MSi001/MSi2500). No bias tee. Needs SDRplay's API, which Airwaves downloads from sdrplay.com once you accept SDRplay's license (xng 0.40 or newer).",
+      "controls": {
+        "bias_tee": false,
+        "agc": true,
+        "gains": [
+          {
+            "name": "IFGR",
+            "label": "IF gain reduction",
+            "min": 20,
+            "max": 59,
+            "step": 1,
+            "reduction": true,
+            "help": "dB of IF gain taken away: higher is less gain. Used when automatic gain is off."
+          },
+          {
+            "name": "RFGR",
+            "label": "LNA state",
+            "min": 0,
+            "max": 3,
+            "step": 1,
+            "reduction": true,
+            "help": "0 is the most gain; each step attenuates more (how much depends on the band)."
+          }
+        ],
+        "bandwidths_mhz": [0.2, 0.3, 0.6, 1.536, 5, 6, 7, 8],
+        "defaults_note": "Automatic gain unless you set IF gain reduction. xng runs RSPs at 6 MS/s, where the IF filter is 6 MHz (below 5 MS/s it is only 1.5 MHz)."
+      }
     },
     {
       "id": "sdrplay-rsp1a",
       "name": "SDRplay RSP1A",
       "driver": "sdr_play",
       "usb": [["1df7", "3000"]],
-      "rate_range_msps": [[2, 10]],
-      "max_rate_msps": 10,
-      "tuning_mhz": [[0.001, 2000]],
-      "bytes_per_sample": 4
-    },
-    {
-      "id": "sdrplay-rsp2",
-      "name": "SDRplay RSP2",
-      "driver": "sdr_play",
-      "usb": [["1df7", "3010"]],
-      "rate_range_msps": [[2, 10]],
-      "max_rate_msps": 10,
-      "tuning_mhz": [[0.001, 2000]],
-      "bytes_per_sample": 4
-    },
-    {
-      "id": "sdrplay-rspduo",
-      "name": "SDRplay RSPduo",
-      "driver": "sdr_play",
-      "usb": [["1df7", "3020"]],
-      "rate_range_msps": [[2, 10]],
+      "rate_range_msps": [[2, 10.66]],
       "max_rate_msps": 10,
       "tuning_mhz": [[0.001, 2000]],
       "bytes_per_sample": 4,
-      "notes": "Two tuners; at 2 MS/s each when both run."
-    },
-    {
-      "id": "sdrplay-rspdx",
-      "name": "SDRplay RSPdx",
-      "driver": "sdr_play",
-      "usb": [["1df7", "3030"], ["1df7", "3060"]],
-      "rate_range_msps": [[2, 10]],
-      "max_rate_msps": 10,
-      "tuning_mhz": [[0.001, 2000]],
-      "bytes_per_sample": 4
+      "notes": "Needs SDRplay's API, which Airwaves downloads from sdrplay.com once you accept SDRplay's license (xng 0.40 or newer).",
+      "controls": {
+        "bias_tee": true,
+        "agc": true,
+        "gains": [
+          {
+            "name": "IFGR",
+            "label": "IF gain reduction",
+            "min": 20,
+            "max": 59,
+            "step": 1,
+            "reduction": true,
+            "help": "dB of IF gain taken away: higher is less gain. Used when automatic gain is off."
+          },
+          {
+            "name": "RFGR",
+            "label": "LNA state",
+            "min": 0,
+            "max": 9,
+            "step": 1,
+            "reduction": true,
+            "help": "0 is the most gain; each step attenuates more (how much depends on the band)."
+          }
+        ],
+        "bandwidths_mhz": [0.2, 0.3, 0.6, 1.536, 5, 6, 7, 8],
+        "notches": [
+          { "key": "rfnotch_ctrl", "label": "FM broadcast notch" },
+          { "key": "dabnotch_ctrl", "label": "DAB notch" }
+        ],
+        "defaults_note": "Automatic gain unless you set IF gain reduction. xng runs RSPs at 6 MS/s, where the IF filter is 6 MHz (below 5 MS/s it is only 1.5 MHz)."
+      }
     },
     {
       "id": "sdrplay-rsp1b",
       "name": "SDRplay RSP1B",
       "driver": "sdr_play",
       "usb": [["1df7", "3050"]],
-      "rate_range_msps": [[2, 10]],
+      "rate_range_msps": [[2, 10.66]],
       "max_rate_msps": 10,
       "tuning_mhz": [[0.001, 2000]],
-      "bytes_per_sample": 4
+      "bytes_per_sample": 4,
+      "notes": "RSP1A in a metal case. Needs SDRplay's API, which Airwaves downloads from sdrplay.com once you accept SDRplay's license (xng 0.40 or newer).",
+      "controls": {
+        "bias_tee": true,
+        "agc": true,
+        "gains": [
+          {
+            "name": "IFGR",
+            "label": "IF gain reduction",
+            "min": 20,
+            "max": 59,
+            "step": 1,
+            "reduction": true,
+            "help": "dB of IF gain taken away: higher is less gain. Used when automatic gain is off."
+          },
+          {
+            "name": "RFGR",
+            "label": "LNA state",
+            "min": 0,
+            "max": 9,
+            "step": 1,
+            "reduction": true,
+            "help": "0 is the most gain; each step attenuates more (how much depends on the band)."
+          }
+        ],
+        "bandwidths_mhz": [0.2, 0.3, 0.6, 1.536, 5, 6, 7, 8],
+        "notches": [
+          { "key": "rfnotch_ctrl", "label": "FM broadcast notch" },
+          { "key": "dabnotch_ctrl", "label": "DAB notch" }
+        ],
+        "defaults_note": "Automatic gain unless you set IF gain reduction. xng runs RSPs at 6 MS/s, where the IF filter is 6 MHz (below 5 MS/s it is only 1.5 MHz)."
+      }
+    },
+    {
+      "id": "sdrplay-rsp2",
+      "name": "SDRplay RSP2 / RSP2pro",
+      "driver": "sdr_play",
+      "usb": [["1df7", "3010"]],
+      "rate_range_msps": [[2, 10.66]],
+      "max_rate_msps": 10,
+      "tuning_mhz": [[0.001, 2000]],
+      "bytes_per_sample": 4,
+      "notes": "Needs SDRplay's API, which Airwaves downloads from sdrplay.com once you accept SDRplay's license (xng 0.40 or newer).",
+      "controls": {
+        "bias_tee": true,
+        "agc": true,
+        "gains": [
+          {
+            "name": "IFGR",
+            "label": "IF gain reduction",
+            "min": 20,
+            "max": 59,
+            "step": 1,
+            "reduction": true,
+            "help": "dB of IF gain taken away: higher is less gain. Used when automatic gain is off."
+          },
+          {
+            "name": "RFGR",
+            "label": "LNA state",
+            "min": 0,
+            "max": 8,
+            "step": 1,
+            "reduction": true,
+            "help": "0 is the most gain; each step attenuates more (how much depends on the band)."
+          }
+        ],
+        "bandwidths_mhz": [0.2, 0.3, 0.6, 1.536, 5, 6, 7, 8],
+        "antennas": ["Antenna A", "Antenna B", "Hi-Z"],
+        "notches": [
+          { "key": "rfnotch_ctrl", "label": "FM broadcast notch" }
+        ],
+        "defaults_note": "Automatic gain unless you set IF gain reduction. xng runs RSPs at 6 MS/s, where the IF filter is 6 MHz (below 5 MS/s it is only 1.5 MHz)."
+      }
+    },
+    {
+      "id": "sdrplay-rspduo",
+      "name": "SDRplay RSPduo",
+      "driver": "sdr_play",
+      "usb": [["1df7", "3020"]],
+      "rate_range_msps": [[2, 10.66]],
+      "max_rate_msps": 10,
+      "tuning_mhz": [[0.001, 2000]],
+      "bytes_per_sample": 4,
+      "notes": "Two tuners; Airwaves uses it as one (single tuner, up to 10 MS/s). Needs SDRplay's API, which Airwaves downloads from sdrplay.com once you accept SDRplay's license (xng 0.40 or newer).",
+      "controls": {
+        "bias_tee": true,
+        "agc": true,
+        "gains": [
+          {
+            "name": "IFGR",
+            "label": "IF gain reduction",
+            "min": 20,
+            "max": 59,
+            "step": 1,
+            "reduction": true,
+            "help": "dB of IF gain taken away: higher is less gain. Used when automatic gain is off."
+          },
+          {
+            "name": "RFGR",
+            "label": "LNA state",
+            "min": 0,
+            "max": 9,
+            "step": 1,
+            "reduction": true,
+            "help": "0 is the most gain; each step attenuates more (how much depends on the band)."
+          }
+        ],
+        "bandwidths_mhz": [0.2, 0.3, 0.6, 1.536, 5, 6, 7, 8],
+        "antennas": ["Tuner 1 50 ohm", "Tuner 1 Hi-Z", "Tuner 2 50 ohm"],
+        "notches": [
+          { "key": "rfnotch_ctrl", "label": "FM broadcast notch" },
+          { "key": "dabnotch_ctrl", "label": "DAB notch" }
+        ],
+        "defaults_note": "Automatic gain unless you set IF gain reduction. xng runs RSPs at 6 MS/s, where the IF filter is 6 MHz (below 5 MS/s it is only 1.5 MHz)."
+      }
+    },
+    {
+      "id": "sdrplay-rspdx",
+      "name": "SDRplay RSPdx",
+      "driver": "sdr_play",
+      "usb": [["1df7", "3030"]],
+      "rate_range_msps": [[2, 10.66]],
+      "max_rate_msps": 10,
+      "tuning_mhz": [[0.001, 2000]],
+      "bytes_per_sample": 4,
+      "notes": "Needs SDRplay's API, which Airwaves downloads from sdrplay.com once you accept SDRplay's license (xng 0.40 or newer).",
+      "controls": {
+        "bias_tee": true,
+        "agc": true,
+        "gains": [
+          {
+            "name": "IFGR",
+            "label": "IF gain reduction",
+            "min": 20,
+            "max": 59,
+            "step": 1,
+            "reduction": true,
+            "help": "dB of IF gain taken away: higher is less gain. Used when automatic gain is off."
+          },
+          {
+            "name": "RFGR",
+            "label": "LNA state",
+            "min": 0,
+            "max": 27,
+            "step": 1,
+            "reduction": true,
+            "help": "0 is the most gain; each step attenuates more (how much depends on the band)."
+          }
+        ],
+        "bandwidths_mhz": [0.2, 0.3, 0.6, 1.536, 5, 6, 7, 8],
+        "antennas": ["Antenna A", "Antenna B", "Antenna C"],
+        "notches": [
+          { "key": "rfnotch_ctrl", "label": "FM broadcast notch" },
+          { "key": "dabnotch_ctrl", "label": "DAB notch" }
+        ],
+        "defaults_note": "Automatic gain unless you set IF gain reduction. xng runs RSPs at 6 MS/s, where the IF filter is 6 MHz (below 5 MS/s it is only 1.5 MHz)."
+      }
+    },
+    {
+      "id": "sdrplay-rspdx-r2",
+      "name": "SDRplay RSPdx-R2",
+      "driver": "sdr_play",
+      "usb": [["1df7", "3060"]],
+      "rate_range_msps": [[2, 10.66]],
+      "max_rate_msps": 10,
+      "tuning_mhz": [[0.001, 2000]],
+      "bytes_per_sample": 4,
+      "notes": "Needs SDRplay's API, which Airwaves downloads from sdrplay.com once you accept SDRplay's license (xng 0.40 or newer).",
+      "controls": {
+        "bias_tee": true,
+        "agc": true,
+        "gains": [
+          {
+            "name": "IFGR",
+            "label": "IF gain reduction",
+            "min": 20,
+            "max": 59,
+            "step": 1,
+            "reduction": true,
+            "help": "dB of IF gain taken away: higher is less gain. Used when automatic gain is off."
+          },
+          {
+            "name": "RFGR",
+            "label": "LNA state",
+            "min": 0,
+            "max": 27,
+            "step": 1,
+            "reduction": true,
+            "help": "0 is the most gain; each step attenuates more (how much depends on the band)."
+          }
+        ],
+        "bandwidths_mhz": [0.2, 0.3, 0.6, 1.536, 5, 6, 7, 8],
+        "antennas": ["Antenna A", "Antenna B", "Antenna C"],
+        "notches": [
+          { "key": "rfnotch_ctrl", "label": "FM broadcast notch" },
+          { "key": "dabnotch_ctrl", "label": "DAB notch" }
+        ],
+        "defaults_note": "Automatic gain unless you set IF gain reduction. xng runs RSPs at 6 MS/s, where the IF filter is 6 MHz (below 5 MS/s it is only 1.5 MHz)."
+      }
     },
     {
       "id": "funcube-pro",
