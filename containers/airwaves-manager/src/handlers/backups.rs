@@ -524,7 +524,7 @@ pub async fn put_settings(
     State(state): State<AppState>,
     Json(req): Json<SettingsRequest>,
 ) -> Result<Json<Value>, AppError> {
-    let mut config = state.config.read_config().await?;
+    let mut config = state.config.edit_config().await?;
     let mut s = settings_of(&config);
     if let Some(e) = req.encryption {
         if e != "account" && e != "passphrase" {
@@ -560,7 +560,7 @@ pub async fn put_settings(
         config.preferences = json!({});
     }
     config.preferences["backups"] = serde_json::to_value(&s)?;
-    state.config.write_config(&config).await?;
+    config.save().await?;
     Ok(Json(json!({ "settings": s })))
 }
 

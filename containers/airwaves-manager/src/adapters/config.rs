@@ -1,19 +1,92 @@
+use std::ops::{Deref, DerefMut};
 use std::path::PathBuf;
 use tokio::fs;
+use tokio::sync::{Mutex, MutexGuard};
 
 use crate::domain::AirwavesConfig;
 use crate::error::AppError;
 use crate::ports::ConfigPort;
 
+/// Reads and writes /etc/airwaves/config.json.
+///
+/// Every change is read-modify-write of the whole file, so two handlers
+/// saving at once used to lose one of the changes. Writers now take one lock:
+/// use [`ConfigAdapter::edit_config`] to change the config, which holds the
+/// lock from the read until [`ConfigEdit::save`] (or until the edit is
+/// dropped without saving). Don't start a second edit, or call
+/// `write_config`, while holding one: the lock is not reentrant.
 pub struct ConfigAdapter {
     path: PathBuf,
+    lock: Mutex<()>,
+}
+
+/// A config read under the write lock. Derefs to the config; `save` writes it
+/// and releases the lock, dropping it releases the lock without writing.
+pub struct ConfigEdit<'a> {
+    adapter: &'a ConfigAdapter,
+    config: AirwavesConfig,
+    _lock: MutexGuard<'a, ()>,
 }
 
 impl ConfigAdapter {
     pub fn new(path: &str) -> Self {
         Self {
             path: PathBuf::from(path),
+            lock: Mutex::new(()),
         }
+    }
+
+    /// Read the config to change it. No other writer runs until the returned
+    /// edit is saved or dropped.
+    pub async fn edit_config(&self) -> Result<ConfigEdit<'_>, AppError> {
+        let lock = self.lock.lock().await;
+        let config = self.read_config().await?;
+        Ok(ConfigEdit {
+            adapter: self,
+            config,
+            _lock: lock,
+        })
+    }
+
+    /// Write through a temporary file and rename it, so a crash or power
+    /// cut mid-write never leaves a half-written config. Falls back to a
+    /// plain write when the rename can't be done (file bind-mounted alone).
+    async fn store(&self, config: &AirwavesConfig) -> Result<(), AppError> {
+        let content = serde_json::to_string_pretty(config)?;
+        let mut tmp = self.path.clone().into_os_string();
+        tmp.push(".tmp");
+        let tmp = PathBuf::from(tmp);
+        fs::write(&tmp, &content).await?;
+        if let Ok(meta) = fs::metadata(&self.path).await {
+            let _ = fs::set_permissions(&tmp, meta.permissions()).await;
+        }
+        if fs::rename(&tmp, &self.path).await.is_err() {
+            let _ = fs::remove_file(&tmp).await;
+            fs::write(&self.path, content).await?;
+        }
+        Ok(())
+    }
+}
+
+impl ConfigEdit<'_> {
+    /// Write the changed config and release the lock. Returns the config as
+    /// saved.
+    pub async fn save(self) -> Result<AirwavesConfig, AppError> {
+        self.adapter.store(&self.config).await?;
+        Ok(self.config)
+    }
+}
+
+impl Deref for ConfigEdit<'_> {
+    type Target = AirwavesConfig;
+    fn deref(&self) -> &AirwavesConfig {
+        &self.config
+    }
+}
+
+impl DerefMut for ConfigEdit<'_> {
+    fn deref_mut(&mut self) -> &mut AirwavesConfig {
+        &mut self.config
     }
 }
 
@@ -24,9 +97,83 @@ impl ConfigPort for ConfigAdapter {
         Ok(config)
     }
 
+    /// Replace the whole config (PUT /config). Takes the write lock, so it
+    /// waits for an edit in progress. To change part of the config use
+    /// `edit_config`.
     async fn write_config(&self, config: &AirwavesConfig) -> Result<(), AppError> {
-        let content = serde_json::to_string_pretty(config)?;
-        fs::write(&self.path, content).await?;
-        Ok(())
+        let _lock = self.lock.lock().await;
+        self.store(config).await
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::Arc;
+
+    fn base() -> AirwavesConfig {
+        serde_json::from_value(serde_json::json!({
+            "version": 1,
+            "device": { "id": "d", "name": "n", "hostname": "h" },
+            "station": { "latitude": 0.0, "longitude": 0.0, "altitude_m": 0, "operator": "" },
+            "network": { "mode": "dhcp" },
+            "services": { "gateway": { "enabled": true }, "manager": { "enabled": true } },
+            "aggregators": {},
+            "apps": [],
+        }))
+        .unwrap()
+    }
+
+    struct TempDir(PathBuf);
+    impl Drop for TempDir {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    fn temp_config() -> (TempDir, Arc<ConfigAdapter>) {
+        let dir = std::env::temp_dir().join(format!("aw-config-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("config.json");
+        std::fs::write(&path, serde_json::to_string(&base()).unwrap()).unwrap();
+        let adapter = Arc::new(ConfigAdapter::new(path.to_str().unwrap()));
+        (TempDir(dir), adapter)
+    }
+
+    #[tokio::test]
+    async fn concurrent_edits_keep_every_change() {
+        let (_dir, adapter) = temp_config();
+        let mut tasks = Vec::new();
+        for i in 0..20 {
+            let a = adapter.clone();
+            tasks.push(tokio::spawn(async move {
+                let mut c = a.edit_config().await.unwrap();
+                if !c.preferences.is_object() {
+                    c.preferences = serde_json::json!({});
+                }
+                tokio::task::yield_now().await;
+                c.preferences[format!("k{i}")] = serde_json::json!(i);
+                c.save().await.unwrap();
+            }));
+        }
+        for t in tasks {
+            t.await.unwrap();
+        }
+        let c = adapter.read_config().await.unwrap();
+        let prefs = c.preferences.as_object().unwrap();
+        assert_eq!(prefs.len(), 20);
+    }
+
+    #[tokio::test]
+    async fn dropped_edit_writes_nothing_and_unlocks() {
+        let (_dir, adapter) = temp_config();
+        {
+            let mut c = adapter.edit_config().await.unwrap();
+            c.device.name = "never saved".into();
+        }
+        let c = adapter.edit_config().await.unwrap();
+        assert_eq!(c.device.name, "n");
+        drop(c);
+        adapter.write_config(&base()).await.unwrap();
     }
 }

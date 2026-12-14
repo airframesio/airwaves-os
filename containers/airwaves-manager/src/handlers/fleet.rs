@@ -101,7 +101,7 @@ pub async fn pair_node(
     let addr = PeerAddr::parse(&req.ip).map_err(AppError::BadRequest)?;
     let remote_info = find_peer(&addr).await.map_err(AppError::BadRequest)?;
 
-    let mut config = state.config.read_config().await?;
+    let mut config = state.config.edit_config().await?;
     if !config.device.id.is_empty() && remote_info.device_id == config.device.id {
         return Err(AppError::BadRequest(format!(
             "{} is this device. Enter the address of the other Airwaves OS device.",
@@ -148,7 +148,7 @@ pub async fn pair_node(
         config.apps = serde_json::Value::Object(obj);
     }
 
-    state.config.write_config(&config).await?;
+    config.save().await?;
 
     Ok(Json(new_peer))
 }
@@ -158,7 +158,7 @@ pub async fn unpair_node(
     State(state): State<AppState>,
     axum::extract::Path(id): axum::extract::Path<String>,
 ) -> Result<Json<serde_json::Value>, AppError> {
-    let mut config = state.config.read_config().await?;
+    let mut config = state.config.edit_config().await?;
     let mut peers: Vec<FleetNode> = config
         .apps
         .get("fleet_peers")
@@ -171,7 +171,7 @@ pub async fn unpair_node(
         obj.insert("fleet_peers".to_string(), serde_json::to_value(&peers)?);
     }
 
-    state.config.write_config(&config).await?;
+    config.save().await?;
 
     Ok(Json(serde_json::json!({"status": "unpaired", "id": id})))
 }

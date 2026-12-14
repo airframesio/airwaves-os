@@ -102,7 +102,7 @@ pub async fn update_sdr(
         )));
     }
 
-    let mut config = state.config.read_config().await?;
+    let mut config = state.config.edit_config().await?;
     let name = clean_optional(request.name);
     let serial = clean_optional(request.serial);
 
@@ -123,7 +123,7 @@ pub async fn update_sdr(
         sdr_devices.remove(&device_id);
     }
 
-    state.config.write_config(&config).await?;
+    let config = config.save().await?;
 
     let mut devices = state.hardware.list_sdr_devices()?;
     crate::sdr::annotate_sdr_devices(&mut devices, &config);
@@ -176,7 +176,7 @@ pub async fn set_sdr_model(
     }
     let key = crate::sdr_models::choice_key(device.serial.as_deref(), &device.id);
 
-    let mut config = state.config.read_config().await?;
+    let mut config = state.config.edit_config().await?;
     let hardware = ensure_object(&mut config.hardware);
     let models = hardware
         .entry("sdr_models".to_string())
@@ -186,7 +186,7 @@ pub async fn set_sdr_model(
     if models.is_empty() {
         hardware.remove("sdr_models");
     }
-    state.config.write_config(&config).await?;
+    let config = config.save().await?;
     crate::sdr_models::load_choices(&config);
 
     let mut devices = state.hardware.list_sdr_devices()?;

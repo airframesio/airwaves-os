@@ -769,7 +769,7 @@ pub async fn run(
     }
 
     if !changes.is_empty() {
-        let mut config = state.config.read_config().await?;
+        let mut config = state.config.edit_config().await?;
         let mut touched = false;
         if let Value::Array(apps) = &mut config.apps {
             for rec in apps.iter_mut() {
@@ -811,7 +811,7 @@ pub async fn run(
             touched |= move_device_overrides(&mut config.hardware, &c.old_id, c.new_id.as_deref());
         }
         if touched {
-            state.config.write_config(&config).await?;
+            config.save().await?;
         }
     }
 

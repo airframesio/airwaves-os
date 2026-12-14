@@ -2,7 +2,7 @@ use axum::extract::State;
 use axum::Json;
 use serde::Deserialize;
 
-use crate::ports::{ConfigPort, HostPort};
+use crate::ports::HostPort;
 use crate::{AppError, AppState};
 
 #[derive(Deserialize)]
@@ -19,9 +19,9 @@ pub async fn set_hostname(
     state.host.set_hostname(&hostname).await?;
 
     // Mirror the new hostname into the stored config so the UI stays consistent.
-    if let Ok(mut config) = state.config.read_config().await {
+    if let Ok(mut config) = state.config.edit_config().await {
         config.device.hostname = hostname.clone();
-        let _ = state.config.write_config(&config).await;
+        let _ = config.save().await;
     }
 
     Ok(Json(serde_json::json!({

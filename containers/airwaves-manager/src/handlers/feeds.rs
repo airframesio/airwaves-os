@@ -27,7 +27,7 @@ pub async fn upsert_feed(
     State(state): State<AppState>,
     Json(feed): Json<FeedConfig>,
 ) -> Result<Json<serde_json::Value>, AppError> {
-    let mut config = state.config.read_config().await?;
+    let mut config = state.config.edit_config().await?;
     let feed_value = serde_json::to_value(&feed)?;
 
     if let Some(obj) = config.aggregators.as_object_mut() {
@@ -39,7 +39,7 @@ pub async fn upsert_feed(
         config.aggregators = serde_json::Value::Object(obj);
     }
 
-    state.config.write_config(&config).await?;
+    config.save().await?;
     Ok(Json(serde_json::json!({"status": "saved", "id": feed.id})))
 }
 
@@ -48,12 +48,12 @@ pub async fn delete_feed(
     State(state): State<AppState>,
     Path(id): Path<String>,
 ) -> Result<Json<serde_json::Value>, AppError> {
-    let mut config = state.config.read_config().await?;
+    let mut config = state.config.edit_config().await?;
 
     if let Some(obj) = config.aggregators.as_object_mut() {
         obj.remove(&id);
     }
 
-    state.config.write_config(&config).await?;
+    config.save().await?;
     Ok(Json(serde_json::json!({"status": "deleted", "id": id})))
 }

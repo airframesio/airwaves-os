@@ -111,13 +111,13 @@ pub async fn save_settings(
     state: &AppState,
     settings: &AutoUpdateSettings,
 ) -> Result<(), AppError> {
-    let mut config = state.config.read_config().await?;
+    let mut config = state.config.edit_config().await?;
     if !config.preferences.is_object() {
         config.preferences = serde_json::json!({});
     }
     config.preferences["auto_update_apps"] = serde_json::to_value(settings)
         .map_err(|e| AppError::Internal(format!("serialize auto-update settings: {e}")))?;
-    state.config.write_config(&config).await
+    config.save().await.map(drop)
 }
 
 pub async fn status(state: &AppState) -> Result<AutoUpdateStatus, AppError> {

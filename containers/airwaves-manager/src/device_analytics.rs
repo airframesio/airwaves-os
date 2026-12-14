@@ -475,7 +475,7 @@ pub async fn put_settings(
     State(state): State<AppState>,
     Json(req): Json<UpdateRequest>,
 ) -> Result<Json<Status>, AppError> {
-    let mut config = state.config.read_config().await?;
+    let mut config = state.config.edit_config().await?;
     let mut s = settings_of(&config);
     if let Some(v) = req.upload {
         s.upload = v;
@@ -484,7 +484,7 @@ pub async fn put_settings(
         config.preferences = json!({});
     }
     config.preferences[PREF_KEY] = serde_json::to_value(&s)?;
-    state.config.write_config(&config).await?;
+    config.save().await?;
     if !s.upload {
         let mut rt = runtime();
         rt.acc = None;
