@@ -47,6 +47,14 @@ Releases:
   version without one). See `docs/UPDATES.md`, "Release notes".
 - Tags and manifest pushes to `main` need Kevin's go-ahead.
 
+Airplanes.live feeder (`src/airplaneslive.rs`, catalog id `airplanes-live`):
+the Ultrafeeder image with no radio, fed Beast by another app like
+Plane.Watch (`requires` beast). Installs and re-applies make the feeder UUID
+once and build `ULTRAFEEDER_CONFIG` from `ENABLE_MLAT`;
+`GET /api/v1/apps/airplanes-live/status` adds what
+`api.airplanes.live/feed-status` sees for the device's public address. No
+control app page yet.
+
 ## App catalog
 
 How to write a catalog entry, native screens (`control_page`), the app's own

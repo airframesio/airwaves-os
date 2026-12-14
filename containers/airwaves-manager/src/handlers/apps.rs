@@ -236,6 +236,10 @@ pub async fn install_app(
     )
     .await?;
 
+    // Before the MLAT check: it settles whether this feeder sends MLAT.
+    if app.id == crate::airplaneslive::APP_ID {
+        crate::airplaneslive::prepare(&mut app);
+    }
     crate::location::check_mlat_install(&app, &config)?;
     check_field_formats(&app)?;
     let source_facts = crate::app_sources::facts(&state, &config).await;
@@ -369,6 +373,10 @@ pub async fn reapply_app(
     )
     .await?;
 
+    // Before the MLAT check: it settles whether this feeder sends MLAT.
+    if app.id == crate::airplaneslive::APP_ID {
+        crate::airplaneslive::prepare(&mut app);
+    }
     crate::location::check_mlat_install(&app, &config)?;
     check_field_formats(&app)?;
     let source_facts = crate::app_sources::facts(state, &config).await;
@@ -1084,6 +1092,8 @@ mod tests {
         let pw = catalog.iter().find(|a| a.id == "plane-watch").expect("plane-watch");
         assert_eq!(pw.requires[0].providers[0], "xng", "xng is the recommended ADS-B source");
         assert!(pw.config_fields.iter().any(|f| f.key == "API_KEY" && f.format.as_deref() == Some("uuid")));
+        let al = catalog.iter().find(|a| a.id == "airplanes-live").expect("airplanes-live");
+        assert_eq!(al.requires[0].providers[0], "xng", "xng is the recommended ADS-B source");
     }
 
     #[test]
