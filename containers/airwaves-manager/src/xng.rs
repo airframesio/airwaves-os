@@ -522,6 +522,19 @@ pub fn default_mode(device_type: &SdrType, rtl_index: usize) -> &'static str {
     }
 }
 
+/// [`default_mode`] for a radio as it is now, converter included: the usual
+/// default when the radio can still tune it, else the first mode it can, else
+/// `off` (a downconverter can put every mode out of reach).
+pub fn default_mode_for(d: &SdrDevice, rtl_index: usize) -> &'static str {
+    let usual = default_mode(&d.device_type, rtl_index);
+    let modes = supported_modes_for(d);
+    if modes.contains(&usual) {
+        usual
+    } else {
+        modes.first().copied().unwrap_or("off")
+    }
+}
+
 fn parse_overrides(raw: &str) -> Result<HashMap<String, Override>, String> {
     let mut out = HashMap::new();
     for item in raw
@@ -691,7 +704,7 @@ pub fn sessions_with_channels<'a>(
         let is_rtl = matches!(d.device_type, SdrType::RtlSdr);
         let (modes, gain) = match chosen {
             Some(o) => (o.modes.clone(), o.gain),
-            None => (vec![default_mode(&d.device_type, rtl_index).to_string()], None),
+            None => (vec![default_mode_for(d, rtl_index).to_string()], None),
         };
         if is_rtl {
             rtl_index += 1;
@@ -1886,6 +1899,27 @@ mod tests {
             usb_port: None,
             model: None,
         }
+    }
+
+    #[test]
+    fn the_default_mode_is_one_the_converter_leaves_in_reach() {
+        let plain = dev("usb-9-1", SdrType::Airspy, Some("DEFAULT-MODE-PLAIN"));
+        assert_eq!(default_mode_for(&plain, 0), "vdl2");
+        // A 1998 MHz downconverter leaves 2022-3798 MHz: VDL2 is out of
+        // reach, so the radio starts on a mode it can tune.
+        let down = dev("usb-9-2", SdrType::Airspy, Some("DEFAULT-MODE-DOWN"));
+        crate::radio_settings::set_offset_for_test("default-mode-down", -1998.0);
+        let m = default_mode_for(&down, 0);
+        assert_ne!(m, "vdl2");
+        assert!(supported_modes_for(&down).contains(&m), "{m}");
+        // With nothing in reach the radio is left off.
+        let none = dev("usb-9-4", SdrType::Airspy, Some("DEFAULT-MODE-NONE"));
+        crate::radio_settings::set_offset_for_test("default-mode-none", -15_000.0);
+        assert_eq!(default_mode_for(&none, 0), "off");
+        // A SpyVerter keeps VDL2 in reach, so the usual default stays.
+        let up = dev("usb-9-3", SdrType::Airspy, Some("DEFAULT-MODE-UP"));
+        crate::radio_settings::set_offset_for_test("default-mode-up", 120.0);
+        assert_eq!(default_mode_for(&up, 0), "vdl2");
     }
 
     #[test]

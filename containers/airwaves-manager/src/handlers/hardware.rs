@@ -316,9 +316,19 @@ pub(crate) async fn save_radio_offsets(
     state: &AppState,
     offsets: &[(String, Option<f64>)],
 ) -> Result<AirwavesConfig, AppError> {
+    // Typed records name the radio as xng does; keep the offset under the
+    // radio's own settings key.
+    let devices = {
+        let before = state.config.read_config().await?;
+        let mut devices = state.hardware.list_sdr_devices().unwrap_or_default();
+        crate::sdr::annotate_sdr_devices(&mut devices, &before);
+        apply_sdr_overrides(&mut devices, &before);
+        devices
+    };
     let mut config = state.config.edit_config().await?;
     let mut all = crate::radio_settings::all(&config);
     for (key, offset) in offsets {
+        let key = &crate::radio_settings::record_key_for(key, &devices);
         let mut s = all.remove(key).unwrap_or_default();
         s.offset_mhz = *offset;
         crate::radio_settings::RadioSettings {

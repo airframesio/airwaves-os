@@ -167,7 +167,7 @@ impl RadioSettings {
     /// The `offset=` key for the converter, with a leading comma.
     pub fn offset_arg(&self) -> String {
         match self.offset_mhz {
-            Some(o) if o != 0.0 => format!(",offset={}M", trim_num(o)),
+            Some(o) if o != 0.0 => format!(",offset={}M", offset_num(o)),
             _ => String::new(),
         }
     }
@@ -176,6 +176,11 @@ impl RadioSettings {
 fn offsets() -> &'static RwLock<HashMap<String, f64>> {
     static OFFSETS: OnceLock<RwLock<HashMap<String, f64>>> = OnceLock::new();
     OFFSETS.get_or_init(|| RwLock::new(HashMap::new()))
+}
+
+#[cfg(test)]
+pub fn set_offset_for_test(key: &str, offset_mhz: f64) {
+    offsets().write().unwrap().insert(key.to_string(), offset_mhz);
 }
 
 /// Remember each radio's converter offset (at start and after each save),
@@ -276,6 +281,29 @@ pub fn offsets_from_records(
     out
 }
 
+/// An offset in MHz to the hertz, so xng tunes what the planner assumed.
+fn offset_num(v: f64) -> String {
+    let s = format!("{v:.6}");
+    s.trim_end_matches('0').trim_end_matches('.').to_string()
+}
+
+/// The settings key for a radio named in a typed xng record. Records carry
+/// the serial xng wants (an Airspy's bare hex, without `AIRSPY SN:`) or the
+/// device id, so match them to a connected radio and use its own key.
+pub fn record_key_for(key: &str, devices: &[SdrDevice]) -> String {
+    devices
+        .iter()
+        .find(|d| {
+            d.id == key
+                || d.serial.as_deref().is_some_and(|s| {
+                    s.trim().eq_ignore_ascii_case(key)
+                        || crate::sdr::driver_serial(s).eq_ignore_ascii_case(key)
+                })
+        })
+        .map(key_for)
+        .unwrap_or_else(|| key.to_string())
+}
+
 fn trim_num(v: f64) -> String {
     let s = format!("{v:.3}");
     s.trim_end_matches('0').trim_end_matches('.').to_string()
@@ -368,6 +396,12 @@ mod tests {
             ..Default::default()
         };
         assert_eq!(down.offset_arg(), ",offset=-1998.5M");
+        // To the hertz: what xng tunes is what the planner assumed.
+        let fine = RadioSettings {
+            offset_mhz: Some(106.2504),
+            ..Default::default()
+        };
+        assert_eq!(fine.offset_arg(), ",offset=106.2504M");
         for bad in [0.0, 30_000.0, f64::NAN] {
             let s = RadioSettings {
                 offset_mhz: Some(bad),
@@ -378,6 +412,30 @@ mod tests {
         // A model without controls keeps the offset.
         let hackrf = crate::sdr_models::by_id("hackrf-one").unwrap().controls.clone().unwrap();
         assert_eq!(s_with_offset().fitted(&hackrf).offset_mhz, Some(125.0));
+    }
+
+    #[test]
+    fn typed_records_find_the_radios_own_key() {
+        let airspy = SdrDevice {
+            id: "usb-1-4".into(),
+            name: "Airspy".into(),
+            device_type: SdrType::Airspy,
+            vendor_id: 0x1d50,
+            product_id: 0x60a1,
+            serial: Some("AIRSPY SN:26A464DC28874393".into()),
+            status: "available".into(),
+            assigned_to: None,
+            configured_name: None,
+            configured_serial: None,
+            usb_port: None,
+            model: None,
+        };
+        let key = key_for(&airspy);
+        let devices = [airspy];
+        // xng's record carries the bare hex; the settings use the full serial.
+        assert_eq!(record_key_for("26a464dc28874393", &devices), key);
+        assert_eq!(record_key_for("usb-1-4", &devices), key);
+        assert_eq!(record_key_for("978uat", &devices), "978uat", "not connected: kept as typed");
     }
 
     fn s_with_offset() -> RadioSettings {
