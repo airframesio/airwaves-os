@@ -162,6 +162,10 @@ and config changes are refused while the chosen source can't serve the
 data; updates go ahead with the recorded source. Every provider listed must
 `provide` the kind (`cargo test baked_catalog`).
 
+Kinds so far: `beast` (Plane.Watch needs it; xng, readsb and Ultrafeeder
+serve it) and `sonde_telemetry` (radiosonde_auto_rx's web API on port 5000,
+which the manager reads for the Map; no app requires it yet).
+
 `tmpfs` takes in-memory mounts in Docker's `--tmpfs` form
 (`"/run:exec,size=64M"`), for images that write logs or run state there.
 

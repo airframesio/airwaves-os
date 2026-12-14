@@ -87,6 +87,20 @@ holding patterns, racetracks by covariance axes) with its spec cases; change
 both together. Nothing is fetched
 from the internet.
 
+radiosonde_auto_rx (`src/autorx.rs`, catalog id `radiosonde-auto-rx`, GPL:
+only its Docker image runs, none of its code is in the manager). Installs and
+re-applies write `station.cfg` into the app directory from the `AUTORX_*`
+settings (uploads off by default; SondeHub/APRS get the feeder-shared
+position; passwords stay out of the container env). A follower polls
+`airwaves-radiosonde-auto-rx:5000` (`/get_telemetry_archive`,
+`/get_task_list`): sondes go to the Map as `vehicle_type` sonde (source
+`radiosonde-auto-rx`, telemetry and `prediction` in `details`), new frames to
+Live messages, and `GET /api/v1/apps/radiosonde-auto-rx/status` feeds the
+control app's Radiosondes page. Predictions are made on the device (port of
+xng's `outputs/sonde/predict.rs`); with SondeHub on, SondeHub's prediction is
+fetched and wins. A sonde xng hears too is shown once (`autorx::same_sonde`,
+serials without auto_rx's type prefix).
+
 ## App catalog
 
 How to write a catalog entry, native screens (`control_page`), the app's own

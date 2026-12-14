@@ -243,6 +243,9 @@ pub async fn install_app(
     if app.id == crate::xng::APP_ID {
         crate::xng::prepare(&mut app, &config, &devices).await?;
     }
+    if app.id == crate::autorx::APP_ID {
+        crate::autorx::prepare(&app, &config)?;
+    }
 
     let installed = state.docker.install_app(&with_position(&app, &config)).await;
     if app.id == crate::xng::APP_ID {
@@ -365,6 +368,9 @@ pub async fn reapply_app(
     };
     if app.id == crate::xng::APP_ID {
         crate::xng::prepare(&mut app, &config, &devices).await?;
+    }
+    if app.id == crate::autorx::APP_ID {
+        crate::autorx::prepare(&app, &config)?;
     }
 
     let installed = state.docker.install_app(&with_position(&app, &config)).await;

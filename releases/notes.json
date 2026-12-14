@@ -3,6 +3,30 @@
   "_comment": "Plain-language notes for each Airwaves OS release, shown on the control panel's Updates page. Add an entry before pinning a release (scripts/pin-manifest.py checks). Areas: manager (System manager), control (Control panel), catalog (App catalog: app versions), system (host OS files and scripts).",
   "releases": [
     {
+      "version": "1.0.68",
+      "released": "",
+      "title": "radiosonde_auto_rx joins the app catalog",
+      "summary": "radiosonde_auto_rx can be installed from the app catalog with a guided setup, and the weather balloons it decodes show on the Map with their tracks, telemetry and predicted landing.",
+      "changes": [
+        {
+          "area": "catalog",
+          "text": "New app: radiosonde_auto_rx 1.9.0 from Project Horus. It scans 400-406 MHz with one to three RTL-SDRs and decodes the radiosondes weather services launch: Vaisala, Graw, Meteomodem, Intermet, Lockheed Martin, Meisei and more."
+        },
+        {
+          "area": "control",
+          "text": "Setting up radiosonde_auto_rx walks you through picking its radios (only ones no other app uses), the scan range, your callsign, and the extras: SondeHub uploads (off until you turn them on), APRS-IS, ChaseMapper or OziMux on another computer, e-mail alerts for launches and nearby landings, an antenna rotator and web control."
+        },
+        {
+          "area": "control",
+          "text": "A Radiosondes page shows what each radio is doing, every sonde in the air with its temperature, humidity, pressure, climb rate and battery, the predicted burst and landing, and the latest frames. auto_rx's own web page opens as an app site."
+        },
+        {
+          "area": "manager",
+          "text": "The Map shows radiosonde_auto_rx's sondes with their tracks, a predicted path, burst and landing point worked out on the device from the balloon's own winds (or SondeHub's prediction when you upload to SondeHub). A sonde that xng hears too is shown once. Frames also appear on Live messages."
+        }
+      ]
+    },
+    {
       "version": "1.0.67",
       "released": "2026-12-14",
       "title": "A Military page built from what your device hears",

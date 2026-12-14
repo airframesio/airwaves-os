@@ -425,8 +425,9 @@ pub async fn put_location(
     Ok(Json(view(&config, json!({ "restarting": restart }))))
 }
 
-/// Installed apps whose container uses the station position: xng and apps
-/// that leave a position key blank.
+/// Installed apps whose container uses the station position: xng,
+/// radiosonde_auto_rx (its station.cfg) and apps that leave a position key
+/// blank.
 fn position_apps(config: &AirwavesConfig) -> Vec<String> {
     config
         .apps
@@ -435,7 +436,7 @@ fn position_apps(config: &AirwavesConfig) -> Vec<String> {
             apps.iter()
                 .filter_map(|a| {
                     let id = a.get("id")?.as_str()?.to_string();
-                    if id == crate::xng::APP_ID {
+                    if id == crate::xng::APP_ID || id == crate::autorx::APP_ID {
                         return Some(id);
                     }
                     let env: HashMap<String, String> =

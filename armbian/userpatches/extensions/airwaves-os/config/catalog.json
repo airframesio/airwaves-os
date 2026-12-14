@@ -1532,6 +1532,555 @@
     ]
   },
   {
+    "id": "radiosonde-auto-rx",
+    "name": "radiosonde_auto_rx",
+    "description": "Finds and decodes weather balloon radiosondes on 400-406 MHz with one or more RTL-SDRs, shows them on the Map, and can upload them to SondeHub and APRS.",
+    "version": "v1.9.0",
+    "category": "decoder",
+    "image": "ghcr.io/projecthorus/radiosonde_auto_rx:v1.9.0",
+    "icon": null,
+    "ports": [
+      {
+        "container_port": 5000,
+        "host_port": 5000,
+        "protocol": "tcp"
+      }
+    ],
+    "requires_sdr": true,
+    "sdr_types": [
+      "rtl_sdr"
+    ],
+    "env": {
+      "TZ": "UTC",
+      "AUTORX_SDR_SERIAL": "",
+      "AUTORX_SDR2_SERIAL": "",
+      "AUTORX_SDR3_SERIAL": "",
+      "AUTORX_GAIN": "-1",
+      "AUTORX_PPM": "0",
+      "AUTORX_BIAS": "false",
+      "AUTORX_MIN_FREQ": "400.05",
+      "AUTORX_MAX_FREQ": "406.0",
+      "AUTORX_NEVER_SCAN": "",
+      "AUTORX_ALWAYS_SCAN": "",
+      "AUTORX_ONLY_SCAN": "",
+      "AUTORX_CALLSIGN": "",
+      "AUTORX_SONDEHUB": "false",
+      "AUTORX_SONDEHUB_EMAIL": "",
+      "AUTORX_APRS": "false",
+      "AUTORX_APRS_USER": "",
+      "AUTORX_APRS_PASS": "",
+      "AUTORX_APRS_SERVER": "radiosondy.info",
+      "AUTORX_APRS_BEACON": "false",
+      "AUTORX_SUMMARY_HOST": "",
+      "AUTORX_SUMMARY_PORT": "55673",
+      "AUTORX_EMAIL": "false",
+      "AUTORX_EMAIL_TO": "",
+      "AUTORX_EMAIL_FROM": "",
+      "AUTORX_SMTP_SERVER": "",
+      "AUTORX_SMTP_PORT": "587",
+      "AUTORX_SMTP_SECURITY": "TLS",
+      "AUTORX_SMTP_LOGIN": "",
+      "AUTORX_SMTP_PASSWORD": "",
+      "AUTORX_EMAIL_LAUNCH": "true",
+      "AUTORX_EMAIL_LANDING": "true",
+      "AUTORX_EMAIL_LANDING_KM": "30",
+      "AUTORX_ROTATOR": "false",
+      "AUTORX_ROTATOR_HOST": "",
+      "AUTORX_ROTATOR_PORT": "4533",
+      "AUTORX_ROTATOR_AZ_ONLY": "false",
+      "AUTORX_ROTATOR_HOMING": "false",
+      "AUTORX_ROTATOR_HOME_AZ": "0",
+      "AUTORX_ROTATOR_HOME_EL": "0",
+      "AUTORX_WEB_CONTROL": "false",
+      "AUTORX_WEB_PASSWORD": ""
+    },
+    "config_fields": [
+      {
+        "key": "AUTORX_SDR_SERIAL",
+        "label": "SDR device",
+        "kind": "sdr",
+        "default": "",
+        "required": true,
+        "help": "The RTL-SDR auto_rx scans with. It can't be shared with another app.",
+        "format": "serial"
+      },
+      {
+        "key": "AUTORX_SDR2_SERIAL",
+        "label": "Second SDR (optional)",
+        "kind": "sdr",
+        "default": "",
+        "required": false,
+        "help": "A second RTL-SDR lets auto_rx keep scanning while it decodes, or decode two sondes at once.",
+        "format": "serial"
+      },
+      {
+        "key": "AUTORX_SDR3_SERIAL",
+        "label": "Third SDR (optional)",
+        "kind": "sdr",
+        "default": "",
+        "required": false,
+        "help": "A third RTL-SDR for busy areas with several launch sites.",
+        "format": "serial"
+      },
+      {
+        "key": "AUTORX_GAIN",
+        "label": "Gain",
+        "kind": "number",
+        "default": "-1",
+        "required": false,
+        "help": "Tuner gain in dB, or -1 for automatic gain."
+      },
+      {
+        "key": "AUTORX_PPM",
+        "label": "Frequency correction (ppm)",
+        "kind": "number",
+        "default": "0",
+        "required": false,
+        "help": "The RTL-SDR's frequency error in parts per million. 0 for TCXO dongles."
+      },
+      {
+        "key": "AUTORX_BIAS",
+        "label": "Bias tee",
+        "kind": "select",
+        "default": "false",
+        "required": false,
+        "help": "Power a masthead preamplifier through the coax (RTL-SDR Blog dongles and similar).",
+        "options": [
+          "true",
+          "false"
+        ]
+      },
+      {
+        "key": "AUTORX_MIN_FREQ",
+        "label": "Lowest frequency (MHz)",
+        "kind": "number",
+        "default": "400.05",
+        "required": false,
+        "help": "Bottom of the band scanned for sondes."
+      },
+      {
+        "key": "AUTORX_MAX_FREQ",
+        "label": "Highest frequency (MHz)",
+        "kind": "number",
+        "default": "406.0",
+        "required": false,
+        "help": "Top of the band scanned. 403 MHz is enough in most of Europe; the US and Asia use up to 406 MHz."
+      },
+      {
+        "key": "AUTORX_ONLY_SCAN",
+        "label": "Only these frequencies",
+        "kind": "text",
+        "default": "",
+        "required": false,
+        "help": "Frequencies in MHz, comma separated, e.g. 401.500, 402.700. When set, auto_rx looks only here (fast, and fine near one launch site)."
+      },
+      {
+        "key": "AUTORX_ALWAYS_SCAN",
+        "label": "Also check these frequencies",
+        "kind": "text",
+        "default": "",
+        "required": false,
+        "help": "Frequencies in MHz auto_rx always checks, comma separated, on top of the scan."
+      },
+      {
+        "key": "AUTORX_NEVER_SCAN",
+        "label": "Skip these frequencies",
+        "kind": "text",
+        "default": "",
+        "required": false,
+        "help": "Frequencies in MHz auto_rx never decodes, comma separated. Use it for local interference."
+      },
+      {
+        "key": "AUTORX_CALLSIGN",
+        "label": "Callsign or station name",
+        "kind": "text",
+        "default": "",
+        "required": false,
+        "help": "Your callsign or a station name, e.g. KE7ABC. Shown on SondeHub and needed for uploads."
+      },
+      {
+        "key": "AUTORX_SONDEHUB",
+        "label": "Upload to SondeHub",
+        "kind": "select",
+        "default": "false",
+        "required": false,
+        "help": "Off by default. Sends the sondes you decode and your station to SondeHub, the volunteer tracking network, where others can follow them, and shows SondeHub's landing predictions.",
+        "options": [
+          "true",
+          "false"
+        ]
+      },
+      {
+        "key": "AUTORX_SONDEHUB_EMAIL",
+        "label": "SondeHub contact e-mail",
+        "kind": "text",
+        "default": "",
+        "required": false,
+        "help": "Optional. Lets SondeHub admins reach you if your uploads look wrong. Never shown publicly."
+      },
+      {
+        "key": "AUTORX_APRS",
+        "label": "Send sondes to APRS-IS",
+        "kind": "select",
+        "default": "false",
+        "required": false,
+        "help": "Each sonde as an APRS object on radiosondy.info or wettersonde.net. Needs an amateur radio callsign and its APRS-IS passcode.",
+        "options": [
+          "true",
+          "false"
+        ]
+      },
+      {
+        "key": "AUTORX_APRS_USER",
+        "label": "APRS callsign",
+        "kind": "text",
+        "default": "",
+        "required": false,
+        "help": "Amateur callsign with SSID, e.g. KE7ABC-11."
+      },
+      {
+        "key": "AUTORX_APRS_PASS",
+        "label": "APRS-IS passcode",
+        "kind": "text",
+        "default": "",
+        "required": false,
+        "help": "The numeric passcode for your callsign."
+      },
+      {
+        "key": "AUTORX_APRS_SERVER",
+        "label": "APRS-IS server",
+        "kind": "select",
+        "default": "radiosondy.info",
+        "required": false,
+        "help": "The radiosonde APRS network to send to. auto_rx only sends to radiosondy.info or wettersonde.net, never to the wider APRS-IS network.",
+        "options": [
+          "radiosondy.info",
+          "wettersonde.net"
+        ]
+      },
+      {
+        "key": "AUTORX_APRS_BEACON",
+        "label": "APRS station beacon",
+        "kind": "select",
+        "default": "false",
+        "required": false,
+        "help": "Also beacon this station's position on APRS-IS.",
+        "options": [
+          "true",
+          "false"
+        ]
+      },
+      {
+        "key": "AUTORX_SUMMARY_HOST",
+        "label": "ChaseMapper / OziMux address",
+        "kind": "text",
+        "default": "",
+        "required": false,
+        "help": "Send every decoded frame as a Horus UDP payload summary to this computer (ChaseMapper, OziMux, OziPlotter). Leave blank for none."
+      },
+      {
+        "key": "AUTORX_SUMMARY_PORT",
+        "label": "ChaseMapper / OziMux port",
+        "kind": "number",
+        "default": "55673",
+        "required": false,
+        "help": "UDP port the chase software listens on; 55673 for ChaseMapper."
+      },
+      {
+        "key": "AUTORX_EMAIL",
+        "label": "E-mail alerts",
+        "kind": "select",
+        "default": "false",
+        "required": false,
+        "help": "E-mail when a sonde is first heard and when one lands nearby.",
+        "options": [
+          "true",
+          "false"
+        ]
+      },
+      {
+        "key": "AUTORX_EMAIL_TO",
+        "label": "Send alerts to",
+        "kind": "text",
+        "default": "",
+        "required": false,
+        "help": "Address, or several comma separated."
+      },
+      {
+        "key": "AUTORX_EMAIL_FROM",
+        "label": "Send alerts from",
+        "kind": "text",
+        "default": "",
+        "required": false,
+        "help": "Sender address, e.g. sondes@example.com."
+      },
+      {
+        "key": "AUTORX_SMTP_SERVER",
+        "label": "SMTP server",
+        "kind": "text",
+        "default": "",
+        "required": false,
+        "help": "Mail server, e.g. smtp.gmail.com."
+      },
+      {
+        "key": "AUTORX_SMTP_PORT",
+        "label": "SMTP port",
+        "kind": "number",
+        "default": "587",
+        "required": false,
+        "help": "587 for TLS, 465 for SSL, 25 for none."
+      },
+      {
+        "key": "AUTORX_SMTP_SECURITY",
+        "label": "SMTP security",
+        "kind": "select",
+        "default": "TLS",
+        "required": false,
+        "help": "TLS (STARTTLS), SSL, or None.",
+        "options": [
+          "TLS",
+          "SSL",
+          "None"
+        ]
+      },
+      {
+        "key": "AUTORX_SMTP_LOGIN",
+        "label": "SMTP user name",
+        "kind": "text",
+        "default": "",
+        "required": false,
+        "help": "Leave blank when the server takes mail without signing in."
+      },
+      {
+        "key": "AUTORX_SMTP_PASSWORD",
+        "label": "SMTP password",
+        "kind": "text",
+        "default": "",
+        "required": false,
+        "help": "Stored on this device only."
+      },
+      {
+        "key": "AUTORX_EMAIL_LAUNCH",
+        "label": "Alert on new sondes",
+        "kind": "select",
+        "default": "true",
+        "required": false,
+        "help": "An e-mail when a sonde is first decoded.",
+        "options": [
+          "true",
+          "false"
+        ]
+      },
+      {
+        "key": "AUTORX_EMAIL_LANDING",
+        "label": "Alert on nearby landings",
+        "kind": "select",
+        "default": "true",
+        "required": false,
+        "help": "An e-mail when a sonde comes down within the distance below.",
+        "options": [
+          "true",
+          "false"
+        ]
+      },
+      {
+        "key": "AUTORX_EMAIL_LANDING_KM",
+        "label": "Nearby landing distance (km)",
+        "kind": "number",
+        "default": "30",
+        "required": false,
+        "help": "How close a landing must be for an alert."
+      },
+      {
+        "key": "AUTORX_ROTATOR",
+        "label": "Antenna rotator",
+        "kind": "select",
+        "default": "false",
+        "required": false,
+        "help": "Point a directional antenna at the sonde being decoded, through rotctld (Hamlib) on your network.",
+        "options": [
+          "true",
+          "false"
+        ]
+      },
+      {
+        "key": "AUTORX_ROTATOR_HOST",
+        "label": "rotctld address",
+        "kind": "text",
+        "default": "",
+        "required": false,
+        "help": "Address of the computer running rotctld, e.g. 192.168.1.30."
+      },
+      {
+        "key": "AUTORX_ROTATOR_PORT",
+        "label": "rotctld port",
+        "kind": "number",
+        "default": "4533",
+        "required": false,
+        "help": "Usually 4533."
+      },
+      {
+        "key": "AUTORX_ROTATOR_AZ_ONLY",
+        "label": "Azimuth only",
+        "kind": "select",
+        "default": "false",
+        "required": false,
+        "help": "For rotators that only turn left and right.",
+        "options": [
+          "true",
+          "false"
+        ]
+      },
+      {
+        "key": "AUTORX_ROTATOR_HOMING",
+        "label": "Return home when idle",
+        "kind": "select",
+        "default": "false",
+        "required": false,
+        "help": "Turn the antenna back to the home direction when no sonde is decoded.",
+        "options": [
+          "true",
+          "false"
+        ]
+      },
+      {
+        "key": "AUTORX_ROTATOR_HOME_AZ",
+        "label": "Home azimuth",
+        "kind": "number",
+        "default": "0",
+        "required": false,
+        "help": "Degrees from north."
+      },
+      {
+        "key": "AUTORX_ROTATOR_HOME_EL",
+        "label": "Home elevation",
+        "kind": "number",
+        "default": "0",
+        "required": false,
+        "help": "Degrees above the horizon."
+      },
+      {
+        "key": "AUTORX_WEB_CONTROL",
+        "label": "Control from the web interface",
+        "kind": "select",
+        "default": "false",
+        "required": false,
+        "help": "Lets the auto_rx web page start and stop decoders and move the rotator, after the password below.",
+        "options": [
+          "true",
+          "false"
+        ]
+      },
+      {
+        "key": "AUTORX_WEB_PASSWORD",
+        "label": "Web control password",
+        "kind": "text",
+        "default": "",
+        "required": false,
+        "help": "Needed when web control is on."
+      },
+      {
+        "key": "TZ",
+        "label": "Timezone",
+        "kind": "text",
+        "default": "UTC",
+        "required": false,
+        "help": ""
+      }
+    ],
+    "command": [
+      "python3",
+      "/opt/auto_rx/auto_rx.py",
+      "-c",
+      "/opt/auto_rx/config/station.cfg"
+    ],
+    "volumes": [
+      "{{APP_DIR}}:/opt/auto_rx/config",
+      "airwaves-radiosonde-auto-rx-log:/opt/auto_rx/log"
+    ],
+    "long_description": "radiosonde_auto_rx, from Project Horus, scans the radiosonde band with an RTL-SDR, finds the weather balloons national weather services launch once or twice a day, and decodes them: Vaisala RS41 and RS92, Graw DFM, Meteomodem M10 and M20, Intermet iMet-4 and iMet-54, Lockheed Martin LMS6, Meisei, Meteo-Radiy MRZ and more. With two or three SDRs it keeps scanning while it decodes. Airwaves OS writes its settings for you, puts each sonde on the Map with its track, telemetry (temperature, humidity, pressure, climb rate, battery) and a predicted burst and landing point, lists the frames on the Radiosondes page and on Live messages, and opens auto_rx's own web page as an app site. Uploads are off until you turn them on: SondeHub (with your callsign), APRS-IS, ChaseMapper or OziMux on another computer, e-mail alerts for launches and nearby landings, and an antenna rotator through rotctld. xng also decodes radiosondes; if both hear the same sonde, the Map shows it once.",
+    "install_notes": [
+      "Needs an RTL-SDR of its own and a UHF antenna for 400-406 MHz (a quarter-wave ground plane works well).",
+      "Uploads to SondeHub and APRS are off unless you turn them on, and use the station location as shared with feeder networks in Settings.",
+      "auto_rx's own web page is on port 5000 of this device."
+    ],
+    "outputs": [
+      {
+        "kind": "tracking",
+        "label": "Radiosonde positions",
+        "description": "Each sonde's position, track, telemetry and predicted landing, on the Airwaves OS Map."
+      },
+      {
+        "kind": "messages",
+        "label": "Telemetry frames",
+        "description": "Decoded frames on the Radiosondes page and Live messages."
+      },
+      {
+        "kind": "web",
+        "label": "auto_rx web interface",
+        "description": "Live map, scan spectrum, telemetry table, Skew-T plots and flight history.",
+        "protocol": "http",
+        "port": 5000
+      },
+      {
+        "kind": "raw",
+        "label": "Horus UDP payload summary",
+        "description": "Every frame as JSON over UDP to ChaseMapper, OziMux or OziPlotter on another computer, when you set an address.",
+        "protocol": "udp",
+        "port": 55673
+      }
+    ],
+    "provides": [
+      {
+        "kind": "sonde_telemetry",
+        "port": 5000
+      }
+    ],
+    "suggested_feeds": [],
+    "bundled_features": [
+      {
+        "id": "radiosondes-control-page",
+        "kind": "control_page",
+        "label": "Radiosondes",
+        "path": "/radiosondes",
+        "entrypoint": "builtin:radiosonde-auto-rx",
+        "description": "Adds the Radiosondes item to the sidebar while installed: what each SDR is doing, every sonde in the air with its telemetry and predicted landing, recent frames, and the uploads and alerts that are on."
+      },
+      {
+        "id": "autorx-web",
+        "kind": "web_app",
+        "label": "auto_rx web interface",
+        "port": 5000,
+        "path": "/",
+        "description": "auto_rx's own page: a live map, the scan spectrum, a telemetry table, Skew-T plots and a history of past flights with KML and log export."
+      }
+    ],
+    "screenshots": [],
+    "links": [
+      {
+        "label": "radiosonde_auto_rx",
+        "url": "https://github.com/projecthorus/radiosonde_auto_rx"
+      },
+      {
+        "label": "auto_rx wiki",
+        "url": "https://github.com/projecthorus/radiosonde_auto_rx/wiki"
+      },
+      {
+        "label": "SondeHub",
+        "url": "https://sondehub.org"
+      }
+    ],
+    "changelog": [
+      {
+        "version": "v1.9.0",
+        "released": "2026-12-14",
+        "changes": [
+          "First version in the Airwaves OS catalog."
+        ]
+      }
+    ]
+  },
+  {
     "id": "satdump",
     "name": "SatDump",
     "description": "Satellite data processing suite. Decodes weather satellite imagery and data from NOAA, Meteor-M, GOES, Himawari, and other satellites.",
