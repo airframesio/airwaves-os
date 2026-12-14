@@ -202,3 +202,129 @@ pub async fn set_sdr_model(
     });
     Ok(Json(device))
 }
+
+// ---------------------------------------------------------------------------
+// Radio settings (bias tee, gain stages, filter, antenna, notches) and the
+// SDRplay API license. See `crate::radio_settings`.
+
+/// Re-create xng when it is installed, so new radio settings take effect.
+fn restart_xng(state: &AppState, config: &AirwavesConfig) -> Vec<String> {
+    let id = crate::xng::APP_ID.to_string();
+    if !crate::handlers::apps::recorded_app_ids(config).contains(&id) {
+        return Vec::new();
+    }
+    let st = state.clone();
+    let app = id.clone();
+    tokio::spawn(async move {
+        if let Err(e) =
+            crate::handlers::apps::reapply_app(&st, &app, std::collections::HashMap::new(), None).await
+        {
+            tracing::warn!("Radio settings changed, but re-creating {app} failed: {e}");
+        }
+    });
+    vec![id]
+}
+
+fn sdrplay_license_view(config: &AirwavesConfig) -> Value {
+    serde_json::json!({
+        "accepted": crate::radio_settings::sdrplay_license_accepted(config),
+        "url": crate::radio_settings::SDRPLAY_LICENSE_URL,
+        "min_xng": format!(
+            "{}.{}.{}",
+            crate::xng::SDRPLAY_XNG.0,
+            crate::xng::SDRPLAY_XNG.1,
+            crate::xng::SDRPLAY_XNG.2
+        ),
+    })
+}
+
+/// GET /api/v1/hardware/sdr/settings: every radio's saved settings, by
+/// serial (else radio id), and whether SDRplay's license was accepted.
+pub async fn list_sdr_settings(State(state): State<AppState>) -> Result<Json<Value>, AppError> {
+    let config = state.config.read_config().await?;
+    Ok(Json(serde_json::json!({
+        "radios": crate::radio_settings::all(&config),
+        "sdrplay_license": sdrplay_license_view(&config),
+    })))
+}
+
+/// PUT /api/v1/hardware/sdr/{id}/settings: save a radio's settings (the
+/// whole set; an empty body goes back to the defaults). xng is re-created
+/// so they take effect.
+pub async fn set_sdr_settings(
+    State(state): State<AppState>,
+    Path(device_id): Path<String>,
+    Json(settings): Json<crate::radio_settings::RadioSettings>,
+) -> Result<Json<Value>, AppError> {
+    let before = state.config.read_config().await?;
+    let mut devices = state.hardware.list_sdr_devices()?;
+    crate::sdr::annotate_sdr_devices(&mut devices, &before);
+    apply_sdr_overrides(&mut devices, &before);
+    let device = devices
+        .iter()
+        .find(|d| d.id == device_id)
+        .ok_or_else(|| AppError::NotFound(format!("SDR device {device_id} is not currently connected")))?;
+    let model = crate::sdr_models::for_device(device);
+    let controls = model.controls.clone().unwrap_or_default();
+    settings.validate(&controls).map_err(AppError::BadRequest)?;
+    let key = crate::radio_settings::key_for(device);
+
+    let mut config = state.config.edit_config().await?;
+    let hardware = ensure_object(&mut config.hardware);
+    let all = hardware
+        .entry(crate::radio_settings::SETTINGS_KEY.to_string())
+        .or_insert_with(|| Value::Object(Map::new()));
+    let all = ensure_object(all);
+    if settings.is_empty() {
+        all.remove(&key);
+    } else {
+        all.insert(
+            key.clone(),
+            serde_json::to_value(&settings).map_err(|e| AppError::Internal(e.to_string()))?,
+        );
+    }
+    if all.is_empty() {
+        hardware.remove(crate::radio_settings::SETTINGS_KEY);
+    }
+    let config = config.save().await?;
+    let restarting = restart_xng(&state, &config);
+    let _ = state.events_tx.send(crate::ws::Event::SdrDeviceChanged {
+        action: "updated".to_string(),
+        device_id: device_id.clone(),
+    });
+    Ok(Json(serde_json::json!({
+        "key": key,
+        "model": model.id,
+        "settings": settings,
+        "restarting": restarting,
+    })))
+}
+
+#[derive(Debug, Deserialize)]
+pub struct SdrplayLicenseRequest {
+    accepted: bool,
+}
+
+/// PUT /api/v1/hardware/sdrplay-license: accept (or withdraw) SDRplay's API
+/// license. Once accepted, xng downloads SDRplay's API from sdrplay.com on
+/// this device and runs SDRplay radios.
+pub async fn set_sdrplay_license(
+    State(state): State<AppState>,
+    Json(request): Json<SdrplayLicenseRequest>,
+) -> Result<Json<Value>, AppError> {
+    let mut config = state.config.edit_config().await?;
+    let hardware = ensure_object(&mut config.hardware);
+    if request.accepted {
+        hardware.insert(
+            crate::radio_settings::SDRPLAY_LICENSE_KEY.to_string(),
+            Value::Bool(true),
+        );
+    } else {
+        hardware.remove(crate::radio_settings::SDRPLAY_LICENSE_KEY);
+    }
+    let config = config.save().await?;
+    let restarting = restart_xng(&state, &config);
+    let mut view = sdrplay_license_view(&config);
+    view["restarting"] = serde_json::json!(restarting);
+    Ok(Json(view))
+}

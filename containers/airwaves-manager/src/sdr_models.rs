@@ -47,6 +47,51 @@ pub struct SdrModel {
     pub bytes_per_sample: f64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub notes: Option<String>,
+    /// What can be set on the radio (bias tee, gain stages, filter,
+    /// antenna port, notch filters); the Radios page offers these.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub controls: Option<RadioControls>,
+}
+
+/// One gain stage of a radio, by the name SoapySDR gives it.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct GainStage {
+    pub name: String,
+    pub label: String,
+    pub min: f64,
+    pub max: f64,
+    pub step: f64,
+    /// True when the number takes gain away (SDRplay IFGR and LNA state).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub reduction: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub help: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct Notch {
+    /// The SoapySDR setting (`rfnotch_ctrl`).
+    pub key: String,
+    pub label: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default, PartialEq)]
+pub struct RadioControls {
+    #[serde(default)]
+    pub bias_tee: bool,
+    /// The radio has automatic gain (used when no stage is set).
+    #[serde(default)]
+    pub agc: bool,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub gains: Vec<GainStage>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub bandwidths_mhz: Vec<f64>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub antennas: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub notches: Vec<Notch>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub defaults_note: Option<String>,
 }
 
 impl SdrModel {
@@ -383,5 +428,52 @@ mod tests {
         assert!(chosen(0x0bda, 0x2838, Some("AIRSPY SN:B8B067DC2542BD1F"), "z").is_none());
         assert_eq!(alternatives(0x1d50, 0x60a1).len(), 2);
         choices().write().unwrap().clear();
+    }
+}
+
+#[cfg(test)]
+mod controls_tests {
+    use super::*;
+
+    #[test]
+    fn hackrf_pro_is_told_from_the_one() {
+        let h = SdrType::HackRf;
+        assert_eq!(identify(0x1d50, 0x6089, Some("Great Scott Gadgets"), &["HackRF Pro"], None, &h).id, "hackrf-pro");
+        assert_eq!(identify(0x1d50, 0x6089, Some("Great Scott Gadgets"), &["HackRF One"], None, &h).id, "hackrf-one");
+    }
+
+    #[test]
+    fn every_sdrplay_model_is_known() {
+        let s = SdrType::SdrPlay;
+        for (pid, id) in [
+            (0x2500, "sdrplay-rsp1"),
+            (0x3000, "sdrplay-rsp1a"),
+            (0x3010, "sdrplay-rsp2"),
+            (0x3020, "sdrplay-rspduo"),
+            (0x3030, "sdrplay-rspdx"),
+            (0x3050, "sdrplay-rsp1b"),
+            (0x3060, "sdrplay-rspdx-r2"),
+        ] {
+            assert_eq!(identify(0x1df7, pid, None, &[], None, &s).id, id);
+        }
+    }
+
+    #[test]
+    fn controls_are_consistent() {
+        for m in &catalog().models {
+            let Some(c) = &m.controls else { continue };
+            for g in &c.gains {
+                assert!(g.min < g.max && g.step > 0.0, "{} {}", m.id, g.name);
+            }
+            let mut names: Vec<&str> = c.gains.iter().map(|g| g.name.as_str()).collect();
+            names.dedup();
+            assert_eq!(names.len(), c.gains.len(), "{}", m.id);
+            for bw in &c.bandwidths_mhz {
+                assert!(*bw > 0.0 && *bw <= m.max_rate_msps * 2.0, "{} {bw}", m.id);
+            }
+        }
+        // The RSP1 has no bias tee; every other RSP has one.
+        assert!(!by_id("sdrplay-rsp1").unwrap().controls.as_ref().unwrap().bias_tee);
+        assert!(by_id("sdrplay-rsp1b").unwrap().controls.as_ref().unwrap().bias_tee);
     }
 }
