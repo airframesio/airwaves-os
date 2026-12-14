@@ -3,6 +3,26 @@
   "_comment": "Plain-language notes for each Airwaves OS release, shown on the control panel's Updates page. Add an entry before pinning a release (scripts/pin-manifest.py checks). Areas: manager (System manager), control (Control panel), catalog (App catalog: app versions), system (host OS files and scripts).",
   "releases": [
     {
+      "version": "1.0.71",
+      "released": "2026-12-14",
+      "title": "Iridium on the map",
+      "summary": "Iridium works on a 2.5 MS/s Airspy, and its satellites and ring-alert beams show on the Map.",
+      "changes": [
+        {
+          "area": "catalog",
+          "text": "xng 0.42.0: Iridium on an Airspy R2 at 2.5 MS/s (or any radio from 2 MS/s up) uses the fast wideband decoder, so the radio stops dropping samples and Iridium decodes again. Also new: FT8, FT4 and WSPR, and more ACARS messages decoded in full."
+        },
+        {
+          "area": "manager",
+          "text": "The Map shows the Iridium satellites xng hears and the ring-alert beams they send, not only terminal positions, and Live messages keeps up when xng decodes many messages at once."
+        },
+        {
+          "area": "control",
+          "text": "Iridium satellites and beams have their own map icons and details, and xng's Live logs can show every session or just one (for example only Iridium) when xng runs several radios."
+        }
+      ]
+    },
+    {
       "version": "1.0.70",
       "released": "2026-12-14",
       "title": "Upconverters and downconverters",
