@@ -1,7 +1,7 @@
 //! Follows the running xng app, so the default decoder shows up everywhere in
 //! the control app: its decoded messages go to Live Messages and the message
 //! stats, and its aircraft, vessels, radiosondes, beacons, mesh nodes and
-//! Iridium fixes go to the map.
+//! Iridium satellites, ring-alert beams and terminal fixes go to the map.
 //!
 //! xng serves its own dashboard on port 8080 inside the Docker network
 //! (`outputs.http` in the station file the manager writes). The manager reads:
@@ -42,6 +42,9 @@ const STALE_AFTER: Duration = Duration::from_secs(45);
 /// Log entries taken when following starts or xng restarts.
 const BACKFILL: u64 = 50;
 const BUFFER_CAP: usize = 1000;
+/// Log entries per `/api/messages` call (xng's maximum), and pages per poll.
+const PAGE: usize = 500;
+const MAX_PAGES: usize = 4;
 
 struct Entities {
     at: Instant,
@@ -51,6 +54,10 @@ struct Entities {
     beacons: Vec<Value>,
     mesh_nodes: Vec<Value>,
     iridium_devices: Vec<Value>,
+    /// Satellites from Iridium ring alerts (xng `iridium_sats`).
+    iridium_sats: Vec<Value>,
+    /// Ring-alert beam footprints on the ground (xng `iridium_rings`).
+    iridium_rings: Vec<Value>,
 }
 
 static LATEST: LazyLock<Mutex<Option<Entities>>> = LazyLock::new(|| Mutex::new(None));
@@ -70,6 +77,8 @@ pub fn vehicles() -> Option<Vec<Vehicle>> {
             .iter()
             .filter_map(|i| iridium_vehicle(i, now)),
     );
+    out.extend(e.iridium_sats.iter().filter_map(|i| iridium_sat_vehicle(i, now)));
+    out.extend(e.iridium_rings.iter().filter_map(|i| iridium_beam_vehicle(i, now)));
     Some(out)
 }
 
@@ -198,6 +207,8 @@ async fn poll(
             .as_array()
             .cloned()
             .unwrap_or_default(),
+        iridium_sats: state["iridium_sats"].as_array().cloned().unwrap_or_default(),
+        iridium_rings: state["iridium_rings"].as_array().cloned().unwrap_or_default(),
     });
 
     // Counts: the growth of xng's per-mode totals since the last poll.
@@ -218,11 +229,28 @@ async fn poll(
         let path = if first {
             format!("/api/messages?limit={BACKFILL}")
         } else {
-            format!("/api/messages?after={}&limit=500", f.last_id)
+            format!("/api/messages?after={}&limit={PAGE}", f.last_id)
         };
         match get_json(client, &path).await {
             Ok(v) if v.get("last_id").is_some() => {
-                v["messages"].as_array().cloned().unwrap_or_default()
+                let mut list = v["messages"].as_array().cloned().unwrap_or_default();
+                // A busy xng (Iridium ring alerts, ADS-B) logs more than one
+                // page per poll: read on, so the follower doesn't fall
+                // further behind each poll until xng's log drops entries.
+                let mut pages = 1;
+                while !first && list.len() == PAGE * pages && pages < MAX_PAGES {
+                    let after = list.last().and_then(|e| e["id"].as_u64()).unwrap_or(f.last_id);
+                    let more = match get_json(client, &format!("/api/messages?after={after}&limit={PAGE}")).await {
+                        Ok(v) => v["messages"].as_array().cloned().unwrap_or_default(),
+                        Err(_) => break,
+                    };
+                    if more.is_empty() {
+                        break;
+                    }
+                    list.extend(more);
+                    pages += 1;
+                }
+                list
             }
             _ => {
                 tracing::info!(
@@ -503,8 +531,53 @@ fn iridium_vehicle(i: &Value, now: u64) -> Option<Vehicle> {
             .map(|km| km * 1000.0 * FEET_PER_METER)
             .unwrap_or(0.0),
         source: "xng".to_string(),
-        subtype: text(&i["msg_type"]).or_else(|| i["msg_type"].as_u64().map(|n| n.to_string())),
+        subtype: Some("terminal".to_string()),
         seen: age(&i["seen"], now),
+        details: details_of(i, &["msg_type"]),
+        ..Default::default()
+    })
+}
+
+/// An Iridium satellite, placed by the ring alerts it broadcasts (`alt` in
+/// km; `name` from the TLEs when xng could match it).
+fn iridium_sat_vehicle(i: &Value, now: u64) -> Option<Vehicle> {
+    let lat = num(&i["lat"])?;
+    let lon = num(&i["lon"])?;
+    let sat = num(&i["sat"])? as u64;
+    Some(Vehicle {
+        id: format!("iridium-sat-{sat}"),
+        callsign: text(&i["name"]).unwrap_or_else(|| format!("Iridium satellite {sat}")),
+        vehicle_type: "iridium".to_string(),
+        lat,
+        lng: lon,
+        altitude: num(&i["alt"])
+            .map(|km| km * 1000.0 * FEET_PER_METER)
+            .unwrap_or(0.0),
+        source: "xng".to_string(),
+        subtype: Some("satellite".to_string()),
+        seen: age(&i["seen"], now),
+        trail: trail(&i["trail"]),
+        details: details_of(i, &["sat", "beam"]),
+        ..Default::default()
+    })
+}
+
+/// Where a satellite's ring-alert beam points on the ground.
+fn iridium_beam_vehicle(i: &Value, now: u64) -> Option<Vehicle> {
+    let lat = num(&i["lat"])?;
+    let lon = num(&i["lon"])?;
+    let sat = num(&i["sat"])? as u64;
+    let beam = num(&i["beam"]).unwrap_or(0.0) as u64;
+    Some(Vehicle {
+        id: format!("iridium-beam-{sat}-{beam}"),
+        callsign: format!("Satellite {sat} beam {beam}"),
+        vehicle_type: "iridium".to_string(),
+        lat,
+        lng: lon,
+        source: "xng".to_string(),
+        subtype: Some("beam".to_string()),
+        seen: age(&i["seen"], now),
+        details: details_of(i, &["sat", "beam"]),
         ..Default::default()
     })
 }
@@ -588,7 +661,25 @@ mod tests {
         let fix = json!({ "lat": 40.123, "lon": -70.456, "alt_km": 0, "msg_type": 3 });
         let v = iridium_vehicle(&fix, now).unwrap();
         assert_eq!(v.id, "iridium-40.12,-70.46");
-        assert_eq!(v.subtype.as_deref(), Some("3"));
+        assert_eq!(v.subtype.as_deref(), Some("terminal"));
+        assert_eq!(v.details.as_ref().unwrap()["msg_type"], 3);
+
+        // xng's iridium_sats and iridium_rings entries (altitudes in km).
+        let sat = json!({ "sat": 44, "beam": 5, "lat": 52.1, "lon": -7.9, "alt": 799.0, "seen": 995, "name": "IRIDIUM 106", "trail": [[51.0, -8.0], [52.1, -7.9]] });
+        let v = iridium_sat_vehicle(&sat, now).unwrap();
+        assert_eq!(v.id, "iridium-sat-44");
+        assert_eq!(v.callsign, "IRIDIUM 106");
+        assert_eq!(v.subtype.as_deref(), Some("satellite"));
+        assert!((v.altitude - 799_000.0 * FEET_PER_METER).abs() < 1.0);
+        assert_eq!(v.trail.as_ref().map(Vec::len), Some(2));
+        let unnamed = iridium_sat_vehicle(&json!({ "sat": 7, "lat": 1.0, "lon": 2.0, "alt": 790.0 }), now).unwrap();
+        assert_eq!(unnamed.callsign, "Iridium satellite 7");
+
+        let ring = json!({ "sat": 44, "beam": 12, "lat": 53.0, "lon": -8.5, "seen": 990 });
+        let v = iridium_beam_vehicle(&ring, now).unwrap();
+        assert_eq!(v.id, "iridium-beam-44-12");
+        assert_eq!(v.subtype.as_deref(), Some("beam"));
+        assert_eq!(v.altitude, 0.0);
     }
 
     #[test]
