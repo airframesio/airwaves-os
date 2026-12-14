@@ -21,6 +21,7 @@ mod error;
 mod forwarding;
 mod handlers;
 mod message_stats;
+mod military;
 mod netinstall;
 mod planewatch;
 mod remote;
@@ -135,6 +136,8 @@ fn api_router(state: AppState) -> Router {
         .route("/api/v1/apps/auto-update/run", axum::routing::post(handlers::auto_update::run_auto_update))
         // Tracking (aircraft/ship positions from decoder containers)
         .route("/api/v1/tracking/vehicles", axum::routing::get(handlers::tracking::get_vehicles))
+        .route("/api/v1/military", axum::routing::get(military::get_military))
+        .route("/api/v1/military/watchlist", axum::routing::put(military::put_watchlist))
         // Fleet management (multi-node)
         .route("/api/v1/fleet", axum::routing::get(handlers::fleet::get_fleet))
         .route("/api/v1/fleet/discover", axum::routing::get(handlers::fleet::discover_nodes))
@@ -279,6 +282,7 @@ fn spawn_apps_network_join(docker: Arc<adapters::DockerAdapter>) {
     remote::spawn(state.clone());
     // Opt-in hardware profiling: does nothing until the owner turns it on.
     profiling::spawn(state.clone());
+    military::spawn(state.clone());
     // Several SDRs need more usbfs buffer memory than the kernel default.
     sdr::raise_usbfs_limit();
     spawn_apps_network_join(state.docker.clone());

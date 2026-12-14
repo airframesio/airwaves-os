@@ -34,6 +34,9 @@ pub struct Aircraft {
     /// ICAO aircraft type designator, when readsb has its aircraft database.
     #[serde(default)]
     pub t: Option<String>,
+    /// readsb database flags; bit 0 marks a military aircraft.
+    #[serde(default, rename = "dbFlags")]
+    pub db_flags: Option<u64>,
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -141,6 +144,14 @@ pub struct Vehicle {
     /// Recent positions as `[lat, lng]`, oldest first, when the decoder keeps them.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub trail: Option<Vec<[f64; 2]>>,
+    /// Country of registration (aircraft: ICAO address block; ships: MMSI
+    /// country code), when the decoder names it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub country: Option<String>,
+    /// Aircraft: the decoder flags it military (address block or its
+    /// aircraft database).
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub military: bool,
     /// Other fields worth showing (mesh hardware and hops, message counts, ...).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub details: Option<serde_json::Map<String, serde_json::Value>>,
@@ -177,7 +188,17 @@ pub async fn get_vehicles(
         lat: config.station.latitude,
         lng: config.station.longitude,
     };
+    let (vehicles, sources) = collect_vehicles().await;
+    Ok(Json(TrackingResponse {
+        vehicles,
+        station,
+        sources,
+    }))
+}
 
+/// Everything the device's decoders hear right now: readsb, AIS-catcher and
+/// xng, with an aircraft or ship heard by two of them listed once.
+pub(crate) async fn collect_vehicles() -> (Vec<Vehicle>, Vec<TrackingSource>) {
     let mut vehicles = Vec::new();
     let mut sources = Vec::new();
 
@@ -212,6 +233,7 @@ pub async fn get_vehicles(
                         squawk: ac.squawk.filter(|s| !s.is_empty()),
                         rssi: ac.rssi.filter(|r| r.is_finite()),
                         seen: ac.seen,
+                        military: ac.db_flags.is_some_and(|f| f & 1 == 1),
                         ..Default::default()
                     });
                 }
@@ -264,15 +286,23 @@ pub async fn get_vehicles(
                 vehicle_count: list.len(),
                 available: true,
             });
-            // readsb or AIS-catcher may hear the same aircraft or ship.
-            let known: std::collections::HashSet<(String, String)> = vehicles
+            // readsb or AIS-catcher may hear the same aircraft or ship: keep
+            // their record, with what only xng knows added to it.
+            let mut known: std::collections::HashMap<(String, String), usize> = vehicles
                 .iter()
-                .map(|v| (v.vehicle_type.clone(), v.id.clone()))
+                .enumerate()
+                .map(|(i, v)| ((v.vehicle_type.clone(), v.id.clone()), i))
                 .collect();
-            vehicles.extend(
-                list.into_iter()
-                    .filter(|v| !known.contains(&(v.vehicle_type.clone(), v.id.clone()))),
-            );
+            for v in list {
+                let key = (v.vehicle_type.clone(), v.id.clone());
+                match known.get(&key) {
+                    Some(&i) => merge_metadata(&mut vehicles[i], v),
+                    None => {
+                        known.insert(key, vehicles.len());
+                        vehicles.push(v);
+                    }
+                }
+            }
         }
         None => sources.push(TrackingSource {
             name: "xng".to_string(),
@@ -282,11 +312,18 @@ pub async fn get_vehicles(
         }),
     }
 
-    Ok(Json(TrackingResponse {
-        vehicles,
-        station,
-        sources,
-    }))
+    (vehicles, sources)
+}
+
+/// Fills what `kept` lacks from another decoder's record of the same vehicle.
+fn merge_metadata(kept: &mut Vehicle, other: Vehicle) {
+    kept.military |= other.military;
+    kept.country = kept.country.take().or(other.country);
+    kept.ship_type = kept.ship_type.or(other.ship_type);
+    kept.aircraft_type = kept.aircraft_type.take().or(other.aircraft_type);
+    kept.registration = kept.registration.take().or(other.registration);
+    kept.category = kept.category.take().or(other.category);
+    kept.length = kept.length.or(other.length);
 }
 
 /// Fetch aircraft from readsb container's HTTP endpoint
@@ -371,6 +408,7 @@ async fn fetch_readsb_aircraft_protobuf() -> Result<Vec<Aircraft>, AppError> {
                 rssi: Some(ac.rssi as f64),
                 category: None,
                 t: None,
+                db_flags: None,
             }
         })
         .collect())
@@ -453,6 +491,37 @@ fn ships_from_json(data: &serde_json::Value) -> Vec<Vehicle> {
 #[cfg(test)]
 mod ship_tests {
     use super::*;
+
+    #[test]
+    fn merges_metadata_from_a_second_decoder() {
+        let mut kept = Vehicle {
+            id: "ae144a".into(),
+            vehicle_type: "aircraft".into(),
+            ..Default::default()
+        };
+        let other = Vehicle {
+            military: true,
+            country: Some("United States".into()),
+            aircraft_type: Some("C17".into()),
+            ..Default::default()
+        };
+        merge_metadata(&mut kept, other);
+        assert!(kept.military);
+        assert_eq!(kept.country.as_deref(), Some("United States"));
+        assert_eq!(kept.aircraft_type.as_deref(), Some("C17"));
+        let mut ship = Vehicle {
+            ship_type: Some(70),
+            ..Default::default()
+        };
+        merge_metadata(
+            &mut ship,
+            Vehicle {
+                ship_type: Some(35),
+                ..Default::default()
+            },
+        );
+        assert_eq!(ship.ship_type, Some(70));
+    }
 
     #[test]
     fn reads_ais_catcher_ships() {
