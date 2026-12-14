@@ -484,7 +484,7 @@ pub async fn reclaim(state: &AppState, device_ids: &[String]) -> Result<Vec<Stri
             state.docker.stop_container(&cname).await?;
             tracing::info!("xng: stopped {app_id} to take its radio");
         }
-        let mut config = state.config.read_config().await?;
+        let mut config = state.config.edit_config().await?;
         if let serde_json::Value::Array(apps) = &mut config.apps {
             if let Some(rec) = apps
                 .iter_mut()
@@ -517,7 +517,7 @@ pub async fn reclaim(state: &AppState, device_ids: &[String]) -> Result<Vec<Stri
                 rec["sdr_released"] = serde_json::Value::Array(notes);
             }
         }
-        state.config.write_config(&config).await?;
+        config.save().await?;
         released.push(app_id.clone());
     }
     Ok(released)

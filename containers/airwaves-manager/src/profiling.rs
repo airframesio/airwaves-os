@@ -103,12 +103,12 @@ pub fn settings_from_config(config: &crate::domain::AirwavesConfig) -> Profiling
 }
 
 async fn save_settings(state: &AppState, settings: &ProfilingSettings) -> Result<(), AppError> {
-    let mut config = state.config.read_config().await?;
+    let mut config = state.config.edit_config().await?;
     if !config.preferences.is_object() {
         config.preferences = json!({});
     }
     config.preferences[PREF_KEY] = serde_json::to_value(settings)?;
-    state.config.write_config(&config).await
+    config.save().await.map(drop)
 }
 
 async fn load_settings(state: &AppState) -> Result<ProfilingSettings, AppError> {

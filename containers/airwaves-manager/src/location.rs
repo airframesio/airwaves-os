@@ -385,7 +385,7 @@ pub async fn put_location(
     State(state): State<AppState>,
     Json(u): Json<LocationUpdate>,
 ) -> Result<Json<Value>, AppError> {
-    let mut config = state.config.read_config().await?;
+    let mut config = state.config.edit_config().await?;
     let before = config.station.clone();
     let next = apply_update(&before, &u).map_err(AppError::BadRequest)?;
     config.station = next.clone();
@@ -401,7 +401,7 @@ pub async fn put_location(
             )));
         }
     }
-    state.config.write_config(&config).await?;
+    let config = config.save().await?;
 
     let restart: Vec<String> = if apps_affected(&before, &next) {
         position_apps(&config)

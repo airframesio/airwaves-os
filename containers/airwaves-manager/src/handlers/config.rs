@@ -131,8 +131,8 @@ pub async fn import_backup(
 ) -> Result<Json<serde_json::Value>, AppError> {
     // Merge redacted secrets back from the current config, then validate
     // against the typed config structure before persisting anything.
-    let current = state.config.read_config().await?;
-    let current_value = serde_json::to_value(&current)?;
+    let mut current = state.config.edit_config().await?;
+    let current_value = serde_json::to_value(&*current)?;
 
     let mut uploaded = backup.config;
     restore_redacted(&mut uploaded, &current_value);
@@ -141,7 +141,8 @@ pub async fn import_backup(
         .map_err(|e| AppError::BadRequest(format!("Invalid config in backup: {}", e)))?;
 
     // Restore config
-    state.config.write_config(&config).await?;
+    *current = config;
+    current.save().await?;
 
     // The catalog in a backup is ignored: it chooses images, mounts and
     // privileges, so it only comes from the update channel.

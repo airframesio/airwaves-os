@@ -100,7 +100,7 @@ pub async fn set_forwarding_config(
     State(state): State<AppState>,
     Json(fwd): Json<ForwardingConfig>,
 ) -> Result<Json<serde_json::Value>, AppError> {
-    let mut config = state.config.read_config().await?;
+    let mut config = state.config.edit_config().await?;
 
     let fwd_value = serde_json::to_value(&fwd)?;
     if let Some(obj) = config.apps.as_object_mut() {
@@ -111,7 +111,7 @@ pub async fn set_forwarding_config(
         config.apps = serde_json::Value::Object(obj);
     }
 
-    state.config.write_config(&config).await?;
+    config.save().await?;
 
     // Notify the forwarding service to reconfigure
     let _ = state.events_tx.send(Event::ForwardingConfigChanged);

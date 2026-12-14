@@ -238,7 +238,7 @@ fn station_body(station: &Station) -> serde_json::Value {
 
 /// Writes the station's location and name into the device settings.
 async fn apply_station_settings(state: &AppState, station: &Station) -> Result<(), AppError> {
-    let mut config = state.config.read_config().await?;
+    let mut config = state.config.edit_config().await?;
     if let (Some(lat), Some(lon)) = (station.latitude, station.longitude) {
         if lat.abs() <= 90.0 && lon.abs() <= 180.0 {
             config.station.latitude = lat;
@@ -258,7 +258,7 @@ async fn apply_station_settings(state: &AppState, station: &Station) -> Result<(
     {
         config.device.name = name.chars().take(64).collect();
     }
-    state.config.write_config(&config).await
+    config.save().await.map(drop)
 }
 
 fn deadline_passed(enroll: &Enroll) -> bool {

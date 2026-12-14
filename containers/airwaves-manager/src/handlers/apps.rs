@@ -636,9 +636,9 @@ fn prepare_acarshub_bundle(catalog: &[CatalogApp], hub: &mut CatalogApp) -> Vec<
 }
 
 pub async fn migrate_acarsdec_output_policy(state: &AppState) -> Result<(), AppError> {
-    use crate::ports::{ConfigPort, DockerPort};
+    use crate::ports::DockerPort;
 
-    let mut config = state.config.read_config().await?;
+    let mut config = state.config.edit_config().await?;
     let recorded_ids = recorded_app_ids(&config);
     let acarshub_installed = recorded_ids.iter().any(|id| id == "acarshub");
     let mut changed = false;
@@ -687,15 +687,15 @@ pub async fn migrate_acarsdec_output_policy(state: &AppState) -> Result<(), AppE
         }
     }
 
-    state.config.write_config(&config).await?;
+    config.save().await?;
 
     Ok(())
 }
 
 pub async fn migrate_sdr_assignment_metadata(state: &AppState) -> Result<(), AppError> {
-    use crate::ports::{ConfigPort, DockerPort, HardwarePort};
+    use crate::ports::{DockerPort, HardwarePort};
 
-    let mut config = state.config.read_config().await?;
+    let mut config = state.config.edit_config().await?;
     let devices = state.hardware.list_sdr_devices()?;
     let mut changed_ids = Vec::new();
 
@@ -727,7 +727,7 @@ pub async fn migrate_sdr_assignment_metadata(state: &AppState) -> Result<(), App
 
     changed_ids.sort();
     changed_ids.dedup();
-    state.config.write_config(&config).await?;
+    let config = config.save().await?;
 
     let catalog = load_catalog().await;
     for id in changed_ids {
@@ -816,7 +816,7 @@ async fn record_installed_app(
     app: &CatalogApp,
     pinned: bool,
 ) -> Result<(), AppError> {
-    let mut config = state.config.read_config().await?;
+    let mut config = state.config.edit_config().await?;
     let mut apps: Vec<serde_json::Value> = match config.apps.take() {
         serde_json::Value::Array(a) => a,
         _ => Vec::new(),
@@ -824,16 +824,16 @@ async fn record_installed_app(
     apps.retain(|e| e.get("id").and_then(|v| v.as_str()) != Some(app.id.as_str()));
     apps.push(installed_record(app, pinned));
     config.apps = serde_json::Value::Array(apps);
-    state.config.write_config(&config).await
+    config.save().await.map(drop)
 }
 
 /// Remove an app entry from config.apps.
 async fn forget_installed_app(state: &AppState, id: &str) -> Result<(), AppError> {
-    let mut config = state.config.read_config().await?;
+    let mut config = state.config.edit_config().await?;
     if let serde_json::Value::Array(mut apps) = config.apps.take() {
         apps.retain(|e| e.get("id").and_then(|v| v.as_str()) != Some(id));
         config.apps = serde_json::Value::Array(apps);
-        state.config.write_config(&config).await?;
+        config.save().await?;
     }
     Ok(())
 }
