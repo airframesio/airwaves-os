@@ -4,7 +4,7 @@
   "releases": [
     {
       "version": "1.0.67",
-      "released": "",
+      "released": "2026-12-14",
       "title": "A Military page built from what your device hears",
       "summary": "A new Military page lists the military aircraft and naval vessels your own radios pick up, draws their tracks and spots the orbits tankers and surveillance aircraft fly.",
       "changes": [
@@ -15,6 +15,10 @@
         {
           "area": "manager",
           "text": "Aircraft flying circles or racetracks are spotted as they fly them, with the number of laps, the size of the pattern, its direction and its altitude."
+        },
+        {
+          "area": "manager",
+          "text": "Two settings saved at the same moment no longer undo each other, and a power cut while settings are being saved can no longer leave them half-written."
         },
         {
           "area": "control",
