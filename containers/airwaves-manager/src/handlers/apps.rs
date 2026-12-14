@@ -313,7 +313,18 @@ pub async fn reapply_app(
         .find(|a| a.id == requested_id)
         .ok_or_else(|| AppError::NotFound(format!("App '{requested_id}' not found in catalog")))?;
 
-    let config = state.config.read_config().await?;
+    let mut config = state.config.read_config().await?;
+    if requested_id == crate::xng::APP_ID {
+        // xng's radio records are rewritten on every apply, so a converter
+        // offset typed onto one (`offset=120M`) becomes the radio's setting.
+        let typed = crate::radio_settings::offsets_from_records(
+            &env,
+            &recorded_app_env(&config, requested_id),
+        );
+        if !typed.is_empty() {
+            config = crate::handlers::hardware::save_radio_offsets(state, &typed).await?;
+        }
+    }
     let mut app = app.clone();
     for (k, v) in recorded_app_env(&config, requested_id) {
         app.env.insert(k, v);

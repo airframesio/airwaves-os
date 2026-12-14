@@ -66,7 +66,12 @@ keeps a radio's choices in `hardware.sdr_settings` (by serial, like model
 picks; `PUT /hardware/sdr/{id}/settings`, `GET /hardware/sdr/settings`),
 checks them against the model and appends them to the radio's xng `sdr`
 string (`bias=1,bandwidth=6M,gain.IFGR=40,antenna=Antenna B,set.rfnotch_ctrl=true`;
-`bandwidth=` only for xng 0.40+). SDRplay's API can't be shipped: after the
+`bandwidth=` only for xng 0.40+). A frequency converter in front of a radio
+(`offset_mhz`, SpyVerter 120 / Ham It Up 125, negative for a downconverter)
+is kept for any model, becomes `offset=120M` (xng 0.38+, native Airspy 0.41+)
+and shifts the radio's tuning range for the mode planner. `XNG_SDR_n` keys are
+the manager's records, rewritten on every apply: an offset typed onto one is
+moved into the radio's settings (`offsets_from_records`). SDRplay's API can't be shipped: after the
 user accepts its license (`PUT /hardware/sdrplay-license`,
 `hardware.sdrplay_license_accepted`) xng gets `XNG_SDRPLAY_LICENSE=accept`
 and downloads it on the device; until then, or on xng older than 0.40,

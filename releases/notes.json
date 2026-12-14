@@ -3,6 +3,26 @@
   "_comment": "Plain-language notes for each Airwaves OS release, shown on the control panel's Updates page. Add an entry before pinning a release (scripts/pin-manifest.py checks). Areas: manager (System manager), control (Control panel), catalog (App catalog: app versions), system (host OS files and scripts).",
   "releases": [
     {
+      "version": "1.0.69",
+      "released": "2026-12-14",
+      "title": "Upconverters and downconverters",
+      "summary": "Tell Airwaves OS about a SpyVerter, Ham It Up or other converter in front of a radio, and it tunes through it, so a VHF radio can hear HF.",
+      "changes": [
+        {
+          "area": "control",
+          "text": "Each radio's Settings panel has a Frequency converter setting with presets for the SpyVerter (120 MHz) and Ham It Up (125 MHz), or any offset you type. Use a negative offset for a downconverter."
+        },
+        {
+          "area": "manager",
+          "text": "With a converter set, the radio is offered the modes it can now reach (HFDL on an Airspy or RTL-SDR with an upconverter), and xng tunes the radio to the right frequency for each channel."
+        },
+        {
+          "area": "manager",
+          "text": "Typing offset=120M onto an XNG_SDR_ entry in xng's settings no longer gets lost: those entries are written by Airwaves OS, so the offset is moved into the radio's Frequency converter setting instead. Converters on an Airspy need xng 0.41 or newer, other radios xng 0.38."
+        }
+      ]
+    },
+    {
       "version": "1.0.68",
       "released": "2026-12-14",
       "title": "Every SDRplay RSP and the HackRF Pro, with radio settings",

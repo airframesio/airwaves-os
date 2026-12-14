@@ -294,6 +294,7 @@ fn spawn_apps_network_join(docker: Arc<adapters::DockerAdapter>) {
     // Models the user picked for radios USB can't tell apart.
     if let Ok(config) = ports::ConfigPort::read_config(state.config.as_ref()).await {
         sdr_models::load_choices(&config);
+        radio_settings::load_offsets(&config);
     }
 
     // Spawn message forwarding service
