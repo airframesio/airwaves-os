@@ -4,7 +4,7 @@
   "releases": [
     {
       "version": "1.0.69",
-      "released": "",
+      "released": "2026-12-14",
       "title": "radiosonde_auto_rx joins the app catalog",
       "summary": "radiosonde_auto_rx can be installed from the app catalog with a guided setup, and the weather balloons it decodes show on the Map with their tracks, telemetry and predicted landing.",
       "changes": [
