@@ -45,6 +45,11 @@ fn runtime_env_for_app(app: &CatalogApp) -> HashMap<String, String> {
         }
     }
 
+    // auto_rx reads its settings from station.cfg; its passwords stay there.
+    if app.id == crate::autorx::APP_ID {
+        crate::autorx::strip_secrets(&mut env);
+    }
+
     env
 }
 
