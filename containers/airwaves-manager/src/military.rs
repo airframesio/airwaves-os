@@ -851,12 +851,12 @@ pub async fn put_watchlist(
             "The watch list holds at most {WATCH_MAX} addresses"
         )));
     }
-    let mut config = state.config.read_config().await?;
+    let mut config = state.config.edit_config().await?;
     if !config.preferences.is_object() {
         config.preferences = serde_json::json!({});
     }
     config.preferences[WATCH_KEY] = serde_json::to_value(&entries).unwrap_or_default();
-    state.config.write_config(&config).await?;
+    config.save().await?;
     Ok(Json(entries))
 }
 
