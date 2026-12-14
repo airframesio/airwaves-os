@@ -3,6 +3,26 @@
   "_comment": "Plain-language notes for each Airwaves OS release, shown on the control panel's Updates page. Add an entry before pinning a release (scripts/pin-manifest.py checks). Areas: manager (System manager), control (Control panel), catalog (App catalog: app versions), system (host OS files and scripts).",
   "releases": [
     {
+      "version": "1.0.72",
+      "released": "",
+      "title": "Hardware sensors",
+      "summary": "See your device's temperatures, fan speeds and voltages, with a warning when something runs hot or the power supply can't keep up.",
+      "changes": [
+        {
+          "area": "control",
+          "text": "A new Sensors page (under Device) shows every temperature, fan and voltage the device reports, grouped by CPU, drives, board and power, with a bar to the warning and critical limits and a short history while the page is open. The Dashboard's temperature card links to it."
+        },
+        {
+          "area": "manager",
+          "text": "The manager reads the sensors with lm-sensors, or straight from the kernel when lm-sensors is missing, and flags anything past its limits, Raspberry Pi under-voltage and throttling included. Intel N100 boxes now show a CPU temperature on the Dashboard."
+        },
+        {
+          "area": "system",
+          "text": "lm-sensors is part of the system. On x86 devices the sensor drivers (CPU, drives, motherboard fans and voltages) are found and loaded at first boot, and a Look for more sensors button runs the search again."
+        }
+      ]
+    },
+    {
       "version": "1.0.71",
       "released": "2026-12-14",
       "title": "Iridium on the map",

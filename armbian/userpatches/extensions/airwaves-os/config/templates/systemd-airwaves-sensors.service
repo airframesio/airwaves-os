@@ -1,0 +1,16 @@
+[Unit]
+Description=Airwaves OS - load hardware sensor drivers (first boot)
+Documentation=https://airwavesos.com
+After=local-fs.target systemd-modules-load.service
+ConditionPathExists=/opt/airwaves/scripts/airwaves-sensors-setup
+ConditionPathExists=!/var/lib/airwaves/sensors-setup.done
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+TimeoutStartSec=300
+ExecStart=/opt/airwaves/scripts/airwaves-sensors-setup
+StandardOutput=journal
+
+[Install]
+WantedBy=multi-user.target

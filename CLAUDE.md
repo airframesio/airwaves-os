@@ -93,6 +93,18 @@ xng's own `signal` numbers (`fetch_radio_health`, xng 0.32+, same rule); other
 radios in use come back "unavailable".
 `GET /hardware/sdr/signal-checks` lists the latest results.
 
+Hardware sensors (`src/sensors.rs`, `GET /api/v1/hardware/sensors`): lm-sensors
+on the host (`sensors -j` via nsenter; images 1.0.72+), else the manager image's
+own lm-sensors, else `/sys/class/hwmon`, plus `/sys/class/thermal` zones no chip
+covers and the Pi firmware's `get_throttled` flags. Each reading gets `ok`/`warn`/
+`crit` from the chip's sane limits, else defaults (80/90 °C, drives 60/70; Pi
+`cpu_thermal` 80/85, where the firmware throttles). Images run
+`airwaves-sensors-setup` once at first boot (x86 only: coretemp, k10temp,
+drivetemp and `sensors-detect --auto` drivers into
+`/etc/modules-load.d/airwaves-sensors.conf`; ARM uses the device tree);
+`POST /hardware/sensors/detect` runs it again (older images: modprobe only).
+The control app's Sensors page shows them.
+
 Local military view (`src/military.rs`, `GET /api/v1/military`,
 `PUT /api/v1/military/watchlist`): a 10 s sampler over the map's vehicles
 keeps military aircraft (xng/readsb military flag, public military ICAO

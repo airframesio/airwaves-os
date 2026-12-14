@@ -13,6 +13,8 @@ function user_config__airwaves_hardware_packages() {
 	# librtlsdr0 is named librtlsdr2 in newer Ubuntu (Noble+)
 	# Use rtl-sdr which pulls the correct versioned library automatically
 	add_packages_to_rootfs libusb-1.0-0 rtl-sdr usbutils pciutils
+	# Temperature, fan and voltage sensors (`sensors`, read by the manager too)
+	add_packages_to_rootfs lm-sensors
 }
 
 function post_family_tweaks__airwaves_hardware_setup() {
@@ -85,6 +87,12 @@ blacklist dvb_core
 blacklist msi2500
 blacklist msi001
 BLACKLIST_EOF
+
+	# Sensor drivers: probed once at first boot on x86 (airwaves-sensors-setup;
+	# ARM boards get theirs from the device tree).
+	display_alert "Installing airwaves-sensors service" "${EXTENSION}" "info"
+	run_host_command_logged cp "${SDCARD}"/opt/airwaves/config/templates/systemd-airwaves-sensors.service "${SDCARD}"/etc/systemd/system/airwaves-sensors.service
+	chroot_sdcard systemctl --no-reload enable airwaves-sensors.service
 
 	display_alert "Hardware support configured" "${EXTENSION}" "info"
 }
