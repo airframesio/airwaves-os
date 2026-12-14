@@ -58,10 +58,15 @@ if command -v sensors-detect >/dev/null 2>&1; then
 	done
 fi
 
-{
+# Only mark setup done once the list is saved, so a failed write (read-only
+# or full root) is tried again at the next boot.
+if ! {
 	echo "# Airwaves OS - hardware sensor drivers (airwaves-sensors-setup)"
 	for m in $modules; do echo "$m"; done
-} >"$CONF"
+} >"$CONF"; then
+	echo "airwaves-sensors-setup: could not write $CONF" >&2
+	exit 1
+fi
 
-touch "$STAMP"
+touch "$STAMP" || exit 1
 echo "airwaves-sensors-setup: loaded${modules:- nothing}"

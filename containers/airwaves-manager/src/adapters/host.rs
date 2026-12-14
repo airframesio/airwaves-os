@@ -158,20 +158,19 @@ impl HostAdapter {
     /// stdout even when `sensors` exits 1 (one chip failed, the rest read).
     /// None when it isn't installed or prints nothing.
     pub async fn sensors_json(&self) -> Option<String> {
-        let via_nsenter = self.via_nsenter;
-        let run = tokio::task::spawn_blocking(move || {
-            let mut cmd = if via_nsenter {
-                let mut c = Command::new("nsenter");
-                c.args(["-t", "1", "-m", "-u", "-i", "-n", "-p", "--", "sensors", "-j"]);
-                c
-            } else {
-                let mut c = Command::new("sensors");
-                c.arg("-j");
-                c
-            };
-            cmd.output().ok()
-        });
-        let out = tokio::time::timeout(std::time::Duration::from_secs(8), run).await.ok()?.ok()??;
+        let mut cmd = if self.via_nsenter {
+            let mut c = tokio::process::Command::new("nsenter");
+            c.args(["-t", "1", "-m", "-u", "-i", "-n", "-p", "--", "sensors", "-j"]);
+            c
+        } else {
+            let mut c = tokio::process::Command::new("sensors");
+            c.arg("-j");
+            c
+        };
+        // A hung `sensors` (a wedged I2C bus) is killed when the timeout
+        // drops the future, so polling can't pile processes up.
+        cmd.kill_on_drop(true).stdin(std::process::Stdio::null());
+        let out = tokio::time::timeout(std::time::Duration::from_secs(8), cmd.output()).await.ok()?.ok()?;
         let text = String::from_utf8_lossy(&out.stdout).trim().to_string();
         (!text.is_empty()).then_some(text)
     }
@@ -217,9 +216,8 @@ impl HostAdapter {
         if !loaded.is_empty() {
             let body = format!("# Airwaves OS - hardware sensor drivers\n{}\n", loaded.join("\n"));
             // Module names are from the fixed list above.
-            let _ = self
-                .run(vec!["sh".into(), "-c".into(), format!("printf '%s' '{body}' > {CONF}")])
-                .await;
+            self.run(vec!["sh".into(), "-c".into(), format!("printf '%s' '{body}' > {CONF}")])
+                .await?;
         }
         Ok(crate::sensors::SetupResult { method: "modprobe", loaded })
     }

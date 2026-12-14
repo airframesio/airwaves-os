@@ -260,6 +260,10 @@ fn split_attr(name: &str) -> Option<(&str, &str, &str)> {
 
 fn reading_from(kind: Kind, label: String, raw: &Raw, category: Category) -> Option<Reading> {
     let a = &raw.attrs;
+    // A disconnected probe reports `fault` 1 (sysfs and `sensors -j` alike).
+    if a.get("fault").is_some_and(|f| *f != 0.0) {
+        return None;
+    }
     let value = a.get("input").or_else(|| a.get("average")).copied();
     // Unconnected motherboard inputs read -128 or 127 °C.
     if kind == Kind::Temperature && value.is_some_and(|v| !(-40.0..=125.0).contains(&v)) {
@@ -316,8 +320,12 @@ fn judge(r: &mut Reading, category: Category) -> Status {
             r.default_limits = crit.is_none() && high.is_none();
             r.warn_at = Some(warn_at);
             r.crit_at = Some(crit_at);
+            if crit_alarm {
+                r.note = Some("At its critical temperature".into());
+                return Status::Crit;
+            }
             match r.value {
-                Some(v) if v >= crit_at || crit_alarm => {
+                Some(v) if v >= crit_at => {
                     r.note = Some("At its critical temperature".into());
                     Status::Crit
                 }
@@ -571,17 +579,19 @@ fn read_zones(sys: &Path) -> Vec<Zone> {
 fn merge_zones(chips: &mut Vec<Chip>, zones: Vec<Zone>) {
     let norm = |s: &str| s.replace('-', "_").to_ascii_lowercase();
     let has_cpu = chips.iter().any(|c| c.category == Category::Cpu);
+    // Zones only lend limits to hwmon/lm-sensors chips. Two zones of one
+    // type (several `acpitz`) are separate sensors, each its own chip.
+    let hw_chips = chips.len();
     for z in zones {
         // The Intel package zone repeats coretemp's package reading.
         if z.kind == "x86_pkg_temp" && has_cpu {
             continue;
         }
-        if let Some(chip) = chips.iter_mut().find(|c| norm(&c.name) == norm(&z.kind)) {
+        if let Some(chip) = chips[..hw_chips].iter_mut().find(|c| norm(&c.name) == norm(&z.kind)) {
             for r in chip.readings.iter_mut().filter(|r| r.kind == Kind::Temperature) {
                 if r.crit.is_none() && r.max.is_none() && (z.crit.is_some() || z.hot.is_some()) {
                     r.crit = z.crit;
                     r.max = z.hot;
-                    r.alarms.clear();
                     r.note = None;
                     r.status = judge(r, chip.category);
                 }
@@ -726,7 +736,11 @@ fn sensors_json(out: &str) -> Option<Value> {
 async fn container_sensors() -> Option<Value> {
     let out = tokio::time::timeout(
         std::time::Duration::from_secs(5),
-        tokio::process::Command::new("sensors").arg("-j").output(),
+        tokio::process::Command::new("sensors")
+            .arg("-j")
+            .kill_on_drop(true)
+            .stdin(std::process::Stdio::null())
+            .output(),
     )
     .await
     .ok()?
@@ -735,7 +749,12 @@ async fn container_sensors() -> Option<Value> {
     sensors_json(&String::from_utf8_lossy(&out.stdout))
 }
 
+/// One collection at a time: several open pages polling every few seconds
+/// share the host's `sensors` run instead of starting one each.
+static COLLECT: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
 pub async fn get_sensors(State(state): State<AppState>) -> Result<Json<SensorsReport>, AppError> {
+    let _guard = COLLECT.lock().await;
     let host_out = state.host.sensors_json().await;
     let host_lm = host_out.is_some() || state.host.has_command("sensors").await;
     let lm = match host_out.as_deref().and_then(sensors_json) {
@@ -892,6 +911,32 @@ mod tests {
         assert_eq!(fan.note.as_deref(), Some("Fan stopped"));
         assert!(board.readings.iter().all(|r| r.kind != Kind::Temperature), "faulted probe dropped");
         assert!(r.chips.iter().any(|c| c.name == "acpitz"));
+        let _ = fs::remove_dir_all(&sys);
+    }
+
+    #[test]
+    fn zones_alarms_and_json_faults() {
+        let sys = tmp("zones");
+        write(&sys.join("class/thermal/thermal_zone0"), &[("type", "acpitz"), ("temp", "27800")]);
+        write(&sys.join("class/thermal/thermal_zone1"), &[("type", "acpitz"), ("temp", "45000")]);
+        let lm = json!({
+            "nct6798-isa-0290": {
+                "Adapter": "ISA adapter",
+                "AUXTIN0": {"temp4_input": 30.0, "temp4_fault": 1.0},
+                "SYSTIN": {"temp1_crit_alarm": 1.0},
+                "CPUTIN": {"temp2_input": 40.0, "temp2_max": 80.0, "temp2_alarm": 1.0}
+            }
+        });
+        let r = build(Some(("lm-sensors", lm)), &sys, None, true);
+        let acpi: Vec<_> = r.chips.iter().filter(|c| c.name == "acpitz").collect();
+        assert_eq!(acpi.len(), 2, "two zones of one type stay separate");
+        assert_ne!(acpi[0].id, acpi[1].id);
+        let board = r.chips.iter().find(|c| c.name.starts_with("nct6798")).unwrap();
+        assert!(board.readings.iter().all(|r| r.label != "AUXTIN0"), "faulted JSON input dropped");
+        let sys_t = board.readings.iter().find(|r| r.label == "SYSTIN").unwrap();
+        assert_eq!(sys_t.status, Status::Crit, "crit alarm without a value");
+        let cpu_t = board.readings.iter().find(|r| r.label == "CPUTIN").unwrap();
+        assert_eq!(cpu_t.status, Status::Warn);
         let _ = fs::remove_dir_all(&sys);
     }
 
