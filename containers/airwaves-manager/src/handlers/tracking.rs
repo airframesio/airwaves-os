@@ -196,8 +196,9 @@ pub async fn get_vehicles(
     }))
 }
 
-/// Everything the device's decoders hear right now: readsb, AIS-catcher and
-/// xng, with an aircraft or ship heard by two of them listed once.
+/// Everything the device's decoders hear right now: readsb, AIS-catcher,
+/// radiosonde_auto_rx and xng, with an aircraft, ship or sonde heard by two
+/// of them listed once.
 pub(crate) async fn collect_vehicles() -> (Vec<Vehicle>, Vec<TrackingSource>) {
     let mut vehicles = Vec::new();
     let mut sources = Vec::new();
@@ -277,6 +278,22 @@ pub(crate) async fn collect_vehicles() -> (Vec<Vehicle>, Vec<TrackingSource>) {
         }
     }
 
+    // radiosonde_auto_rx's sondes, with their telemetry and predictions.
+    let autorx_count = match crate::autorx::vehicles() {
+        Some(list) => {
+            let count = list.len();
+            vehicles.extend(list);
+            sources.push(TrackingSource {
+                name: crate::autorx::APP_ID.to_string(),
+                source_type: "sonde".to_string(),
+                vehicle_count: count,
+                available: true,
+            });
+            count
+        }
+        None => 0,
+    };
+
     // The xng app's aircraft and vessels (kept fresh by the xng follower).
     match crate::xng_live::vehicles() {
         Some(list) => {
@@ -294,6 +311,19 @@ pub(crate) async fn collect_vehicles() -> (Vec<Vehicle>, Vec<TrackingSource>) {
                 .map(|(i, v)| ((v.vehicle_type.clone(), v.id.clone()), i))
                 .collect();
             for v in list {
+                // A sonde auto_rx hears too is shown once: from auto_rx (it
+                // has the telemetry and the prediction) while auto_rx is
+                // current, else from xng, whose newer position never gets
+                // auto_rx's older prediction attached.
+                if autorx_count > 0 && v.vehicle_type == "sonde" {
+                    if let Some(kept) = vehicles
+                        .iter_mut()
+                        .find(|k| k.source == crate::autorx::APP_ID && crate::autorx::same_sonde(k, &v))
+                    {
+                        crate::autorx::merge_xng(kept, v);
+                        continue;
+                    }
+                }
                 let key = (v.vehicle_type.clone(), v.id.clone());
                 match known.get(&key) {
                     Some(&i) => merge_metadata(&mut vehicles[i], v),

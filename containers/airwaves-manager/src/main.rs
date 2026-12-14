@@ -14,6 +14,7 @@ mod app_sources;
 mod link;
 mod location;
 mod auto_update;
+mod autorx;
 mod backup;
 mod device_analytics;
 mod domain;
@@ -128,6 +129,7 @@ fn api_router(state: AppState) -> Router {
         .route("/api/v1/apps/xng/radios", axum::routing::get(xng_radios::get_radios))
         .route("/api/v1/apps/xng/airframes", axum::routing::get(xng_gateway::get_gateway))
         .route("/api/v1/apps/plane-watch/status", axum::routing::get(planewatch::get_status))
+        .route("/api/v1/apps/radiosonde-auto-rx/status", axum::routing::get(autorx::get_status))
         .route("/api/v1/apps/{id}/sources", axum::routing::get(app_sources::get_sources))
         .route(
             "/api/v1/apps/{id}/config",
@@ -287,6 +289,9 @@ fn spawn_apps_network_join(docker: Arc<adapters::DockerAdapter>) {
     // Opt-in hardware profiling: does nothing until the owner turns it on.
     profiling::spawn(state.clone());
     military::spawn(state.clone());
+    // Follow radiosonde_auto_rx when it is installed: its sondes on the Map,
+    // its frames on Live messages.
+    autorx::spawn(state.clone());
     // Several SDRs need more usbfs buffer memory than the kernel default.
     sdr::raise_usbfs_limit();
     spawn_apps_network_join(state.docker.clone());
@@ -444,8 +449,26 @@ fn spawn_app_reconciler(state: AppState) {
                         app.env.insert(k, v);
                     }
                     location::fill_position(&mut app, &config);
-                    if let Err(e) = state.docker.install_app(&app).await {
-                        tracing::warn!("Reconcile: failed to re-create {}: {}", cname, e);
+                    // auto_rx reads its settings from station.cfg, written
+                    // from the recorded settings like on install.
+                    let station_cfg = if app.id == autorx::APP_ID {
+                        match autorx::prepare(&app, &config).await {
+                            Ok(c) => Some(c),
+                            Err(e) => {
+                                tracing::warn!("Reconcile: not re-creating {}: {}", cname, e);
+                                continue;
+                            }
+                        }
+                    } else {
+                        None
+                    };
+                    match state.docker.install_app(&app).await {
+                        Ok(_) => {
+                            if let Some(c) = station_cfg {
+                                c.commit();
+                            }
+                        }
+                        Err(e) => tracing::warn!("Reconcile: failed to re-create {}: {}", cname, e),
                     }
                 }
                 None => tracing::warn!("Reconcile: app {} not in catalog; skipping", id),
