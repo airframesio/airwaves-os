@@ -32,7 +32,7 @@ use crate::{AppError, AppState};
 
 const SAMPLE_EVERY: Duration = Duration::from_secs(10);
 /// Track points older than this are dropped.
-const TRACK_KEEP_S: i64 = 2 * 3600;
+const TRACK_KEEP_S: i64 = 6 * 3600;
 /// Sightings (and their orbits) are listed for a day.
 const SIGHTING_KEEP_S: i64 = 24 * 3600;
 /// Heard within this long counts as "now".
@@ -41,22 +41,6 @@ const CURRENT_S: i64 = 90;
 pub const SHIP_TYPE_MILITARY: u64 = 35;
 const EARTH_RADIUS_NM: f64 = 3440.065;
 
-/// Orbit rule.
-const LAP_WINDOW_S: i64 = 90 * 60;
-/// A gap longer than this in a track breaks the turn count.
-const MAX_GAP_S: i64 = 5 * 60;
-/// Segments shorter than this give no reliable heading.
-const MIN_SEGMENT_NM: f64 = 0.05;
-/// Below this ground speed the aircraft is taxiing or parked.
-const MIN_SPEED_KT: f64 = 50.0;
-/// A turn larger than this between two segments is noise.
-const MAX_TURN_DEG: f64 = 150.0;
-/// Laps smaller than this are not orbits (ground, bad positions).
-const MIN_RADIUS_NM: f64 = 0.5;
-/// Laps whose centers are this close (or within the larger radius) merge.
-const MERGE_NM: f64 = 10.0;
-/// ... when the second starts within this long of the first ending.
-const MERGE_GAP_S: i64 = 30 * 60;
 /// An orbit whose last lap ended this recently is still being flown.
 const ACTIVE_S: i64 = 15 * 60;
 
@@ -246,6 +230,9 @@ pub fn role(aircraft_type: Option<&str>, callsign: &str) -> &'static str {
 }
 
 // ── Orbits ───────────────────────────────────────────────────────────────────
+//
+// A port of api-server `src/military/orbits.ts` (same constants, same steps);
+// change them together.
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq)]
 pub struct Sample {
@@ -253,231 +240,351 @@ pub struct Sample {
     pub t: i64,
     pub lat: f64,
     pub lng: f64,
-    /// Feet.
-    pub alt: f64,
-    /// Knots.
-    pub speed: f64,
+    /// Feet; None when unknown.
+    pub alt: Option<f64>,
+    /// Knots; None when unknown.
+    pub speed: Option<f64>,
 }
 
 #[derive(Debug, Clone, Serialize, PartialEq)]
 pub struct Orbit {
-    pub center_lat: f64,
-    pub center_lng: f64,
-    /// Mean distance of the track from the center, in nautical miles.
-    pub radius_nm: f64,
-    /// The longest way across the pattern, in nautical miles.
-    pub length_nm: f64,
+    /// "orbit", or "holding" for a small, quick pattern.
+    pub kind: &'static str,
+    /// "racetrack" or "circle".
+    pub shape: &'static str,
+    /// "right" (clockwise) or "left".
+    pub direction: &'static str,
     pub laps: u32,
+    /// Unix seconds.
     pub started: i64,
     pub ended: i64,
-    /// "clockwise", "counterclockwise" or "mixed".
-    pub direction: &'static str,
-    /// "circle" or "racetrack".
-    pub shape: &'static str,
-    /// Mean altitude in feet.
-    pub altitude: f64,
+    pub duration_minutes: i64,
+    pub center_lat: f64,
+    pub center_lng: f64,
+    pub length_nm: f64,
+    pub width_nm: f64,
+    /// Compass bearing of the long axis, 0-179.
+    pub axis_bearing: i64,
+    /// Feet.
+    pub altitude_min: Option<f64>,
+    pub altitude_max: Option<f64>,
+    pub altitude_median: Option<f64>,
+    /// Knots (median).
+    pub ground_speed: Option<f64>,
+    /// `[lat, lng]`, at most 200 points.
+    pub path: Vec<[f64; 2]>,
 }
 
-fn to_rad(d: f64) -> f64 {
-    d.to_radians()
-}
+const MIN_STEP_NM: f64 = 0.25;
+const MAX_GAP_S: i64 = 6 * 60;
+const MAX_LAP_S: i64 = 90 * 60;
+const MAX_LAP_EXTENT_NM: f64 = 180.0;
+const MIN_LAP_EXTENT_NM: f64 = 1.5;
+const MERGE_GAP_S: i64 = 10 * 60;
+const MERGE_DISTANCE_NM: f64 = 40.0;
+/// Turns sharper than this between two kept points are glitches.
+const MAX_STEP_TURN: f64 = 150.0;
+/// Below this ground speed or altitude the aircraft is on the ground.
+const MIN_AIRBORNE_KT: f64 = 60.0;
+const MIN_AIRBORNE_FT: f64 = 500.0;
+const MAX_PATH_POINTS: usize = 200;
 
 pub fn distance_nm(lat1: f64, lng1: f64, lat2: f64, lng2: f64) -> f64 {
-    let (p1, p2) = (to_rad(lat1), to_rad(lat2));
-    let dp = p2 - p1;
-    let dl = to_rad(lng2 - lng1);
-    let a = (dp / 2.0).sin().powi(2) + p1.cos() * p2.cos() * (dl / 2.0).sin().powi(2);
-    2.0 * EARTH_RADIUS_NM * a.sqrt().min(1.0).asin()
+    let d_lat = (lat2 - lat1).to_radians();
+    let d_lng = (lng2 - lng1).to_radians();
+    let h = (d_lat / 2.0).sin().powi(2)
+        + lat1.to_radians().cos() * lat2.to_radians().cos() * (d_lng / 2.0).sin().powi(2);
+    2.0 * EARTH_RADIUS_NM * h.sqrt().min(1.0).asin()
 }
 
 fn bearing(lat1: f64, lng1: f64, lat2: f64, lng2: f64) -> f64 {
-    let (p1, p2) = (to_rad(lat1), to_rad(lat2));
-    let dl = to_rad(lng2 - lng1);
-    let y = dl.sin() * p2.cos();
-    let x = p1.cos() * p2.sin() - p1.sin() * p2.cos() * dl.cos();
+    let y = (lng2 - lng1).to_radians().sin() * lat2.to_radians().cos();
+    let x = lat1.to_radians().cos() * lat2.to_radians().sin()
+        - lat1.to_radians().sin() * lat2.to_radians().cos() * (lng2 - lng1).to_radians().cos();
     (y.atan2(x).to_degrees() + 360.0) % 360.0
 }
 
-/// Signed difference b - a in (-180, 180]: positive is a right (clockwise) turn.
+/// Signed difference b - a in (-180, 180]: positive is a right turn.
 fn turn(a: f64, b: f64) -> f64 {
     let mut d = (b - a) % 360.0;
     if d > 180.0 {
         d -= 360.0;
-    } else if d <= -180.0 {
+    }
+    if d <= -180.0 {
         d += 360.0;
     }
     d
 }
 
-struct Lap {
-    started: i64,
-    ended: i64,
-    points: Vec<Sample>,
-    sign: f64,
+fn median(values: &[f64]) -> Option<f64> {
+    if values.is_empty() {
+        return None;
+    }
+    let mut s = values.to_vec();
+    s.sort_by(f64::total_cmp);
+    let m = s.len() / 2;
+    Some(if s.len() % 2 == 1 {
+        s[m]
+    } else {
+        (s[m - 1] + s[m]) / 2.0
+    })
 }
 
-/// The orbits in a track (oldest point first).
-pub fn detect_orbits(points: &[Sample]) -> Vec<Orbit> {
-    // Segments with a usable heading, airborne only.
-    struct Seg {
-        t: i64,
-        heading: f64,
-        /// Index of the segment's end point.
-        end: usize,
-        /// A gap before this segment: start counting again.
-        restart: bool,
-    }
-    let mut segs: Vec<Seg> = Vec::new();
-    let mut prev: Option<usize> = None;
-    let mut gap = true;
-    for (i, p) in points.iter().enumerate() {
-        if p.speed < MIN_SPEED_KT {
-            prev = None;
-            gap = true;
-            continue;
-        }
-        let Some(j) = prev else {
-            prev = Some(i);
-            continue;
-        };
-        let q = &points[j];
-        if p.t - q.t > MAX_GAP_S {
-            prev = Some(i);
-            gap = true;
-            continue;
-        }
-        if distance_nm(q.lat, q.lng, p.lat, p.lng) < MIN_SEGMENT_NM {
-            continue;
-        }
-        segs.push(Seg {
-            t: p.t,
-            heading: bearing(q.lat, q.lng, p.lat, p.lng),
-            end: i,
-            restart: gap,
-        });
-        gap = false;
-        prev = Some(i);
-    }
+struct Lap {
+    from: usize,
+    to: usize,
+    sign: i8,
+}
 
-    // Turns between consecutive segments, counted over a sliding window.
-    let mut laps: Vec<Lap> = Vec::new();
-    // (time, turn, start point index) of each turn in the window.
-    let mut window: VecDeque<(i64, f64, usize)> = VecDeque::new();
-    let mut sum = 0.0;
-    for k in 1..segs.len() {
-        if segs[k].restart {
-            window.clear();
-            sum = 0.0;
-            continue;
-        }
-        let mut d = turn(segs[k - 1].heading, segs[k].heading);
-        if d.abs() > MAX_TURN_DEG {
-            d = 0.0;
-        }
-        window.push_back((segs[k].t, d, segs[k - 1].end));
-        sum += d;
-        while let Some(&(t0, d0, _)) = window.front() {
-            if segs[k].t - t0 > LAP_WINDOW_S {
-                sum -= d0;
-                window.pop_front();
-            } else {
-                break;
-            }
-        }
-        if sum.abs() >= 360.0 {
-            let first = window.front().map(|w| w.2).unwrap_or(segs[k].end);
-            let pts: Vec<Sample> = points[first.saturating_sub(1)..=segs[k].end]
-                .iter()
-                .copied()
-                .filter(|p| p.speed >= MIN_SPEED_KT)
-                .collect();
-            laps.push(Lap {
-                started: pts.first().map(|p| p.t).unwrap_or(segs[k].t),
-                ended: segs[k].t,
-                points: pts,
-                sign: sum.signum(),
-            });
-            window.clear();
-            sum = 0.0;
-        }
-    }
-
-    // Laps around the same place are one orbit.
-    let mut groups: Vec<Vec<Lap>> = Vec::new();
-    for lap in laps {
-        let (c_lat, c_lng, r) = center_radius(&lap.points);
-        if r < MIN_RADIUS_NM {
-            continue;
-        }
-        if let Some(g) = groups.last_mut() {
-            let last = g.last().unwrap();
-            let (l_lat, l_lng, l_r) = center_radius(&last.points);
-            let near = distance_nm(c_lat, c_lng, l_lat, l_lng) <= MERGE_NM.max(r.max(l_r));
-            if near && lap.started - last.ended <= MERGE_GAP_S {
-                g.push(lap);
+/// Airborne points, time ordered, thinned to MIN_STEP_NM steps.
+fn prepare(points: &[Sample]) -> Vec<Sample> {
+    let mut sorted: Vec<Sample> = points
+        .iter()
+        .copied()
+        .filter(|p| {
+            p.lat.is_finite()
+                && p.lng.is_finite()
+                && !(p.lat == 0.0 && p.lng == 0.0)
+                && !p.speed.is_some_and(|s| s < MIN_AIRBORNE_KT)
+                && !p.alt.is_some_and(|a| a < MIN_AIRBORNE_FT)
+        })
+        .collect();
+    sorted.sort_by_key(|p| p.t);
+    let mut kept: Vec<Sample> = Vec::new();
+    for p in sorted {
+        if let Some(last) = kept.last() {
+            if p.t - last.t < MAX_GAP_S
+                && distance_nm(last.lat, last.lng, p.lat, p.lng) < MIN_STEP_NM
+            {
                 continue;
             }
         }
-        groups.push(vec![lap]);
+        kept.push(p);
     }
-
-    groups
-        .into_iter()
-        .map(|g| {
-            let all: Vec<Sample> = g.iter().flat_map(|l| l.points.iter().copied()).collect();
-            let (c_lat, c_lng, r) = center_radius(&all);
-            let dists: Vec<f64> = all
-                .iter()
-                .map(|p| distance_nm(c_lat, c_lng, p.lat, p.lng))
-                .collect();
-            let max_d = dists.iter().copied().fold(0.0, f64::max);
-            let min_d = dists.iter().copied().fold(f64::INFINITY, f64::min);
-            let signs: BTreeSet<i8> = g.iter().map(|l| l.sign as i8).collect();
-            Orbit {
-                center_lat: round(c_lat, 5),
-                center_lng: round(c_lng, 5),
-                radius_nm: round(r, 1),
-                length_nm: round(2.0 * max_d, 1),
-                laps: g.len() as u32,
-                started: g.first().unwrap().started,
-                ended: g.last().unwrap().ended,
-                direction: match (signs.len(), signs.iter().next()) {
-                    (1, Some(1)) => "clockwise",
-                    (1, _) => "counterclockwise",
-                    _ => "mixed",
-                },
-                // A racetrack has long straight legs: its near points come
-                // much closer to the center than its far ends.
-                shape: if max_d > 0.0 && min_d / max_d < 0.45 {
-                    "racetrack"
-                } else {
-                    "circle"
-                },
-                altitude: (all.iter().map(|p| p.alt).sum::<f64>() / all.len().max(1) as f64)
-                    .round(),
-            }
-        })
-        .collect()
+    kept
 }
 
-fn center_radius(points: &[Sample]) -> (f64, f64, f64) {
-    if points.is_empty() {
-        return (0.0, 0.0, 0.0);
+/// Largest distance between any two points, sampling at most 60 points.
+fn extent_nm(pts: &[Sample]) -> f64 {
+    let step = pts.len().div_ceil(60).max(1);
+    let sample: Vec<&Sample> = pts.iter().step_by(step).collect();
+    let mut max: f64 = 0.0;
+    for i in 0..sample.len() {
+        for j in i + 1..sample.len() {
+            max = max.max(distance_nm(
+                sample[i].lat,
+                sample[i].lng,
+                sample[j].lat,
+                sample[j].lng,
+            ));
+        }
     }
-    let n = points.len() as f64;
-    let lat = points.iter().map(|p| p.lat).sum::<f64>() / n;
-    let lng = points.iter().map(|p| p.lng).sum::<f64>() / n;
-    let r = points
+    max
+}
+
+fn find_laps(pts: &[Sample]) -> Vec<Lap> {
+    let mut laps = Vec::new();
+    // cum[i]: the summed signed turn up to the heading into point i.
+    let mut cum = vec![0.0; pts.len()];
+    let mut start = 1usize;
+    for i in 2..pts.len() {
+        let gap = pts[i].t - pts[i - 1].t > MAX_GAP_S;
+        let prev_gap = pts[i - 1].t - pts[i - 2].t > MAX_GAP_S;
+        if gap {
+            cum[i] = cum[i - 1];
+            start = i + 1;
+            continue;
+        }
+        if prev_gap {
+            cum[i] = cum[i - 1];
+            continue;
+        }
+        let h1 = bearing(
+            pts[i - 2].lat,
+            pts[i - 2].lng,
+            pts[i - 1].lat,
+            pts[i - 1].lng,
+        );
+        let h2 = bearing(pts[i - 1].lat, pts[i - 1].lng, pts[i].lat, pts[i].lng);
+        let mut t = turn(h1, h2);
+        if t.abs() > MAX_STEP_TURN {
+            t = 0.0;
+        }
+        cum[i] = cum[i - 1] + t;
+
+        // Drop the start of the window while it is longer than a lap may take.
+        while start < i && pts[i].t - pts[start - 1].t > MAX_LAP_S {
+            start += 1;
+        }
+        if start >= i {
+            continue;
+        }
+        let mut total = cum[i] - cum[start];
+        if total.abs() >= 360.0 {
+            // Start the lap where the turning starts: a straight leg flown
+            // into the orbit belongs to the transit, not to the lap.
+            while start + 1 < i && (cum[i] - cum[start + 1]).abs() >= 360.0 {
+                start += 1;
+            }
+            total = cum[i] - cum[start];
+            let extent = extent_nm(&pts[start - 1..=i]);
+            if (MIN_LAP_EXTENT_NM..=MAX_LAP_EXTENT_NM).contains(&extent) {
+                laps.push(Lap {
+                    from: start - 1,
+                    to: i,
+                    sign: if total > 0.0 { 1 } else { -1 },
+                });
+                start = i;
+            } else {
+                start += 1;
+            }
+        }
+    }
+    laps
+}
+
+fn centroid(pts: &[Sample]) -> (f64, f64) {
+    let (mut x, mut y, mut z) = (0.0, 0.0, 0.0);
+    for p in pts {
+        let (la, lo) = (p.lat.to_radians(), p.lng.to_radians());
+        x += la.cos() * lo.cos();
+        y += la.cos() * lo.sin();
+        z += la.sin();
+    }
+    let n = pts.len().max(1) as f64;
+    let (x, y, z) = (x / n, y / n, z / n);
+    (z.atan2(x.hypot(y)).to_degrees(), y.atan2(x).to_degrees())
+}
+
+/// Length, width and compass bearing of the major axis, from the covariance
+/// of the points on a local flat plane (NM east/north of the center).
+fn axes(pts: &[Sample], c: (f64, f64)) -> (f64, f64, i64) {
+    let k = c.0.to_radians().cos();
+    let xy: Vec<(f64, f64)> = pts
         .iter()
-        .map(|p| distance_nm(lat, lng, p.lat, p.lng))
-        .sum::<f64>()
-        / n;
-    (lat, lng, r)
+        .map(|p| ((p.lng - c.1) * 60.0 * k, (p.lat - c.0) * 60.0))
+        .collect();
+    let (mut sxx, mut syy, mut sxy) = (0.0, 0.0, 0.0);
+    for (x, y) in &xy {
+        sxx += x * x;
+        syy += y * y;
+        sxy += x * y;
+    }
+    let theta = 0.5 * (2.0 * sxy).atan2(sxx - syy);
+    let (ux, uy) = (theta.cos(), theta.sin());
+    let (mut min_a, mut max_a, mut min_b, mut max_b) = (
+        f64::INFINITY,
+        f64::NEG_INFINITY,
+        f64::INFINITY,
+        f64::NEG_INFINITY,
+    );
+    for (x, y) in &xy {
+        let a = x * ux + y * uy;
+        let b = -x * uy + y * ux;
+        min_a = min_a.min(a);
+        max_a = max_a.max(a);
+        min_b = min_b.min(b);
+        max_b = max_b.max(b);
+    }
+    let compass = (90.0 - theta.to_degrees() + 360.0) % 180.0;
+    (max_a - min_a, max_b - min_b, (compass.round() as i64) % 180)
+}
+
+fn thin(pts: &[Sample], max: usize) -> Vec<[f64; 2]> {
+    let step = pts.len().div_ceil(max).max(1);
+    let mut out: Vec<[f64; 2]> = pts
+        .iter()
+        .step_by(step)
+        .map(|p| [round(p.lat, 4), round(p.lng, 4)])
+        .collect();
+    if let Some(last) = pts.last() {
+        if !(pts.len() - 1).is_multiple_of(step) {
+            out.push([round(last.lat, 4), round(last.lng, 4)]);
+        }
+    }
+    out
 }
 
 fn round(v: f64, places: i32) -> f64 {
     let f = 10f64.powi(places);
     (v * f).round() / f
+}
+
+fn describe(pts: &[Sample], laps: &[Lap]) -> Orbit {
+    let part = &pts[laps[0].from..=laps[laps.len() - 1].to];
+    let c = centroid(part);
+    let (length_nm, width_nm, axis_bearing) = axes(part, c);
+    let started = part[0].t;
+    let ended = part[part.len() - 1].t;
+    let minutes = (ended - started) as f64 / 60.0;
+    let per_lap = minutes / laps.len() as f64;
+    let alts: Vec<f64> = part
+        .iter()
+        .filter_map(|p| p.alt)
+        .filter(|a| a.is_finite())
+        .collect();
+    let speeds: Vec<f64> = part
+        .iter()
+        .filter_map(|p| p.speed)
+        .filter(|s| s.is_finite())
+        .collect();
+    let right = laps.iter().filter(|l| l.sign > 0).count();
+    let med = median(&alts);
+    Orbit {
+        kind: if length_nm < 15.0 && per_lap < 12.0 {
+            "holding"
+        } else {
+            "orbit"
+        },
+        shape: if width_nm > 0.0 && length_nm / width_nm >= 1.8 {
+            "racetrack"
+        } else {
+            "circle"
+        },
+        direction: if right * 2 >= laps.len() {
+            "right"
+        } else {
+            "left"
+        },
+        laps: laps.len() as u32,
+        started,
+        ended,
+        duration_minutes: minutes.round() as i64,
+        center_lat: round(c.0, 4),
+        center_lng: round(c.1, 4),
+        length_nm: round(length_nm, 1),
+        width_nm: round(width_nm, 1),
+        axis_bearing,
+        altitude_min: med.map(|_| alts.iter().copied().fold(f64::INFINITY, f64::min)),
+        altitude_max: med.map(|_| alts.iter().copied().fold(f64::NEG_INFINITY, f64::max)),
+        altitude_median: med.map(f64::round),
+        ground_speed: median(&speeds).map(f64::round),
+        path: thin(part, MAX_PATH_POINTS),
+    }
+}
+
+/// Orbits in one aircraft's track, oldest first.
+pub fn detect_orbits(points: &[Sample]) -> Vec<Orbit> {
+    let pts = prepare(points);
+    if pts.len() < 8 {
+        return Vec::new();
+    }
+    let laps = find_laps(&pts);
+    let mut groups: Vec<Vec<Lap>> = Vec::new();
+    for lap in laps {
+        if let Some(group) = groups.last_mut() {
+            let prev = group.last().unwrap();
+            let gap = pts[lap.from].t - pts[prev.to].t;
+            let a = centroid(&pts[prev.from..=prev.to]);
+            let b = centroid(&pts[lap.from..=lap.to]);
+            if gap <= MERGE_GAP_S && distance_nm(a.0, a.1, b.0, b.1) <= MERGE_DISTANCE_NM {
+                group.push(lap);
+                continue;
+            }
+        }
+        groups.push(vec![lap]);
+    }
+    groups.iter().map(|g| describe(&pts, g)).collect()
 }
 
 // ── Store ────────────────────────────────────────────────────────────────────
@@ -543,8 +650,8 @@ fn ingest(
             t,
             lat: v.lat,
             lng: v.lng,
-            alt: v.altitude,
-            speed: v.speed,
+            alt: Some(v.altitude),
+            speed: (v.speed > 0.0).then_some(v.speed),
         };
         let dist = station.map(|(la, lo)| distance_nm(la, lo, v.lat, v.lng));
         let id = v.id.to_lowercase();
@@ -837,7 +944,11 @@ fn track_points(tr: &Track, since: i64, every_s: i64) -> Vec<[f64; 3]> {
             continue;
         }
         if p.t.saturating_sub(last_t) >= every_s || i + 1 == n {
-            out.push([round(p.lat, 5), round(p.lng, 5), p.alt.round()]);
+            out.push([
+                round(p.lat, 5),
+                round(p.lng, 5),
+                p.alt.unwrap_or(0.0).round(),
+            ]);
             last_t = p.t;
         }
     }
@@ -905,14 +1016,14 @@ fn build(
                 watch_label: labels.get(&tr.id).filter(|l| !l.is_empty()).cloned(),
                 lat: tr.last.lat,
                 lng: tr.last.lng,
-                altitude: tr.last.alt,
-                speed: tr.last.speed,
+                altitude: tr.last.alt.unwrap_or(0.0),
+                speed: tr.last.speed.unwrap_or(0.0),
                 heading: tr.heading,
                 squawk: tr.squawk.clone(),
                 distance_nm,
                 first_seen: tr.first_seen,
                 last_seen: tr.last_seen,
-                track: track_points(tr, now - LAP_WINDOW_S, 30),
+                track: track_points(tr, now - MAX_LAP_S, 30),
                 orbit: tr
                     .orbits
                     .iter()
@@ -927,7 +1038,7 @@ fn build(
                 country: tr.country.clone(),
                 lat: tr.last.lat,
                 lng: tr.last.lng,
-                speed: tr.last.speed,
+                speed: tr.last.speed.unwrap_or(0.0),
                 heading: tr.heading,
                 length: tr.length,
                 distance_nm,
@@ -1026,109 +1137,176 @@ mod tests {
         assert_eq!(role(None, "ZZZ1"), "other");
     }
 
-    /// A circle flown every `period_s` seconds, sampled every 10 s.
-    fn circle(
-        lat: f64,
-        lng: f64,
-        r_nm: f64,
-        period_s: i64,
-        laps: f64,
-        start: i64,
-        cw: bool,
+    /// Moves `nm` nautical miles on `brg` degrees (flat earth).
+    fn step(lat: f64, lng: f64, brg: f64, nm: f64) -> (f64, f64) {
+        let r = brg.to_radians();
+        (
+            lat + r.cos() * nm / 60.0,
+            lng + r.sin() * nm / 60.0 / lat.to_radians().cos(),
+        )
+    }
+
+    /// A flown path from (steps, turn per step) segments, one point every
+    /// `step_s` seconds at `kt` knots (the api-server spec's `fly`).
+    fn fly(
+        start: (f64, f64),
+        heading: f64,
+        segs: &[(u32, f64)],
+        kt: f64,
+        step_s: i64,
+        t0: i64,
+        alt: f64,
     ) -> Vec<Sample> {
-        let n = (period_s as f64 * laps / 10.0) as i64;
-        (0..=n)
-            .map(|i| {
-                let a = (i * 10) as f64 / period_s as f64 * std::f64::consts::TAU;
-                let a = if cw { a } else { -a };
-                let dlat = r_nm / 60.0 * a.cos();
-                let dlng = r_nm / 60.0 * a.sin() / lat.to_radians().cos();
-                Sample {
-                    t: start + i * 10,
-                    lat: lat + dlat,
-                    lng: lng + dlng,
-                    alt: 26000.0,
-                    speed: 300.0,
-                }
-            })
-            .collect()
+        let (mut lat, mut lng) = start;
+        let (mut h, mut t) = (heading, t0);
+        let mut pts = vec![Sample {
+            t,
+            lat,
+            lng,
+            alt: Some(alt),
+            speed: Some(kt),
+        }];
+        for &(n, turn_deg) in segs {
+            for _ in 0..n {
+                h = (h + turn_deg + 360.0) % 360.0;
+                (lat, lng) = step(lat, lng, h, kt * step_s as f64 / 3600.0);
+                t += step_s;
+                pts.push(Sample {
+                    t,
+                    lat,
+                    lng,
+                    alt: Some(alt),
+                    speed: Some(kt),
+                });
+            }
+        }
+        pts
+    }
+
+    fn fly_default(start: (f64, f64), heading: f64, segs: &[(u32, f64)]) -> Vec<Sample> {
+        fly(start, heading, segs, 420.0, 15, 1_800_000_000, 22000.0)
+    }
+
+    fn racetrack_lap(leg: u32, dir: f64) -> Vec<(u32, f64)> {
+        vec![(leg, 0.0), (12, 15.0 * dir), (leg, 0.0), (12, 15.0 * dir)]
     }
 
     #[test]
-    fn finds_an_orbit() {
-        let pts = circle(51.0, 1.0, 15.0, 20 * 60, 3.2, 0, true);
+    fn finds_a_racetrack_after_a_transit() {
+        let lap = racetrack_lap(40, 1.0);
+        let mut segs = vec![(120, 0.0)];
+        for _ in 0..4 {
+            segs.extend(lap.iter().copied());
+        }
+        segs.push((80, 0.0));
+        let pts = fly_default((29.0, -82.0), 150.0, &segs);
         let orbits = detect_orbits(&pts);
         assert_eq!(orbits.len(), 1, "{orbits:?}");
         let o = &orbits[0];
-        assert_eq!(o.laps, 3);
-        assert_eq!(o.direction, "clockwise");
+        assert_eq!(o.kind, "orbit");
+        assert_eq!(o.shape, "racetrack");
+        assert_eq!(o.direction, "right");
+        assert!((3..=4).contains(&o.laps), "{}", o.laps);
+        assert!(o.started - pts[0].t >= 29 * 60);
+        assert!(o.length_nm > o.width_nm * 1.8);
+        assert_eq!(o.altitude_median, Some(22000.0));
+        assert_eq!(o.ground_speed, Some(420.0));
+        assert!(o.path.len() <= 200);
+        assert!((o.axis_bearing - 150).abs() <= 5, "{}", o.axis_bearing);
+    }
+
+    #[test]
+    fn marks_left_hand_circles() {
+        let pts = fly_default((26.0, -80.0), 0.0, &[(24 * 5, -15.0)]);
+        let o = &detect_orbits(&pts)[0];
+        assert_eq!(o.direction, "left");
+        assert_eq!(o.laps, 4);
         assert_eq!(o.shape, "circle");
-        assert!((o.radius_nm - 15.0).abs() < 1.5, "{}", o.radius_nm);
-        assert!(distance_nm(o.center_lat, o.center_lng, 51.0, 1.0) < 2.0);
-        let ccw = detect_orbits(&circle(51.0, 1.0, 15.0, 20 * 60, 1.2, 0, false));
-        assert_eq!(ccw[0].direction, "counterclockwise");
     }
 
     #[test]
-    fn straight_flight_and_slow_laps_are_not_orbits() {
-        let straight: Vec<Sample> = (0..600)
-            .map(|i| Sample {
-                t: i * 10,
-                lat: 50.0 + i as f64 * 0.01,
-                lng: 1.0,
-                alt: 30000.0,
-                speed: 450.0,
-            })
+    fn small_quick_racetrack_is_a_holding_pattern() {
+        let lap = [(4, 0.0), (4, 45.0), (4, 0.0), (4, 45.0)];
+        let segs: Vec<(u32, f64)> = lap
+            .iter()
+            .chain(lap.iter())
+            .chain(lap.iter())
+            .copied()
             .collect();
-        assert!(detect_orbits(&straight).is_empty());
-        // One lap taking two hours is a long curve, not an orbit.
-        assert!(detect_orbits(&circle(51.0, 1.0, 60.0, 120 * 60, 1.0, 0, true)).is_empty());
+        let pts = fly((51.5, -0.4), 90.0, &segs, 210.0, 15, 1_800_000_000, 9000.0);
+        let o = &detect_orbits(&pts)[0];
+        assert_eq!(o.kind, "holding");
+        assert_eq!(o.laps, 3);
     }
 
     #[test]
-    fn finds_a_racetrack() {
-        // Two 40 nm legs joined by 180 degree turns of 5 nm radius.
-        let mut pts = Vec::new();
-        let (mut t, speed_nm_s) = (0i64, 300.0 / 3600.0);
-        for _ in 0..3 {
-            for leg in 0..2 {
-                let sign = if leg == 0 { 1.0 } else { -1.0 };
-                let x0 = if leg == 0 { 0.0 } else { 40.0 };
-                let mut d = 0.0;
-                while d < 40.0 {
-                    pts.push((x0 + sign * d, if leg == 0 { 5.0 } else { -5.0 }, t));
-                    d += speed_nm_s * 10.0;
-                    t += 10;
-                }
-                let cx = if leg == 0 { 40.0 } else { 0.0 };
-                let mut a: f64 = 0.0;
-                while a < std::f64::consts::PI {
-                    let (x, y) = if leg == 0 {
-                        (cx + 5.0 * a.sin(), 5.0 * a.cos())
-                    } else {
-                        (cx - 5.0 * a.sin(), -5.0 * a.cos())
-                    };
-                    pts.push((x, y, t));
-                    a += speed_nm_s * 10.0 / 5.0;
-                    t += 10;
-                }
-            }
+    fn transits_and_turnbacks_are_not_orbits() {
+        let mut segs = Vec::new();
+        for i in 0..20 {
+            segs.push((20, 0.0));
+            segs.push((3, if i % 2 == 1 { 10.0 } else { -10.0 }));
         }
-        let samples: Vec<Sample> = pts
-            .into_iter()
-            .map(|(x, y, t)| Sample {
-                t,
-                lat: 50.0 + y / 60.0,
-                lng: x / 60.0 / 50f64.to_radians().cos(),
-                alt: 30000.0,
-                speed: 300.0,
+        assert!(detect_orbits(&fly_default((40.0, -100.0), 80.0, &segs)).is_empty());
+        let back = fly_default((40.0, -100.0), 90.0, &[(170, 0.0), (12, 15.0), (170, 0.0)]);
+        assert!(detect_orbits(&back).is_empty());
+    }
+
+    #[test]
+    fn ignores_ground_points_and_starts_over_after_a_gap() {
+        let circle = fly_default((26.0, -80.0), 0.0, &[(12, 15.0)]);
+        let later = fly(
+            (27.0, -79.0),
+            180.0,
+            &[(12, 15.0)],
+            420.0,
+            15,
+            circle.last().unwrap().t + 20 * 60,
+            22000.0,
+        );
+        let both: Vec<Sample> = circle.iter().chain(later.iter()).copied().collect();
+        assert!(detect_orbits(&both).is_empty());
+        let ground: Vec<Sample> = circle
+            .iter()
+            .map(|p| Sample {
+                speed: Some(10.0),
+                alt: Some(0.0),
+                ..*p
             })
             .collect();
-        let orbits = detect_orbits(&samples);
-        assert_eq!(orbits.len(), 1, "{orbits:?}");
-        assert_eq!(orbits[0].shape, "racetrack");
-        assert!(orbits[0].laps >= 2);
-        assert!(orbits[0].length_nm > 40.0);
+        let twice: Vec<Sample> = ground.iter().chain(ground.iter()).copied().collect();
+        assert!(detect_orbits(&twice).is_empty());
+    }
+
+    #[test]
+    fn keeps_orbits_in_different_places_apart() {
+        let a = fly_default((26.0, -80.0), 0.0, &[(48, 15.0)]);
+        let last = *a.last().unwrap();
+        let transit = fly(
+            (last.lat, last.lng),
+            90.0,
+            &[(60, 0.0)],
+            420.0,
+            15,
+            last.t,
+            22000.0,
+        );
+        let end = *transit.last().unwrap();
+        let b = fly(
+            (end.lat, end.lng),
+            0.0,
+            &[(48, 15.0)],
+            420.0,
+            15,
+            end.t,
+            22000.0,
+        );
+        let pts: Vec<Sample> = a
+            .iter()
+            .chain(transit[1..].iter())
+            .chain(b[1..].iter())
+            .copied()
+            .collect();
+        assert_eq!(detect_orbits(&pts).len(), 2);
     }
 
     #[test]
@@ -1183,5 +1361,26 @@ mod tests {
         assert!(build(&store, &[], None, 1000 + SIGHTING_KEEP_S + 1)
             .recent
             .is_empty());
+    }
+
+    #[test]
+    fn store_finds_an_orbit_as_it_is_flown() {
+        let mut store = Store::default();
+        let lap = racetrack_lap(30, -1.0);
+        let segs: Vec<(u32, f64)> = (0..3).flat_map(|_| lap.iter().copied()).collect();
+        let pts = fly((51.0, 1.5), 60.0, &segs, 420.0, 10, 1_800_000_000, 26000.0);
+        for p in &pts {
+            let mut v = veh("43c123", "ASCOT11");
+            (v.lat, v.lng, v.altitude, v.speed) = (p.lat, p.lng, 26000.0, 420.0);
+            ingest(&mut store, &[v], &HashMap::new(), Some((51.5, 0.0)), p.t);
+        }
+        let now = pts.last().unwrap().t;
+        let r = build(&store, &[], Some((51.5, 0.0)), now);
+        assert_eq!(r.orbits.len(), 1, "{:?}", r.orbits);
+        assert!(r.orbits[0].active);
+        assert_eq!(r.orbits[0].orbit.direction, "left");
+        assert!(r.orbits[0].orbit.laps >= 2);
+        assert!(r.aircraft[0].orbit.is_some());
+        assert_eq!(r.recent[0].orbits, 1);
     }
 }
