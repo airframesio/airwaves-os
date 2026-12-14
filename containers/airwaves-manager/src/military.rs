@@ -10,7 +10,8 @@
 //!   callsign, or because the user put the address on the watch list;
 //! - vessels whose AIS ship type is 35 (military operations).
 //!
-//! Tracks are kept for two hours, sightings for a day, in memory only.
+//! Track points are kept for six hours (the API returns the last 90 minutes
+//! for aircraft, six hours for vessels), sightings for a day, in memory only.
 //!
 //! Orbit detection follows the rule used by the Airframes service (count the
 //! signed turn between consecutive track segments; a full 360 degree lap
@@ -692,11 +693,10 @@ fn ingest(
         });
         tr.squawk = v.squawk.clone();
         tr.length = v.length.or(tr.length);
-        // The strongest reason wins (watch list first).
-        tr.reason = match (tr.reason, reason) {
-            (Some(Reason::Watchlist), _) | (_, Some(Reason::Watchlist)) => Some(Reason::Watchlist),
-            (a, b) => b.or(a),
-        };
+        // Why it is listed now (a watch-list entry can be removed).
+        if reason.is_some() {
+            tr.reason = reason;
+        }
         if t > tr.last_seen || tr.points.is_empty() {
             tr.last_seen = t;
             tr.last = sample;
@@ -731,8 +731,17 @@ fn ingest(
                     Some(x) => {
                         if o.laps >= x.laps || o.ended > x.ended {
                             let started = x.started.min(o.started);
+                            // Laps that left the kept track still count, and
+                            // the duration runs from the first lap seen.
                             let laps = x.laps.max(o.laps);
-                            *x = Orbit { started, laps, ..o };
+                            let duration_minutes =
+                                ((o.ended - started) as f64 / 60.0).round() as i64;
+                            *x = Orbit {
+                                started,
+                                laps,
+                                duration_minutes,
+                                ..o
+                            };
                         }
                     }
                     None => tr.orbits.push(o),
@@ -1125,6 +1134,27 @@ mod tests {
         assert_eq!(classify(&v, &watch), Some(Reason::Decoder));
         watch.insert("a9b27c".to_string(), "Guard C-12".to_string());
         assert_eq!(classify(&v, &watch), Some(Reason::Watchlist));
+
+        // Taken off the watch list, the decoder's reason shows.
+        let mut store = Store::default();
+        v.lat = 51.0;
+        v.lng = 1.0;
+        ingest(&mut store, std::slice::from_ref(&v), &watch, None, 100);
+        assert_eq!(
+            build(&store, &[], None, 100).aircraft[0].reason,
+            Some(Reason::Watchlist)
+        );
+        ingest(
+            &mut store,
+            std::slice::from_ref(&v),
+            &HashMap::new(),
+            None,
+            110,
+        );
+        assert_eq!(
+            build(&store, &[], None, 110).aircraft[0].reason,
+            Some(Reason::Decoder)
+        );
     }
 
     #[test]

@@ -10,7 +10,7 @@
       "changes": [
         {
           "area": "manager",
-          "text": "The device keeps the military aircraft and naval vessels it hears: aircraft from the public military address ranges, the decoder's aircraft database, military callsigns and your own watch list, and ships that send AIS type 35 (military operations). Tracks are kept for two hours and sightings for a day, on the device only."
+          "text": "The device keeps the military aircraft and naval vessels it hears: aircraft from the public military address ranges, the decoder's aircraft database, military callsigns and your own watch list, and ships that send AIS type 35 (military operations). The map shows the last 90 minutes of each aircraft's track and up to six hours of a vessel's, and the list keeps everything heard for a day. All of it stays on the device and starts over when the system manager restarts."
         },
         {
           "area": "manager",
