@@ -492,14 +492,20 @@ fn axes(pts: &[Sample], c: (f64, f64)) -> (f64, f64, i64) {
 }
 
 fn thin(pts: &[Sample], max: usize) -> Vec<[f64; 2]> {
-    let step = pts.len().div_ceil(max).max(1);
+    let n = pts.len();
+    // At most `max` points, first and last kept (same as orbits.ts thin()).
+    let step = if n <= max || max < 2 {
+        1
+    } else {
+        (n - 1).div_ceil(max - 1)
+    };
     let mut out: Vec<[f64; 2]> = pts
         .iter()
         .step_by(step)
         .map(|p| [round(p.lat, 4), round(p.lng, 4)])
         .collect();
     if let Some(last) = pts.last() {
-        if !(pts.len() - 1).is_multiple_of(step) {
+        if !(n - 1).is_multiple_of(step) {
             out.push([round(last.lat, 4), round(last.lng, 4)]);
         }
     }
@@ -1337,6 +1343,25 @@ mod tests {
             .copied()
             .collect();
         assert_eq!(detect_orbits(&pts).len(), 2);
+    }
+
+    #[test]
+    fn thin_caps_points_and_keeps_ends() {
+        for n in [1usize, 150, 200, 201, 399, 400, 401, 1000] {
+            let pts: Vec<Sample> = (0..n)
+                .map(|i| Sample {
+                    t: i as i64,
+                    lat: i as f64 * 0.001,
+                    lng: 0.0,
+                    alt: None,
+                    speed: None,
+                })
+                .collect();
+            let out = thin(&pts, 200);
+            assert!(out.len() <= 200, "n={n} gave {}", out.len());
+            assert_eq!(out[0][0], round(pts[0].lat, 4));
+            assert_eq!(out[out.len() - 1][0], round(pts[n - 1].lat, 4), "n={n}");
+        }
     }
 
     #[test]
