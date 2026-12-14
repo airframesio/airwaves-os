@@ -9,6 +9,7 @@ use tracing_subscriber::{layer::SubscriberExt, util::SubscriberInitExt};
 
 mod adapters;
 mod airframes;
+mod airplaneslive;
 mod airspy_probe;
 mod app_sources;
 mod link;
@@ -129,6 +130,7 @@ fn api_router(state: AppState) -> Router {
         .route("/api/v1/apps/xng/radios", axum::routing::get(xng_radios::get_radios))
         .route("/api/v1/apps/xng/airframes", axum::routing::get(xng_gateway::get_gateway))
         .route("/api/v1/apps/plane-watch/status", axum::routing::get(planewatch::get_status))
+        .route("/api/v1/apps/airplanes-live/status", axum::routing::get(airplaneslive::get_status))
         .route("/api/v1/apps/radiosonde-auto-rx/status", axum::routing::get(autorx::get_status))
         .route("/api/v1/apps/{id}/sources", axum::routing::get(app_sources::get_sources))
         .route(
