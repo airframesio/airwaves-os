@@ -22,6 +22,10 @@
         },
         {
           "area": "catalog",
+          "text": "xng 0.41.0: frequency converters work on Airspy and Airspy HF+ radios too."
+        },
+        {
+          "area": "catalog",
           "text": "New app: Airplanes.live Feeder. It sends the aircraft your ADS-B source hears (xng, readsb, Ultrafeeder or a receiver on your network) to Airplanes.live, an Airframes partner, with optional MLAT. No account or key is needed; open airplanes.live/myfeed from the same network to see your feed."
         }
       ]
