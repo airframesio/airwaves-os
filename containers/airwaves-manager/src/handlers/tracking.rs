@@ -311,14 +311,16 @@ pub(crate) async fn collect_vehicles() -> (Vec<Vehicle>, Vec<TrackingSource>) {
                 .map(|(i, v)| ((v.vehicle_type.clone(), v.id.clone()), i))
                 .collect();
             for v in list {
-                // A sonde auto_rx hears too is shown once, from auto_rx
-                // (it has the telemetry and the prediction).
+                // A sonde auto_rx hears too is shown once: from auto_rx (it
+                // has the telemetry and the prediction) while auto_rx is
+                // current, else from xng, whose newer position never gets
+                // auto_rx's older prediction attached.
                 if autorx_count > 0 && v.vehicle_type == "sonde" {
                     if let Some(kept) = vehicles
                         .iter_mut()
                         .find(|k| k.source == crate::autorx::APP_ID && crate::autorx::same_sonde(k, &v))
                     {
-                        crate::autorx::note_heard_by(kept, "xng");
+                        crate::autorx::merge_xng(kept, v);
                         continue;
                     }
                 }

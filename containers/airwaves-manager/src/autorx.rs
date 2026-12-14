@@ -127,13 +127,13 @@ fn freq_list(env: &HashMap<String, String>, k: &str, label: &str) -> Result<Stri
     Ok(format!("[{}]", out.join(", ")))
 }
 
-/// Values go into an INI file one per line: no line breaks, and no `%`
-/// (configparser's interpolation).
+/// Values go into an INI file one per line, so no line breaks. auto_rx reads
+/// it with `RawConfigParser`, which doesn't interpolate: `%` stays as is.
 fn ini_safe(label: &str, v: &str) -> Result<String, String> {
     if v.contains(['\n', '\r']) {
         return Err(format!("{label} can't contain line breaks."));
     }
-    Ok(v.replace('%', "%%"))
+    Ok(v.to_string())
 }
 
 fn host_ok(v: &str) -> bool {
@@ -257,8 +257,11 @@ pub fn render_station_cfg(
     if !(-200.0..=200.0).contains(&ppm) {
         return Err("Frequency correction is -200 to 200 ppm.".into());
     }
-    let min_f = number(env, "AUTORX_MIN_FREQ", 400.05)?;
-    let max_f = number(env, "AUTORX_MAX_FREQ", 406.0)?;
+    // Compared as written to station.cfg (3 decimals), so 400.0001 and
+    // 400.0004 can't pass as a range and land as the same frequency.
+    let mhz3 = |f: f64| (f * 1000.0).round() / 1000.0;
+    let min_f = mhz3(number(env, "AUTORX_MIN_FREQ", 400.05)?);
+    let max_f = mhz3(number(env, "AUTORX_MAX_FREQ", 406.0)?);
     if !(min_f < max_f && (24.0..=1800.0).contains(&min_f) && (24.0..=1800.0).contains(&max_f)) {
         return Err("The scan range needs a lowest frequency below the highest, in MHz (e.g. 400.05 to 406.0).".into());
     }
@@ -367,6 +370,10 @@ pub fn render_station_cfg(
     let home_az = number(env, "AUTORX_ROTATOR_HOME_AZ", 0.0)?;
     let home_el = number(env, "AUTORX_ROTATOR_HOME_EL", 0.0)?;
     if rotator {
+        if sdrs.len() > 1 {
+            // auto_rx refuses to start with a rotator and more than one SDR.
+            return Err("The rotator works only with one SDR: pick a single radio or turn the rotator off.".into());
+        }
         if !host_ok(&rot_host) {
             return Err("Give the address of the computer running rotctld.".into());
         }
@@ -477,14 +484,23 @@ pub fn render_station_cfg(
     ));
     line(&format!(
         "aprs_pass = {}",
-        if aprs_pass.is_empty() {
+        // Checked above when APRS is on; with APRS off a value that isn't a
+        // passcode is never written.
+        if aprs_pass.is_empty() || !aprs_pass.chars().all(|c| c.is_ascii_digit()) || aprs_pass.len() > 5 {
             "00000"
         } else {
             &aprs_pass
         }
     ));
     line("upload_rate = 30");
-    line(&format!("aprs_server = {aprs_server}"));
+    line(&format!(
+        "aprs_server = {}",
+        if APRS_SERVERS.contains(&aprs_server.as_str()) {
+            aprs_server.as_str()
+        } else {
+            APRS_SERVERS[0]
+        }
+    ));
     line("aprs_port = 14580");
     line(&format!(
         "station_beacon_enabled = {}",
@@ -531,7 +547,7 @@ pub fn render_station_cfg(
     line("error_notifications = False");
     line(&format!(
         "smtp_server = {}",
-        if smtp.is_empty() { "localhost" } else { &smtp }
+        if host_ok(&smtp) { &smtp } else { "localhost" }
     ));
     line(&format!("smtp_port = {smtp_port}"));
     line(&format!(
@@ -583,7 +599,7 @@ pub fn render_station_cfg(
     line("rotation_threshold = 5.0");
     line(&format!(
         "rotator_hostname = {}",
-        if rot_host.is_empty() {
+        if !host_ok(&rot_host) {
             "127.0.0.1"
         } else {
             &rot_host
@@ -668,27 +684,109 @@ pub fn render_station_cfg(
     Ok(s)
 }
 
+/// One install or re-apply of auto_rx at a time: each writes station.cfg
+/// and then re-creates the container from it.
+static APPLY: LazyLock<std::sync::Arc<tokio::sync::Mutex<()>>> =
+    LazyLock::new(Default::default);
+
+/// station.cfg as written for one install or re-apply. Until [`commit`]
+/// (called once the container is up), dropping it puts the previous file
+/// back, so a failed Docker step leaves the running container's settings on
+/// disk. It holds the apply lock for that time.
+///
+/// [`commit`]: StationCfg::commit
+pub struct StationCfg {
+    path: std::path::PathBuf,
+    previous: Option<Vec<u8>>,
+    done: bool,
+    _lock: tokio::sync::OwnedMutexGuard<()>,
+}
+
+impl StationCfg {
+    pub fn commit(mut self) {
+        self.done = true;
+    }
+}
+
+impl Drop for StationCfg {
+    fn drop(&mut self) {
+        if self.done {
+            return;
+        }
+        let restored = match &self.previous {
+            Some(bytes) => write_private(&self.path, bytes),
+            None => std::fs::remove_file(&self.path).or_else(|e| {
+                if e.kind() == std::io::ErrorKind::NotFound {
+                    Ok(())
+                } else {
+                    Err(e)
+                }
+            }),
+        };
+        match restored {
+            Ok(()) => tracing::info!("auto_rx: kept the previous station.cfg (the container was not re-created)"),
+            Err(e) => tracing::warn!("auto_rx: restoring the previous station.cfg failed: {e}"),
+        }
+    }
+}
+
+/// Replace `path` atomically with `bytes`, readable only by its owner: a new
+/// file of our own (unique name, created exclusively, mode 0600 from the
+/// start), synced, then renamed over `path`.
+fn write_private(path: &std::path::Path, bytes: &[u8]) -> std::io::Result<()> {
+    use std::io::Write;
+    static SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let dir = path.parent().unwrap_or(std::path::Path::new("."));
+    let name = path.file_name().and_then(|n| n.to_str()).unwrap_or("file");
+    let tmp = dir.join(format!(
+        ".{name}.{}.{}.tmp",
+        std::process::id(),
+        SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+    ));
+    let mut opts = std::fs::OpenOptions::new();
+    opts.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        opts.mode(0o600);
+    }
+    let result = (|| {
+        let mut f = opts.open(&tmp)?;
+        f.write_all(bytes)?;
+        f.sync_all()?;
+        std::fs::rename(&tmp, path)
+    })();
+    if result.is_err() {
+        let _ = std::fs::remove_file(&tmp);
+    }
+    result
+}
+
 /// Write auto_rx's station.cfg before its container is (re)created. Errors
-/// are the person's to fix (a missing callsign, a bad address).
-pub fn prepare(app: &CatalogApp, config: &AirwavesConfig) -> Result<(), AppError> {
+/// are the person's to fix (a missing callsign, a bad address). Commit the
+/// result once the container is up; dropping it restores the old file.
+pub async fn prepare(app: &CatalogApp, config: &AirwavesConfig) -> Result<StationCfg, AppError> {
     let cfg = render_station_cfg(&app.env, station_position(&app.env, config))
         .map_err(AppError::BadRequest)?;
+    let lock = APPLY.clone().lock_owned().await;
     let dir = crate::xng::apps_dir().join(APP_ID);
     std::fs::create_dir_all(&dir)
         .map_err(|e| AppError::Internal(format!("create {}: {e}", dir.display())))?;
     let path = dir.join(STATION_FILE);
-    let tmp = dir.join(format!("{STATION_FILE}.tmp"));
-    std::fs::write(&tmp, cfg)
-        .map_err(|e| AppError::Internal(format!("write {}: {e}", tmp.display())))?;
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        let _ = std::fs::set_permissions(&tmp, std::fs::Permissions::from_mode(0o600));
-    }
-    std::fs::rename(&tmp, &path)
+    let previous = match std::fs::read(&path) {
+        Ok(b) => Some(b),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
+        Err(e) => return Err(AppError::Internal(format!("read {}: {e}", path.display()))),
+    };
+    write_private(&path, cfg.as_bytes())
         .map_err(|e| AppError::Internal(format!("write {}: {e}", path.display())))?;
     crate::sdr::raise_usbfs_limit();
-    Ok(())
+    Ok(StationCfg {
+        path,
+        previous,
+        done: false,
+        _lock: lock,
+    })
 }
 
 /// The app's environment without its secrets (they live in station.cfg).
@@ -1188,6 +1286,26 @@ fn frame_message(f: &Frame, hostname: &str) -> DecodedMessage {
 
 /// Fold one telemetry archive answer into the followed sondes. Returns the
 /// new frames, oldest first.
+/// Frames newest first by their own time (frames without one last, in the
+/// order received, newest first).
+fn newest_first(mut frames: Vec<Frame>) -> Vec<Frame> {
+    frames.reverse();
+    frames.sort_by(|a, b| {
+        let ta = frame_time(&Value::from(a.time.as_str()));
+        let tb = frame_time(&Value::from(b.time.as_str()));
+        tb.cmp(&ta)
+    });
+    frames
+}
+
+/// Drop the sondes that are not in auto_rx's telemetry archive.
+fn forget_missing(sondes: &mut BTreeMap<String, Sonde>, archive: &Value) {
+    match archive.as_object() {
+        Some(map) => sondes.retain(|id, _| map.contains_key(id)),
+        None => sondes.clear(),
+    }
+}
+
 fn absorb(sondes: &mut BTreeMap<String, Sonde>, archive: &Value, now: DateTime<Utc>) -> Vec<Frame> {
     let mut new_frames = Vec::new();
     let Some(map) = archive.as_object() else {
@@ -1439,6 +1557,23 @@ pub fn same_sonde(a: &Vehicle, b: &Vehicle) -> bool {
         && !match_key(&a.callsign).is_empty()
 }
 
+/// auto_rx's record stays while it is no more than this many seconds older
+/// than xng's copy of the same sonde.
+const MERGE_STALE_S: f64 = 30.0;
+
+/// One sonde heard by auto_rx (`kept`) and by xng: the newer record wins.
+/// auto_rx's is kept unless xng heard the sonde more than
+/// [`MERGE_STALE_S`] later; then xng's record replaces it whole, so auto_rx's
+/// prediction (made from an older position) is not shown with it.
+pub fn merge_xng(kept: &mut Vehicle, xng: Vehicle) {
+    let age = |v: &Vehicle| v.seen.unwrap_or(f64::INFINITY);
+    if age(&xng) + MERGE_STALE_S < age(kept) {
+        *kept = xng;
+        note_heard_by(kept, APP_ID);
+    }
+    note_heard_by(kept, "xng");
+}
+
 /// Notes that `other` (e.g. xng) heard this sonde too.
 pub fn note_heard_by(kept: &mut Vehicle, other: &str) {
     let details = kept.details.get_or_insert_with(Default::default);
@@ -1533,7 +1668,10 @@ async fn poll(
     let frames = {
         let mut st = STATE.lock().unwrap_or_else(|e| e.into_inner());
         if !*following {
-            st.sondes.clear();
+            // Back after a gap (or at start): forget sondes auto_rx no longer
+            // has, but keep the rest with their last frame numbers, so frames
+            // seen before the gap are not counted or shown again.
+            forget_missing(&mut st.sondes, &archive);
         }
         let frames = absorb(&mut st.sondes, &archive, now);
         predict_all(&mut st.sondes, ground, now);
@@ -1544,8 +1682,11 @@ async fn poll(
             st.version = text(&v["current"]);
             st.latest_version = text(&v["latest"]);
         }
-        for f in &frames {
-            st.frames.push_back(f.clone());
+        // One poll gives frames in serial order: keep the list in time order.
+        let mut by_time = frames.clone();
+        by_time.sort_by_key(|f| frame_time(&Value::from(f.time.as_str())));
+        for f in by_time {
+            st.frames.push_back(f);
             while st.frames.len() > FRAMES_CAP {
                 st.frames.pop_front();
             }
@@ -1641,7 +1782,14 @@ async fn refresh_sondehub(client: &reqwest::Client, state: &AppState) {
                 s.sondehub = parse_sondehub_prediction(&body, &serial_of(&s.id));
             }
         }
-        Err(e) => st.sondehub_error = Some(e),
+        Err(e) => {
+            // A prediction is only shown while SondeHub keeps answering:
+            // after a failed refresh the device's own one is used.
+            for s in st.sondes.values_mut() {
+                s.sondehub = None;
+            }
+            st.sondehub_error = Some(e);
+        }
     }
 }
 
@@ -1817,7 +1965,7 @@ pub async fn get_status(State(state): State<AppState>) -> Result<Json<Status>, A
             st.error.clone()
         };
         out.radios = radio_tasks(&st.tasks);
-        out.frames = st.frames.iter().rev().cloned().collect();
+        out.frames = newest_first(st.frames.iter().cloned().collect());
         out.sondehub_checked = st.sondehub_checked.map(|t| t.to_rfc3339());
         out.sondehub_error = st.sondehub_error.clone();
     }
@@ -1988,8 +2136,8 @@ mod tests {
         assert!(cfg.contains("email_enabled = True"));
         assert!(cfg.contains("smtp_authentication = TLS"));
         assert!(
-            cfg.contains("smtp_password = p%%ss"),
-            "configparser interpolation escaped"
+            cfg.contains("smtp_password = p%ss"),
+            "RawConfigParser keeps % as is"
         );
 
         e.insert("AUTORX_ROTATOR".into(), "true".into());
@@ -2155,6 +2303,144 @@ mod tests {
         note_heard_by(&mut k, "xng");
         note_heard_by(&mut k, "xng");
         assert_eq!(k.details.unwrap()["heard_by"], json!(["xng"]));
+    }
+
+    #[test]
+    fn rotator_needs_a_single_sdr() {
+        let mut e = env(&[
+            ("AUTORX_SDR_SERIAL", "00000001"),
+            ("AUTORX_ROTATOR", "true"),
+            ("AUTORX_ROTATOR_HOST", "rotator.local"),
+        ]);
+        assert!(render_station_cfg(&e, None).is_ok());
+        e.insert(SDR_KEYS[1].into(), "00000002".into());
+        let err = render_station_cfg(&e, None).unwrap_err();
+        assert!(err.contains("one SDR"), "{err}");
+    }
+
+    #[test]
+    fn frequencies_compared_as_written() {
+        let e = env(&[
+            ("AUTORX_SDR_SERIAL", "00000001"),
+            ("AUTORX_MIN_FREQ", "400.0001"),
+            ("AUTORX_MAX_FREQ", "400.0004"),
+        ]);
+        assert!(render_station_cfg(&e, None).is_err());
+    }
+
+    #[test]
+    fn unused_values_never_written_raw() {
+        let e = env(&[
+            ("AUTORX_SDR_SERIAL", "00000001"),
+            ("AUTORX_APRS_PASS", "1\n[sdr]"),
+            ("AUTORX_APRS_SERVER", "evil\nx = 1"),
+            ("AUTORX_SMTP_SERVER", "a b\nc"),
+            ("AUTORX_ROTATOR_HOST", "r\nx"),
+        ]);
+        let cfg = render_station_cfg(&e, None).unwrap();
+        assert!(cfg.contains("aprs_pass = 00000\n"));
+        assert!(cfg.contains("aprs_server = radiosondy.info\n"));
+        assert!(cfg.contains("smtp_server = localhost\n"));
+        assert!(cfg.contains("rotator_hostname = 127.0.0.1\n"));
+        assert!(!cfg.contains("evil"));
+    }
+
+    fn frame(id: &str, time: &str) -> Frame {
+        Frame {
+            id: id.into(),
+            serial: id.into(),
+            sonde_type: None,
+            frame: 1,
+            time: time.into(),
+            lat: 0.0,
+            lon: 0.0,
+            alt: 0.0,
+            vel_v: None,
+            vel_h: None,
+            temp: None,
+            humidity: None,
+            pressure: None,
+            batt: None,
+            sats: None,
+            freq: None,
+            snr: None,
+        }
+    }
+
+    #[test]
+    fn status_frames_newest_first() {
+        let got = newest_first(vec![
+            frame("A", "2026-12-14T10:00:05Z"),
+            frame("B", "2026-12-14T10:00:09Z"),
+            frame("C", ""),
+            frame("D", "2026-12-14T10:00:01Z"),
+        ]);
+        let ids: Vec<_> = got.iter().map(|f| f.id.as_str()).collect();
+        assert_eq!(ids, ["B", "A", "D", "C"]);
+    }
+
+    #[test]
+    fn reconnect_keeps_known_sondes() {
+        let now = Utc::now();
+        let t = now.to_rfc3339();
+        let archive = json!({
+            "RS41-S1": {"latest_telem": {"id": "RS41-S1", "frame": 10, "lat": 1.0, "lon": 2.0, "alt": 500.0, "datetime": t}, "path": [[1.0, 2.0, 500.0]]},
+            "DFM-2": {"latest_telem": {"id": "DFM-2", "frame": 3, "lat": 1.0, "lon": 2.0, "alt": 500.0, "datetime": t}, "path": [[1.0, 2.0, 500.0]]},
+        });
+        let mut sondes = BTreeMap::new();
+        assert_eq!(absorb(&mut sondes, &archive, now).len(), 2);
+        // auto_rx goes away and comes back with one sonde fewer.
+        let back = json!({"RS41-S1": archive["RS41-S1"].clone()});
+        forget_missing(&mut sondes, &back);
+        assert_eq!(sondes.len(), 1);
+        assert!(absorb(&mut sondes, &back, now).is_empty(), "frame 10 was seen before the gap");
+    }
+
+    fn sonde_vehicle(source: &str, seen: f64) -> Vehicle {
+        Vehicle {
+            id: "sonde-S1".into(),
+            callsign: "S1".into(),
+            vehicle_type: "sonde".into(),
+            source: source.into(),
+            seen: Some(seen),
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn merge_keeps_the_newer_record() {
+        let mut kept = sonde_vehicle(APP_ID, 5.0);
+        kept.details = Some(serde_json::Map::from_iter([("prediction".to_string(), json!({}))]));
+        merge_xng(&mut kept, sonde_vehicle("xng", 1.0));
+        assert_eq!(kept.source, APP_ID, "auto_rx is current");
+
+        merge_xng(&mut kept, sonde_vehicle("xng", 1.0));
+        let mut stale = sonde_vehicle(APP_ID, 300.0);
+        stale.details = kept.details.clone();
+        merge_xng(&mut stale, sonde_vehicle("xng", 2.0));
+        assert_eq!(stale.source, "xng");
+        let d = stale.details.unwrap();
+        assert!(d.get("prediction").is_none(), "no auto_rx prediction on xng's position");
+        assert_eq!(d["heard_by"], json!([APP_ID, "xng"]));
+    }
+
+    #[test]
+    fn private_write_replaces_the_file() {
+        let dir = std::env::temp_dir().join(format!("autorx-test-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("station.cfg");
+        write_private(&path, b"one").unwrap();
+        write_private(&path, b"two").unwrap();
+        assert_eq!(std::fs::read(&path).unwrap(), b"two");
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mode = std::fs::metadata(&path).unwrap().permissions().mode() & 0o777;
+            assert_eq!(mode, 0o600);
+        }
+        let leftovers = std::fs::read_dir(&dir).unwrap().count();
+        assert_eq!(leftovers, 1, "no temporary files left");
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 }
 

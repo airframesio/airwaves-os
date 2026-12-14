@@ -243,15 +243,21 @@ pub async fn install_app(
     if app.id == crate::xng::APP_ID {
         crate::xng::prepare(&mut app, &config, &devices).await?;
     }
-    if app.id == crate::autorx::APP_ID {
-        crate::autorx::prepare(&app, &config)?;
-    }
+    let station_cfg = if app.id == crate::autorx::APP_ID {
+        Some(crate::autorx::prepare(&app, &config).await?)
+    } else {
+        None
+    };
 
     let installed = state.docker.install_app(&with_position(&app, &config)).await;
     if app.id == crate::xng::APP_ID {
         crate::xng::finish_station(installed.is_ok()).await;
     }
+    // On an error the dropped station.cfg puts the previous one back.
     let container = installed?;
+    if let Some(cfg) = station_cfg {
+        cfg.commit();
+    }
     // Record the install in config.json so the app set survives reboots and the
     // manager can reconcile (re-create) it if its container ever goes missing.
     if let Err(e) = record_installed_app(&state, &app, pinned).await {
@@ -369,15 +375,21 @@ pub async fn reapply_app(
     if app.id == crate::xng::APP_ID {
         crate::xng::prepare(&mut app, &config, &devices).await?;
     }
-    if app.id == crate::autorx::APP_ID {
-        crate::autorx::prepare(&app, &config)?;
-    }
+    let station_cfg = if app.id == crate::autorx::APP_ID {
+        Some(crate::autorx::prepare(&app, &config).await?)
+    } else {
+        None
+    };
 
     let installed = state.docker.install_app(&with_position(&app, &config)).await;
     if app.id == crate::xng::APP_ID {
         crate::xng::finish_station(installed.is_ok()).await;
     }
+    // On an error the dropped station.cfg puts the previous one back.
     let container = installed?;
+    if let Some(cfg) = station_cfg {
+        cfg.commit();
+    }
     if let Err(e) = record_installed_app(state, &app, pinned).await {
         tracing::warn!("Updated {} but failed to record new config: {}", app.id, e);
     }
@@ -409,16 +421,19 @@ pub async fn reapply_app(
 /// Re-create the source apps an install needs restarted (xng, to open its
 /// Beast output). Failures are logged: the app itself is installed, and its
 /// status shows the source as unreachable.
+/// The image tag a re-apply must keep: the user's pinned version, or None
+/// when the app follows the catalog.
+pub async fn pinned_image_tag(state: &AppState, id: &str) -> Option<String> {
+    let config = state.config.read_config().await.ok()?;
+    recorded_app_image(&config, id)
+        .filter(|(_, pinned)| *pinned)
+        .and_then(|(img, _)| crate::handlers::backups::image_tag(&img))
+}
+
 async fn reapply_source_apps(state: &AppState, for_app: &str, ids: Vec<String>) {
     for id in ids {
         tracing::info!("{for_app}: re-applying {id} so it serves the data {for_app} needs");
-        // Keep a version the user pinned; unpinned apps follow the catalog.
-        let tag = match state.config.read_config().await {
-            Ok(config) => recorded_app_image(&config, &id)
-                .filter(|(_, pinned)| *pinned)
-                .and_then(|(img, _)| crate::handlers::backups::image_tag(&img)),
-            Err(_) => None,
-        };
+        let tag = pinned_image_tag(state, &id).await;
         if let Err(e) = Box::pin(reapply_app(state, &id, Default::default(), tag)).await {
             tracing::warn!("{for_app}: re-applying {id} failed: {e}");
         }

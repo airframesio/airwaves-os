@@ -401,6 +401,16 @@ pub async fn put_location(
             )));
         }
     }
+    if apps_affected(&before, &next) {
+        // auto_rx's station.cfg must still be valid with the new location
+        // (SondeHub and APRS uploads need one): say so now rather than save
+        // a location its re-apply would then refuse.
+        if position_apps(&config).iter().any(|id| id == crate::autorx::APP_ID) {
+            let env = crate::handlers::apps::recorded_app_env(&config, crate::autorx::APP_ID);
+            crate::autorx::render_station_cfg(&env, crate::autorx::station_position(&env, &config))
+                .map_err(|e| AppError::BadRequest(format!("radiosonde_auto_rx: {e}")))?;
+        }
+    }
     let config = config.save().await?;
 
     let restart: Vec<String> = if apps_affected(&before, &next) {
@@ -413,8 +423,10 @@ pub async fn put_location(
         let ids = restart.clone();
         tokio::spawn(async move {
             for id in ids {
+                // Keep a version the user pinned.
+                let tag = crate::handlers::apps::pinned_image_tag(&st, &id).await;
                 if let Err(e) =
-                    crate::handlers::apps::reapply_app(&st, &id, HashMap::new(), None).await
+                    crate::handlers::apps::reapply_app(&st, &id, HashMap::new(), tag).await
                 {
                     tracing::warn!("Location changed, but re-creating {id} failed: {e}");
                 }
