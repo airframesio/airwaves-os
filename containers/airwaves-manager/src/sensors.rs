@@ -2,7 +2,7 @@
 //!
 //! `GET /api/v1/hardware/sensors` reads, in this order:
 //! 1. lm-sensors on the host (`sensors -j` through nsenter; images from
-//!    1.0.72 ship it, with drivers probed at first boot by
+//!    1.0.73 ship it, with drivers probed at first boot by
 //!    `airwaves-sensors-setup`),
 //! 2. lm-sensors in this container (same JSON, the container's chip
 //!    configs; it sees the host's sysfs because it is privileged),
@@ -16,7 +16,7 @@
 //!
 //! `POST /api/v1/hardware/sensors/detect` runs `airwaves-sensors-setup
 //! --force` on the host (x86 only probes; ARM boards get their sensors from
-//! the device tree). Images older than 1.0.72 don't have the script; there it
+//! the device tree). Images older than 1.0.73 don't have the script; there it
 //! loads the CPU and drive temperature drivers.
 
 use axum::extract::State;
@@ -191,7 +191,7 @@ pub struct Hottest {
 pub struct SensorsReport {
     /// `lm-sensors` (host), `lm-sensors-container`, `sysfs` or `none`.
     pub source: String,
-    /// lm-sensors is installed on the host (images from 1.0.72).
+    /// lm-sensors is installed on the host (images from 1.0.73).
     pub host_lm_sensors: bool,
     pub arch: String,
     pub chips: Vec<Chip>,

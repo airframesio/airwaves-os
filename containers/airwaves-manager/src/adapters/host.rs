@@ -154,7 +154,7 @@ impl HostAdapter {
         self.run(full).await
     }
 
-    /// `sensors -j` on the host (lm-sensors, images from 1.0.72). Returns
+    /// `sensors -j` on the host (lm-sensors, images from 1.0.73). Returns
     /// stdout even when `sensors` exits 1 (one chip failed, the rest read).
     /// None when it isn't installed or prints nothing.
     pub async fn sensors_json(&self) -> Option<String> {
@@ -183,7 +183,7 @@ impl HostAdapter {
             .is_some_and(|s| !s.trim().is_empty())
     }
 
-    /// Loads sensor drivers on the host. Images from 1.0.72 have
+    /// Loads sensor drivers on the host. Images from 1.0.73 have
     /// `airwaves-sensors-setup` (probes x86 with sensors-detect, writes
     /// /etc/modules-load.d/airwaves-sensors.conf). Older images get the CPU
     /// and SATA drive temperature drivers loaded and kept for next boot.

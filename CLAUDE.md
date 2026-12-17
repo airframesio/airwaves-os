@@ -94,7 +94,7 @@ radios in use come back "unavailable".
 `GET /hardware/sdr/signal-checks` lists the latest results.
 
 Hardware sensors (`src/sensors.rs`, `GET /api/v1/hardware/sensors`): lm-sensors
-on the host (`sensors -j` via nsenter; images 1.0.72+), else the manager image's
+on the host (`sensors -j` via nsenter; images 1.0.73+), else the manager image's
 own lm-sensors, else `/sys/class/hwmon`, plus `/sys/class/thermal` zones no chip
 covers and the Pi firmware's `get_throttled` flags. Each reading gets `ok`/`warn`/
 `crit` from the chip's sane limits, else defaults (80/90 °C, drives 60/70; Pi
