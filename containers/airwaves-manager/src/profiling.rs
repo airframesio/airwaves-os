@@ -354,7 +354,11 @@ impl SensorWindow {
         if self.samples == 0 {
             return Value::Null;
         }
-        let pct = |n: u32| (n as f64 / self.samples as f64 * 1000.0).round() / 10.0;
+        // One decimal, but a share above zero never rounds down to 0.
+        let pct = |n: u32| match n {
+            0 => 0.0,
+            _ => ((n as f64 / self.samples as f64 * 1000.0).round() / 10.0).max(0.1),
+        };
         let hottest: BTreeMap<&String, Value> =
             self.hottest.iter().map(|(k, s)| (k, stat_json(s))).collect();
         json!({
