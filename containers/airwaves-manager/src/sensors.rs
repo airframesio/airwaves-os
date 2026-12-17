@@ -514,12 +514,9 @@ pub fn read_hwmon(sys: &Path) -> Vec<Chip> {
                 raw.attrs.insert(attr.to_string(), scaled);
             }
         }
-        // A disconnected probe reads `fault` 1: drop the value.
+        // A disconnected probe reads `fault` 1: `reading_from` drops the
+        // whole channel (its alarms too), as for `sensors -j`.
         for raw in groups.values_mut() {
-            if raw.attrs.get("fault").copied().unwrap_or(0.0) != 0.0 {
-                raw.attrs.remove("input");
-            }
-            raw.attrs.remove("fault");
             raw.attrs.remove("enable");
             raw.attrs.remove("type");
         }
@@ -660,8 +657,10 @@ pub fn summarize(chips: &[Chip], throttling: Option<&Throttling>) -> Summary {
         .map(|(c, r, v)| Hottest { chip: c.title.clone(), label: r.label.clone(), value: v });
     let mut warnings = all().filter(|(_, r)| r.status == Status::Warn).count();
     let mut critical = all().filter(|(_, r)| r.status == Status::Crit).count();
+    // On a Pi, under-voltage already shows as `rpi_volt`'s lcrit alarm.
+    let low_voltage_reading = all().any(|(_, r)| r.kind == Kind::Voltage && r.alarms.iter().any(|a| a == "lcrit_alarm"));
     if let Some(t) = throttling {
-        if t.under_voltage_now || t.throttled_now {
+        if (t.under_voltage_now && !low_voltage_reading) || t.throttled_now {
             critical += 1;
         } else if t.frequency_capped_now || t.soft_temperature_limit_now || t.under_voltage_since_boot || t.throttled_since_boot {
             warnings += 1;
@@ -761,9 +760,14 @@ pub async fn get_sensors(State(state): State<AppState>) -> Result<Json<SensorsRe
 pub async fn read(state: &AppState) -> Result<SensorsReport, AppError> {
     let _guard = COLLECT.lock().await;
     let host_out = state.host.sensors_json().await;
-    let host_lm = host_out.is_some() || state.host.has_command("sensors").await;
+    // A host `sensors` that timed out means a wedged bus: the container's
+    // copy would hang on it too, so go straight to sysfs (time-limited below).
+    let timed_out = matches!(host_out, Err(crate::adapters::host::TimedOut));
+    let host_out = host_out.ok().flatten();
+    let host_lm = host_out.is_some() || timed_out || state.host.has_command("sensors").await;
     let lm = match host_out.as_deref().and_then(sensors_json) {
         Some(v) => Some(("lm-sensors", v)),
+        None if timed_out => None,
         None => container_sensors().await.map(|v| ("lm-sensors-container", v)),
     };
     let throttled = read_trim(Path::new("/sys/devices/platform/soc/soc:firmware/get_throttled"))
@@ -771,9 +775,15 @@ pub async fn read(state: &AppState) -> Result<SensorsReport, AppError> {
             let root = std::env::var("HOST_ROOT").unwrap_or_default();
             read_trim(Path::new(&format!("{root}/sys/devices/platform/soc/soc:firmware/get_throttled")))
         });
-    let report = tokio::task::spawn_blocking(move || build(lm, Path::new("/sys"), throttled.as_deref(), host_lm))
-        .await
-        .map_err(|e| AppError::Internal(format!("sensors: {e}")))?;
+    // sysfs reads can block on a wedged bus too: give up after 10 s so the
+    // lock is released (the blocked read finishes, or not, on its own thread).
+    let report = tokio::time::timeout(
+        std::time::Duration::from_secs(10),
+        tokio::task::spawn_blocking(move || build(lm, Path::new("/sys"), throttled.as_deref(), host_lm)),
+    )
+    .await
+    .map_err(|_| AppError::Internal("sensors: reading the sensors timed out".into()))?
+    .map_err(|e| AppError::Internal(format!("sensors: {e}")))?;
     Ok(report)
 }
 

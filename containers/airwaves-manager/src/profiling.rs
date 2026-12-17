@@ -276,12 +276,12 @@ impl SensorPoint {
                     Status::Warn => p.warn = true,
                     Status::Ok => {}
                 }
-                let Some(v) = reading.value else {
-                    if reading.kind == Kind::Voltage && reading.status == Status::Crit {
-                        p.under_voltage = true;
-                    }
-                    continue;
-                };
+                // Only a low-critical alarm is under-voltage; crit/emergency
+                // alarms on a voltage are over-voltage.
+                if reading.kind == Kind::Voltage && reading.alarms.iter().any(|a| a == "lcrit_alarm") {
+                    p.under_voltage = true;
+                }
+                let Some(v) = reading.value else { continue };
                 match reading.kind {
                     Kind::Temperature => {
                         let e = p.hottest.entry(cat.clone()).or_insert(v as f32);
@@ -290,7 +290,6 @@ impl SensorPoint {
                     Kind::Fan if v > 0.0 => {
                         p.slowest_fan_rpm = Some(p.slowest_fan_rpm.map_or(v as f32, |m| m.min(v as f32)));
                     }
-                    Kind::Voltage if reading.status == Status::Crit => p.under_voltage = true,
                     _ => {}
                 }
             }

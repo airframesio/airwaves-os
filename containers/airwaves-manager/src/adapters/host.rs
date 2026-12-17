@@ -1,5 +1,9 @@
 use std::process::Command;
 
+/// `sensors` ran past its time limit (a wedged I2C or SMBus).
+#[derive(Debug)]
+pub struct TimedOut;
+
 use crate::error::AppError;
 use crate::ports::HostPort;
 
@@ -157,7 +161,7 @@ impl HostAdapter {
     /// `sensors -j` on the host (lm-sensors, images from 1.0.73). Returns
     /// stdout even when `sensors` exits 1 (one chip failed, the rest read).
     /// None when it isn't installed or prints nothing.
-    pub async fn sensors_json(&self) -> Option<String> {
+    pub async fn sensors_json(&self) -> Result<Option<String>, TimedOut> {
         let mut cmd = if self.via_nsenter {
             let mut c = tokio::process::Command::new("nsenter");
             c.args(["-t", "1", "-m", "-u", "-i", "-n", "-p", "--", "sensors", "-j"]);
@@ -170,9 +174,12 @@ impl HostAdapter {
         // A hung `sensors` (a wedged I2C bus) is killed when the timeout
         // drops the future, so polling can't pile processes up.
         cmd.kill_on_drop(true).stdin(std::process::Stdio::null());
-        let out = tokio::time::timeout(std::time::Duration::from_secs(8), cmd.output()).await.ok()?.ok()?;
+        let Ok(out) = tokio::time::timeout(std::time::Duration::from_secs(8), cmd.output()).await else {
+            return Err(TimedOut);
+        };
+        let Ok(out) = out else { return Ok(None) };
         let text = String::from_utf8_lossy(&out.stdout).trim().to_string();
-        (!text.is_empty()).then_some(text)
+        Ok((!text.is_empty()).then_some(text))
     }
 
     /// Whether a command exists on the host (`command -v`). Only fixed names
