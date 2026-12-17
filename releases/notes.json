@@ -3,6 +3,18 @@
   "_comment": "Plain-language notes for each Airwaves OS release, shown on the control panel's Updates page. Add an entry before pinning a release (scripts/pin-manifest.py checks). Areas: manager (System manager), control (Control panel), catalog (App catalog: app versions), system (host OS files and scripts).",
   "releases": [
     {
+      "version": "1.0.75",
+      "released": "2026-12-17",
+      "title": "Cleaner xng logs",
+      "summary": "xng 0.42.2 keeps its log lines clean on radios that run through SoapySDR.",
+      "changes": [
+        {
+          "area": "catalog",
+          "text": "xng 0.42.2: on radios that run through SoapySDR, overflows no longer put a stray O at the start of xng's log lines. Overflows are still counted per radio on the Diagnostics page."
+        }
+      ]
+    },
+    {
       "version": "1.0.74",
       "released": "2026-12-17",
       "title": "Clearer app versions and logs",
