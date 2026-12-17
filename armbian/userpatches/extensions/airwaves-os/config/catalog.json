@@ -601,6 +601,15 @@
         "description": "Optional ADS-B feed destination using Ultrafeeder output."
       },
       {
+        "id": "planetrack-ultrafeeder",
+        "name": "PlaneTrack ADS-B",
+        "feed_type": "integrated_option",
+        "protocol": "tcp",
+        "host": "feed.planetrack.ai",
+        "port": 30004,
+        "description": "Optional ADS-B feed destination using Ultrafeeder output."
+      },
+      {
         "id": "custom-adsb-ultrafeeder",
         "name": "Custom ADS-B Beast Output",
         "feed_type": "raw_stream",
@@ -778,6 +787,15 @@
         "feed_type": "integrated_option",
         "protocol": "tcp",
         "host": "feed.theairtraffic.com",
+        "port": 30004,
+        "description": "Optional ADS-B feed destination from readsb Beast output."
+      },
+      {
+        "id": "planetrack-readsb",
+        "name": "PlaneTrack ADS-B",
+        "feed_type": "integrated_option",
+        "protocol": "tcp",
+        "host": "feed.planetrack.ai",
         "port": 30004,
         "description": "Optional ADS-B feed destination from readsb Beast output."
       },
