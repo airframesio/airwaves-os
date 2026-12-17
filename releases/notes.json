@@ -3,6 +3,18 @@
   "_comment": "Plain-language notes for each Airwaves OS release, shown on the control panel's Updates page. Add an entry before pinning a release (scripts/pin-manifest.py checks). Areas: manager (System manager), control (Control panel), catalog (App catalog: app versions), system (host OS files and scripts).",
   "releases": [
     {
+      "version": "1.0.72",
+      "released": "2026-12-17",
+      "title": "Replay airband calls",
+      "summary": "xng 0.42.1 lets you replay recent airband calls on its airband page.",
+      "changes": [
+        {
+          "area": "catalog",
+          "text": "xng 0.42.1: on xng's airband page, the play button next to a recent transmission now plays that call (with stop and a WAV download) instead of switching to live."
+        }
+      ]
+    },
+    {
       "version": "1.0.71",
       "released": "2026-12-14",
       "title": "Iridium on the map",
