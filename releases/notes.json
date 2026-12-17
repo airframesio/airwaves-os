@@ -4,7 +4,7 @@
   "releases": [
     {
       "version": "1.0.72",
-      "released": "",
+      "released": "2026-12-17",
       "title": "Replay airband calls",
       "summary": "xng 0.42.1 lets you replay recent airband calls on its airband page.",
       "changes": [
