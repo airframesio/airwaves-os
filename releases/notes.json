@@ -14,7 +14,7 @@
         },
         {
           "area": "manager",
-          "text": "The manager reads the sensors with lm-sensors, or straight from the kernel when lm-sensors is missing, and flags anything past its limits, Raspberry Pi under-voltage and throttling included. Intel N100 boxes now show a CPU temperature on the Dashboard."
+          "text": "The manager reads the sensors with lm-sensors, or straight from the kernel when lm-sensors is missing, and flags anything past its limits, Raspberry Pi under-voltage and throttling included. Intel N100 boxes now show a CPU temperature on the Dashboard. Hardware profiling, when turned on, now also reports the hottest CPU, drive and board temperatures, the slowest fan and how often anything ran past its limits."
         },
         {
           "area": "system",

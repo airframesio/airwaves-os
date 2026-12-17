@@ -22,6 +22,17 @@ One JSON summary per report interval (schema 1):
   over the interval, and the last disk use.
 - `throttling`: Raspberry Pi firmware flags since boot (under-voltage,
   frequency capped, throttled, soft temperature limit), where available.
+- `sensors` (managers from 1.0.73; null when the device reports none): the
+  hardware sensors (`/api/v1/hardware/sensors`) over the interval.
+  `temperature_c` is the hottest reading per kind of part (`cpu`, `gpu`,
+  `storage`, `board`, `power`, `network`, `other`) as `{avg, p95, max}`;
+  `slowest_fan_rpm` the slowest spinning fan as `{avg, p95, max}` and
+  `slowest_fan_rpm_min` its lowest value; `warn_percent`, `crit_percent` and
+  `under_voltage_percent` the share of sensor samples with a reading past its
+  warning or critical limit or in under-voltage; `chips` the sensor driver
+  names (`coretemp`, `nvme`, `cpu_thermal`, `it8613`), never chip addresses
+  or serials; `source` (`lm-sensors`, `lm-sensors-container`, `sysfs`) and
+  `samples`.
 - `sdrs`: type, model name, USB vendor:product id and the catalog app it is
   assigned to.
 - `apps`: for each catalog app and the manager and gateway: version (image

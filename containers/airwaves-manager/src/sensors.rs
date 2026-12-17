@@ -754,6 +754,11 @@ async fn container_sensors() -> Option<Value> {
 static COLLECT: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
 pub async fn get_sensors(State(state): State<AppState>) -> Result<Json<SensorsReport>, AppError> {
+    Ok(Json(read(&state).await?))
+}
+
+/// Reads every sensor now (the Sensors page and hardware profiling).
+pub async fn read(state: &AppState) -> Result<SensorsReport, AppError> {
     let _guard = COLLECT.lock().await;
     let host_out = state.host.sensors_json().await;
     let host_lm = host_out.is_some() || state.host.has_command("sensors").await;
@@ -769,12 +774,12 @@ pub async fn get_sensors(State(state): State<AppState>) -> Result<Json<SensorsRe
     let report = tokio::task::spawn_blocking(move || build(lm, Path::new("/sys"), throttled.as_deref(), host_lm))
         .await
         .map_err(|e| AppError::Internal(format!("sensors: {e}")))?;
-    Ok(Json(report))
+    Ok(report)
 }
 
 pub async fn detect(State(state): State<AppState>) -> Result<Json<Value>, AppError> {
     let result = state.host.sensors_setup().await?;
-    let report = get_sensors(State(state)).await?.0;
+    let report = read(&state).await?;
     Ok(Json(serde_json::json!({
         "status": "ok",
         "method": result.method,

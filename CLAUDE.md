@@ -103,7 +103,9 @@ covers and the Pi firmware's `get_throttled` flags. Each reading gets `ok`/`warn
 drivetemp and `sensors-detect --auto` drivers into
 `/etc/modules-load.d/airwaves-sensors.conf`; ARM uses the device tree);
 `POST /hardware/sensors/detect` runs it again (older images: modprobe only).
-The control app's Sensors page shows them.
+The control app's Sensors page shows them. Hardware profiling
+(`src/profiling.rs`, `SensorPoint`) samples them too and reports a `sensors`
+summary (hottest per category, slowest fan, warn/crit share, driver names).
 
 Local military view (`src/military.rs`, `GET /api/v1/military`,
 `PUT /api/v1/military/watchlist`): a 10 s sampler over the map's vehicles
