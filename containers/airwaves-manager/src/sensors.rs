@@ -25,6 +25,7 @@ use serde::Serialize;
 use serde_json::Value;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use crate::error::AppError;
 use crate::AppState;
@@ -208,24 +209,66 @@ fn chip_title(name: &str) -> (&'static str, Category) {
     let n = name.to_ascii_lowercase();
     let starts = |p: &str| n.starts_with(p);
     match () {
-        _ if n == "coretemp" || n == "k10temp" || n == "zenpower" || n == "cpu_thermal"
-            || starts("cpu") || n == "soc_thermal" || starts("bigcore") || starts("littlecore")
-            || n == "x86_pkg_temp" || n == "center_thermal" => ("CPU", Category::Cpu),
-        _ if starts("gpu") || n == "amdgpu" || n == "nouveau" || n == "radeon" || n == "i915"
-            || n == "xe" => ("GPU", Category::Gpu),
+        _ if n == "coretemp"
+            || n == "k10temp"
+            || n == "zenpower"
+            || n == "cpu_thermal"
+            || starts("cpu")
+            || n == "soc_thermal"
+            || starts("bigcore")
+            || starts("littlecore")
+            || n == "x86_pkg_temp"
+            || n == "center_thermal" =>
+        {
+            ("CPU", Category::Cpu)
+        }
+        _ if starts("gpu")
+            || n == "amdgpu"
+            || n == "nouveau"
+            || n == "radeon"
+            || n == "i915"
+            || n == "xe" =>
+        {
+            ("GPU", Category::Gpu)
+        }
         _ if n == "nvme" => ("NVMe drive", Category::Storage),
         _ if n == "drivetemp" => ("Drive", Category::Storage),
         _ if n == "rpi_volt" => ("Power supply", Category::Power),
         _ if starts("rp1_adc") => ("RP1 I/O chip", Category::Board),
         _ if n == "acpitz" || n == "acpi" => ("ACPI thermal zone", Category::Board),
         _ if starts("pch_") => ("Chipset", Category::Board),
-        _ if starts("nct") || starts("it8") || starts("f71") || starts("w83") || starts("asus")
-            || n == "dell_smm" || n == "thinkpad" || starts("gigabyte") => ("Motherboard", Category::Board),
-        _ if starts("iwlwifi") || starts("mt79") || starts("ath") || starts("r8169")
-            || starts("rtl") || starts("igc") || starts("phy") || n.contains("wifi") => ("Network", Category::Network),
+        _ if starts("nct")
+            || starts("it8")
+            || starts("f71")
+            || starts("w83")
+            || starts("asus")
+            || n == "dell_smm"
+            || n == "thinkpad"
+            || starts("gigabyte") =>
+        {
+            ("Motherboard", Category::Board)
+        }
+        _ if starts("iwlwifi")
+            || starts("mt79")
+            || starts("ath")
+            || starts("r8169")
+            || starts("rtl")
+            || starts("igc")
+            || starts("phy")
+            || n.contains("wifi") =>
+        {
+            ("Network", Category::Network)
+        }
         _ if n.contains("fan") => ("Fan", Category::Board),
-        _ if starts("bat") || n.contains("battery") || starts("ina") || n.contains("pmic")
-            || starts("ucsi") || n == "ac" => ("Power", Category::Power),
+        _ if starts("bat")
+            || n.contains("battery")
+            || starts("ina")
+            || n.contains("pmic")
+            || starts("ucsi")
+            || n == "ac" =>
+        {
+            ("Power", Category::Power)
+        }
         _ if starts("ddr") || starts("jc42") || starts("spd5118") => ("Memory", Category::Board),
         _ if n.contains("ddr") || n.contains("npu") || n.contains("ve") => ("SoC", Category::Cpu),
         _ => ("Sensor", Category::Other),
@@ -274,7 +317,11 @@ fn reading_from(kind: Kind, label: String, raw: &Raw, category: Category) -> Opt
         .filter(|(k, v)| (k.as_str() == "alarm" || k.ends_with("_alarm")) && **v != 0.0)
         .map(|(k, _)| k.clone())
         .collect();
-    if value.is_none() && alarms.is_empty() && !a.contains_key("lcrit_alarm") && !a.contains_key("alarm") {
+    if value.is_none()
+        && alarms.is_empty()
+        && !a.contains_key("lcrit_alarm")
+        && !a.contains_key("alarm")
+    {
         return None;
     }
     let (min, max, crit) = (
@@ -303,7 +350,10 @@ fn reading_from(kind: Kind, label: String, raw: &Raw, category: Category) -> Opt
 
 /// Sets warn_at/crit_at/note and returns the status.
 fn judge(r: &mut Reading, category: Category) -> Status {
-    let crit_alarm = r.alarms.iter().any(|a| a == "crit_alarm" || a == "lcrit_alarm" || a == "emergency_alarm");
+    let crit_alarm = r
+        .alarms
+        .iter()
+        .any(|a| a == "crit_alarm" || a == "lcrit_alarm" || a == "emergency_alarm");
     match r.kind {
         Kind::Temperature => {
             let crit = r.crit.filter(|v| sane_temp_limit(*v));
@@ -364,7 +414,11 @@ fn judge(r: &mut Reading, category: Category) -> Status {
         Kind::Fan => {
             if let (Some(v), Some(lo)) = (r.value, r.min) {
                 if lo > 0.0 && v < lo {
-                    r.note = Some(if v == 0.0 { "Fan stopped".into() } else { "Fan below its minimum speed".into() });
+                    r.note = Some(if v == 0.0 {
+                        "Fan stopped".into()
+                    } else {
+                        "Fan below its minimum speed".into()
+                    });
                     return Status::Warn;
                 }
             }
@@ -400,14 +454,26 @@ fn default_label(kind: Kind, index: &str, title: &str) -> String {
     }
 }
 
-fn make_chip(id: String, name: String, adapter: Option<String>, groups: BTreeMap<(String, u32), Raw>) -> Option<Chip> {
+fn make_chip(
+    id: String,
+    name: String,
+    adapter: Option<String>,
+    groups: BTreeMap<(String, u32), Raw>,
+) -> Option<Chip> {
     let (title, category) = chip_title(&name);
-    let title = if category == Category::Other { humanize(&name) } else { title.to_string() };
+    let title = if category == Category::Other {
+        humanize(&name)
+    } else {
+        title.to_string()
+    };
     let mut readings: Vec<(Kind, u32, Reading)> = groups
         .into_iter()
         .filter_map(|((prefix, idx), raw)| {
             let kind = Kind::from_prefix(&prefix)?;
-            let label = raw.label.clone().unwrap_or_else(|| default_label(kind, &idx.to_string(), &title));
+            let label = raw
+                .label
+                .clone()
+                .unwrap_or_else(|| default_label(kind, &idx.to_string(), &title));
             reading_from(kind, label, &raw, category).map(|r| (kind, idx, r))
         })
         .collect();
@@ -425,8 +491,20 @@ fn make_chip(id: String, name: String, adapter: Option<String>, groups: BTreeMap
             r.label = "Supply voltage".into();
         }
     }
-    let status = readings.iter().map(|r| r.status).max().unwrap_or(Status::Ok);
-    Some(Chip { id, name, title, category, adapter, readings, status })
+    let status = readings
+        .iter()
+        .map(|r| r.status)
+        .max()
+        .unwrap_or(Status::Ok);
+    Some(Chip {
+        id,
+        name,
+        title,
+        category,
+        adapter,
+        readings,
+        status,
+    })
 }
 
 /// Raspberry Pi (and most ARM boards' `cpu_thermal`): the critical trip is
@@ -447,20 +525,33 @@ fn pi_cpu_limits(readings: &mut [Reading], category: Category) {
 /// `{"coretemp-isa-0000": {"Adapter": "ISA adapter", "Package id 0":
 /// {"temp1_input": 45.0, "temp1_crit": 100.0}}}`
 pub fn parse_lm_sensors(json: &Value) -> Vec<Chip> {
-    let Some(obj) = json.as_object() else { return vec![] };
+    let Some(obj) = json.as_object() else {
+        return vec![];
+    };
     let mut chips = vec![];
     for (id, body) in obj {
-        let Some(body) = body.as_object() else { continue };
+        let Some(body) = body.as_object() else {
+            continue;
+        };
         // Chip id is `<name>-<bus>-<addr>`; names may contain '-' rarely.
         let name = id.rsplitn(3, '-').last().unwrap_or(id).to_string();
-        let adapter = body.get("Adapter").and_then(Value::as_str).map(str::to_string);
+        let adapter = body
+            .get("Adapter")
+            .and_then(Value::as_str)
+            .map(str::to_string);
         let mut groups: BTreeMap<(String, u32), Raw> = BTreeMap::new();
         for (label, feature) in body {
-            let Some(feature) = feature.as_object() else { continue };
+            let Some(feature) = feature.as_object() else {
+                continue;
+            };
             for (sub, v) in feature {
-                let Some((prefix, idx, attr)) = split_attr(sub) else { continue };
+                let Some((prefix, idx, attr)) = split_attr(sub) else {
+                    continue;
+                };
                 let Some(v) = v.as_f64() else { continue };
-                let Ok(idx) = idx.parse::<u32>() else { continue };
+                let Ok(idx) = idx.parse::<u32>() else {
+                    continue;
+                };
                 let raw = groups.entry((prefix.to_string(), idx)).or_default();
                 raw.label.get_or_insert_with(|| label.clone());
                 raw.attrs.insert(attr.to_string(), v);
@@ -477,36 +568,68 @@ pub fn parse_lm_sensors(json: &Value) -> Vec<Chip> {
 // sysfs
 
 fn read_trim(p: &Path) -> Option<String> {
-    std::fs::read_to_string(p).ok().map(|s| s.trim().to_string()).filter(|s| !s.is_empty())
+    std::fs::read_to_string(p)
+        .ok()
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
 }
 
 /// Reads every chip under `<sys>/class/hwmon`.
 pub fn read_hwmon(sys: &Path) -> Vec<Chip> {
-    let Ok(dir) = std::fs::read_dir(sys.join("class/hwmon")) else { return vec![] };
+    let Ok(dir) = std::fs::read_dir(sys.join("class/hwmon")) else {
+        return vec![];
+    };
     let mut entries: Vec<PathBuf> = dir.flatten().map(|e| e.path()).collect();
     entries.sort_by_key(|p| {
-        let n = p.file_name().and_then(|n| n.to_str()).unwrap_or("").trim_start_matches("hwmon").to_string();
+        let n = p
+            .file_name()
+            .and_then(|n| n.to_str())
+            .unwrap_or("")
+            .trim_start_matches("hwmon")
+            .to_string();
         n.parse::<u32>().unwrap_or(u32::MAX)
     });
     let mut chips = vec![];
     for path in entries {
-        let id = path.file_name().and_then(|n| n.to_str()).unwrap_or("hwmon").to_string();
+        let id = path
+            .file_name()
+            .and_then(|n| n.to_str())
+            .unwrap_or("hwmon")
+            .to_string();
         // Old drivers keep the attributes on the device, not the hwmon node.
-        let base = if path.join("name").exists() { path.clone() } else { path.join("device") };
+        let base = if path.join("name").exists() {
+            path.clone()
+        } else {
+            path.join("device")
+        };
         let name = read_trim(&base.join("name")).unwrap_or_else(|| id.clone());
-        let Ok(files) = std::fs::read_dir(&base) else { continue };
+        let Ok(files) = std::fs::read_dir(&base) else {
+            continue;
+        };
         let mut groups: BTreeMap<(String, u32), Raw> = BTreeMap::new();
         for f in files.flatten() {
             let fname = f.file_name().to_string_lossy().to_string();
-            let Some((prefix, idx, attr)) = split_attr(&fname) else { continue };
-            let Some(kind) = Kind::from_prefix(prefix) else { continue };
-            let Ok(idx) = idx.parse::<u32>() else { continue };
-            let Some(text) = read_trim(&f.path()) else { continue };
+            let Some((prefix, idx, attr)) = split_attr(&fname) else {
+                continue;
+            };
+            let Some(kind) = Kind::from_prefix(prefix) else {
+                continue;
+            };
+            let Ok(idx) = idx.parse::<u32>() else {
+                continue;
+            };
+            let Some(text) = read_trim(&f.path()) else {
+                continue;
+            };
             let raw = groups.entry((prefix.to_string(), idx)).or_default();
             if attr == "label" {
                 raw.label = Some(text);
             } else if let Ok(n) = text.parse::<f64>() {
-                let scaled = if attr.ends_with("alarm") || attr == "enable" || attr == "type" || attr == "fault" {
+                let scaled = if attr.ends_with("alarm")
+                    || attr == "enable"
+                    || attr == "type"
+                    || attr == "fault"
+                {
                     n
                 } else {
                     n / kind.sysfs_scale()
@@ -537,22 +660,37 @@ struct Zone {
 }
 
 fn read_zones(sys: &Path) -> Vec<Zone> {
-    let Ok(dir) = std::fs::read_dir(sys.join("class/thermal")) else { return vec![] };
+    let Ok(dir) = std::fs::read_dir(sys.join("class/thermal")) else {
+        return vec![];
+    };
     let mut zones = vec![];
     let mut paths: Vec<PathBuf> = dir
         .flatten()
         .map(|e| e.path())
-        .filter(|p| p.file_name().and_then(|n| n.to_str()).is_some_and(|n| n.starts_with("thermal_zone")))
+        .filter(|p| {
+            p.file_name()
+                .and_then(|n| n.to_str())
+                .is_some_and(|n| n.starts_with("thermal_zone"))
+        })
         .collect();
     paths.sort();
     for p in paths {
-        let Some(kind) = read_trim(&p.join("type")) else { continue };
-        let Some(temp) = read_trim(&p.join("temp")).and_then(|t| t.parse::<f64>().ok()) else { continue };
+        let Some(kind) = read_trim(&p.join("type")) else {
+            continue;
+        };
+        let Some(temp) = read_trim(&p.join("temp")).and_then(|t| t.parse::<f64>().ok()) else {
+            continue;
+        };
         let (mut hot, mut crit) = (None, None);
         for i in 0..16 {
-            let Some(t) = read_trim(&p.join(format!("trip_point_{i}_type"))) else { break };
-            let v = read_trim(&p.join(format!("trip_point_{i}_temp"))).and_then(|t| t.parse::<f64>().ok());
-            let Some(v) = v.map(|v| v / 1000.0).filter(|v| sane_temp_limit(*v)) else { continue };
+            let Some(t) = read_trim(&p.join(format!("trip_point_{i}_type"))) else {
+                break;
+            };
+            let v = read_trim(&p.join(format!("trip_point_{i}_temp")))
+                .and_then(|t| t.parse::<f64>().ok());
+            let Some(v) = v.map(|v| v / 1000.0).filter(|v| sane_temp_limit(*v)) else {
+                continue;
+            };
             match t.as_str() {
                 "critical" => crit = Some(crit.map_or(v, |c: f64| c.min(v))),
                 "hot" => hot = Some(hot.map_or(v, |h: f64| h.min(v))),
@@ -561,7 +699,11 @@ fn read_zones(sys: &Path) -> Vec<Zone> {
             }
         }
         zones.push(Zone {
-            id: p.file_name().and_then(|n| n.to_str()).unwrap_or("thermal").to_string(),
+            id: p
+                .file_name()
+                .and_then(|n| n.to_str())
+                .unwrap_or("thermal")
+                .to_string(),
             kind,
             temp: temp / 1000.0,
             hot,
@@ -584,8 +726,15 @@ fn merge_zones(chips: &mut Vec<Chip>, zones: Vec<Zone>) {
         if z.kind == "x86_pkg_temp" && has_cpu {
             continue;
         }
-        if let Some(chip) = chips[..hw_chips].iter_mut().find(|c| norm(&c.name) == norm(&z.kind)) {
-            for r in chip.readings.iter_mut().filter(|r| r.kind == Kind::Temperature) {
+        if let Some(chip) = chips[..hw_chips]
+            .iter_mut()
+            .find(|c| norm(&c.name) == norm(&z.kind))
+        {
+            for r in chip
+                .readings
+                .iter_mut()
+                .filter(|r| r.kind == Kind::Temperature)
+            {
                 if r.crit.is_none() && r.max.is_none() && (z.crit.is_some() || z.hot.is_some()) {
                     r.crit = z.crit;
                     r.max = z.hot;
@@ -596,11 +745,19 @@ fn merge_zones(chips: &mut Vec<Chip>, zones: Vec<Zone>) {
             if chip.name == "cpu_thermal" {
                 pi_cpu_limits(&mut chip.readings, chip.category);
             }
-            chip.status = chip.readings.iter().map(|r| r.status).max().unwrap_or(Status::Ok);
+            chip.status = chip
+                .readings
+                .iter()
+                .map(|r| r.status)
+                .max()
+                .unwrap_or(Status::Ok);
             continue;
         }
         let mut groups = BTreeMap::new();
-        let mut raw = Raw { label: None, attrs: BTreeMap::new() };
+        let mut raw = Raw {
+            label: None,
+            attrs: BTreeMap::new(),
+        };
         raw.attrs.insert("input".into(), z.temp);
         if let Some(c) = z.crit {
             raw.attrs.insert("crit".into(), c);
@@ -635,8 +792,15 @@ pub fn parse_throttled(raw: &str) -> Option<Throttling> {
 // Summary
 
 fn cpu_reading(chips: &[Chip]) -> Option<f64> {
-    let cpu: Vec<&Chip> = chips.iter().filter(|c| c.category == Category::Cpu).collect();
-    let temps = || cpu.iter().flat_map(|c| c.readings.iter()).filter(|r| r.kind == Kind::Temperature);
+    let cpu: Vec<&Chip> = chips
+        .iter()
+        .filter(|c| c.category == Category::Cpu)
+        .collect();
+    let temps = || {
+        cpu.iter()
+            .flat_map(|c| c.readings.iter())
+            .filter(|r| r.kind == Kind::Temperature)
+    };
     // Package / Tctl is the whole CPU; else the hottest CPU reading.
     temps()
         .find(|r| {
@@ -648,21 +812,34 @@ fn cpu_reading(chips: &[Chip]) -> Option<f64> {
 }
 
 pub fn summarize(chips: &[Chip], throttling: Option<&Throttling>) -> Summary {
-    let all = || chips.iter().flat_map(|c| c.readings.iter().map(move |r| (c, r)));
+    let all = || {
+        chips
+            .iter()
+            .flat_map(|c| c.readings.iter().map(move |r| (c, r)))
+    };
     let count = |k: Kind| all().filter(|(_, r)| r.kind == k).count();
     let hottest = all()
         .filter(|(_, r)| r.kind == Kind::Temperature)
         .filter_map(|(c, r)| r.value.map(|v| (c, r, v)))
         .max_by(|a, b| a.2.total_cmp(&b.2))
-        .map(|(c, r, v)| Hottest { chip: c.title.clone(), label: r.label.clone(), value: v });
+        .map(|(c, r, v)| Hottest {
+            chip: c.title.clone(),
+            label: r.label.clone(),
+            value: v,
+        });
     let mut warnings = all().filter(|(_, r)| r.status == Status::Warn).count();
     let mut critical = all().filter(|(_, r)| r.status == Status::Crit).count();
     // On a Pi, under-voltage already shows as `rpi_volt`'s lcrit alarm.
-    let low_voltage_reading = all().any(|(_, r)| r.kind == Kind::Voltage && r.alarms.iter().any(|a| a == "lcrit_alarm"));
+    let low_voltage_reading =
+        all().any(|(_, r)| r.kind == Kind::Voltage && r.alarms.iter().any(|a| a == "lcrit_alarm"));
     if let Some(t) = throttling {
         if (t.under_voltage_now && !low_voltage_reading) || t.throttled_now {
             critical += 1;
-        } else if t.frequency_capped_now || t.soft_temperature_limit_now || t.under_voltage_since_boot || t.throttled_since_boot {
+        } else if t.frequency_capped_now
+            || t.soft_temperature_limit_now
+            || t.under_voltage_since_boot
+            || t.throttled_since_boot
+        {
             warnings += 1;
         }
     }
@@ -691,7 +868,12 @@ fn sort_chips(chips: &mut [Chip]) {
 
 /// Builds the report from what was read. `lm` is `sensors -j` output and
 /// where it came from; `sys` is the sysfs root.
-pub fn build(lm: Option<(&str, Value)>, sys: &Path, throttled: Option<&str>, host_lm: bool) -> SensorsReport {
+pub fn build(
+    lm: Option<(&str, Value)>,
+    sys: &Path,
+    throttled: Option<&str>,
+    host_lm: bool,
+) -> SensorsReport {
     let (source, mut chips) = match lm {
         Some((src, json)) => {
             let chips = parse_lm_sensors(&json);
@@ -708,7 +890,11 @@ pub fn build(lm: Option<(&str, Value)>, sys: &Path, throttled: Option<&str>, hos
     let throttling = throttled.and_then(parse_throttled);
     let summary = summarize(&chips, throttling.as_ref());
     SensorsReport {
-        source: if chips.is_empty() { "none".into() } else { source },
+        source: if chips.is_empty() {
+            "none".into()
+        } else {
+            source
+        },
         host_lm_sensors: host_lm,
         arch: std::env::consts::ARCH.to_string(),
         chips,
@@ -728,7 +914,9 @@ pub fn cpu_temperature_sysfs() -> Option<f32> {
 }
 
 fn sensors_json(out: &str) -> Option<Value> {
-    serde_json::from_str::<Value>(out).ok().filter(|v| v.as_object().is_some_and(|o| !o.is_empty()))
+    serde_json::from_str::<Value>(out)
+        .ok()
+        .filter(|v| v.as_object().is_some_and(|o| !o.is_empty()))
 }
 
 /// Runs `sensors -j` in the container (lm-sensors is in the manager image).
@@ -752,6 +940,9 @@ async fn container_sensors() -> Option<Value> {
 /// share the host's `sensors` run instead of starting one each.
 static COLLECT: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
+/// Set while a sysfs read runs on a blocking thread (it may outlive its timeout).
+static SYSFS_BUSY: AtomicBool = AtomicBool::new(false);
+
 pub async fn get_sensors(State(state): State<AppState>) -> Result<Json<SensorsReport>, AppError> {
     Ok(Json(read(&state).await?))
 }
@@ -768,18 +959,39 @@ pub async fn read(state: &AppState) -> Result<SensorsReport, AppError> {
     let lm = match host_out.as_deref().and_then(sensors_json) {
         Some(v) => Some(("lm-sensors", v)),
         None if timed_out => None,
-        None => container_sensors().await.map(|v| ("lm-sensors-container", v)),
+        None => container_sensors()
+            .await
+            .map(|v| ("lm-sensors-container", v)),
     };
-    let throttled = read_trim(Path::new("/sys/devices/platform/soc/soc:firmware/get_throttled"))
-        .or_else(|| {
-            let root = std::env::var("HOST_ROOT").unwrap_or_default();
-            read_trim(Path::new(&format!("{root}/sys/devices/platform/soc/soc:firmware/get_throttled")))
-        });
     // sysfs reads can block on a wedged bus too: give up after 10 s so the
-    // lock is released (the blocked read finishes, or not, on its own thread).
+    // lock is released. The blocked read keeps its thread until it returns,
+    // so no new one starts while it is stuck (blocking threads would pile up).
+    if SYSFS_BUSY.swap(true, Ordering::AcqRel) {
+        return Err(AppError::Internal(
+            "sensors: an earlier sensor read is still blocked".into(),
+        ));
+    }
     let report = tokio::time::timeout(
         std::time::Duration::from_secs(10),
-        tokio::task::spawn_blocking(move || build(lm, Path::new("/sys"), throttled.as_deref(), host_lm)),
+        tokio::task::spawn_blocking(move || {
+            struct Done;
+            impl Drop for Done {
+                fn drop(&mut self) {
+                    SYSFS_BUSY.store(false, Ordering::Release);
+                }
+            }
+            let _done = Done;
+            let throttled = read_trim(Path::new(
+                "/sys/devices/platform/soc/soc:firmware/get_throttled",
+            ))
+            .or_else(|| {
+                let root = std::env::var("HOST_ROOT").unwrap_or_default();
+                read_trim(Path::new(&format!(
+                    "{root}/sys/devices/platform/soc/soc:firmware/get_throttled"
+                )))
+            });
+            build(lm, Path::new("/sys"), throttled.as_deref(), host_lm)
+        }),
     )
     .await
     .map_err(|_| AppError::Internal("sensors: reading the sensors timed out".into()))?
@@ -857,7 +1069,14 @@ mod tests {
         // A Super I/O input with no probe (127 °C) is left out.
         let board = chips.iter().find(|c| c.name == "nct6798").unwrap();
         assert_eq!(board.title, "Motherboard");
-        assert_eq!(board.readings.iter().filter(|r| r.kind == Kind::Fan).count(), 1);
+        assert_eq!(
+            board
+                .readings
+                .iter()
+                .filter(|r| r.kind == Kind::Fan)
+                .count(),
+            1
+        );
         assert!(board.readings.iter().all(|r| r.kind != Kind::Temperature));
         let s = summarize(&chips, None);
         assert_eq!(s.cpu_temperature, Some(52.0));
@@ -868,9 +1087,18 @@ mod tests {
     #[test]
     fn hwmon_raspberry_pi() {
         let sys = tmp("pi");
-        write(&sys.join("class/hwmon/hwmon0"), &[("name", "cpu_thermal"), ("temp1_input", "61300")]);
-        write(&sys.join("class/hwmon/hwmon1"), &[("name", "rpi_volt"), ("in0_lcrit_alarm", "1")]);
-        write(&sys.join("class/hwmon/hwmon2"), &[("name", "pwmfan"), ("fan1_input", "3100")]);
+        write(
+            &sys.join("class/hwmon/hwmon0"),
+            &[("name", "cpu_thermal"), ("temp1_input", "61300")],
+        );
+        write(
+            &sys.join("class/hwmon/hwmon1"),
+            &[("name", "rpi_volt"), ("in0_lcrit_alarm", "1")],
+        );
+        write(
+            &sys.join("class/hwmon/hwmon2"),
+            &[("name", "pwmfan"), ("fan1_input", "3100")],
+        );
         write(
             &sys.join("class/thermal/thermal_zone0"),
             &[
@@ -884,7 +1112,12 @@ mod tests {
         );
         let r = build(None, &sys, Some("0x50005"), false);
         assert_eq!(r.source, "sysfs");
-        assert_eq!(r.chips.len(), 3, "zone merged into cpu_thermal: {:?}", r.chips);
+        assert_eq!(
+            r.chips.len(),
+            3,
+            "zone merged into cpu_thermal: {:?}",
+            r.chips
+        );
         let cpu = &r.chips[0];
         assert_eq!(cpu.title, "CPU");
         assert_eq!(cpu.readings[0].value, Some(61.3));
@@ -896,7 +1129,12 @@ mod tests {
         assert_eq!(volt.readings[0].label, "Supply voltage");
         assert_eq!(volt.readings[0].value, None);
         let t = r.throttling.unwrap();
-        assert!(t.under_voltage_now && t.throttled_now && t.under_voltage_since_boot && !t.frequency_capped_now);
+        assert!(
+            t.under_voltage_now
+                && t.throttled_now
+                && t.under_voltage_since_boot
+                && !t.frequency_capped_now
+        );
         assert_eq!(r.summary.status, Status::Crit);
         assert_eq!(r.summary.cpu_temperature, Some(61.3));
         assert_eq!(r.summary.fans, 1);
@@ -908,23 +1146,57 @@ mod tests {
         let sys = tmp("x86");
         write(
             &sys.join("class/hwmon/hwmon0"),
-            &[("name", "coretemp"), ("temp1_label", "Package id 0"), ("temp1_input", "91000"), ("temp1_crit", "100000"), ("temp1_max", "100000")],
+            &[
+                ("name", "coretemp"),
+                ("temp1_label", "Package id 0"),
+                ("temp1_input", "91000"),
+                ("temp1_crit", "100000"),
+                ("temp1_max", "100000"),
+            ],
         );
-        write(&sys.join("class/hwmon/hwmon1"), &[("name", "drivetemp"), ("temp1_input", "62000")]);
-        write(&sys.join("class/hwmon/hwmon2"), &[("name", "it8613"), ("temp3_input", "-128000"), ("temp3_fault", "1"), ("fan1_input", "0"), ("fan1_min", "500")]);
-        write(&sys.join("class/thermal/thermal_zone0"), &[("type", "acpitz"), ("temp", "27800")]);
-        write(&sys.join("class/thermal/thermal_zone1"), &[("type", "x86_pkg_temp"), ("temp", "86000")]);
+        write(
+            &sys.join("class/hwmon/hwmon1"),
+            &[("name", "drivetemp"), ("temp1_input", "62000")],
+        );
+        write(
+            &sys.join("class/hwmon/hwmon2"),
+            &[
+                ("name", "it8613"),
+                ("temp3_input", "-128000"),
+                ("temp3_fault", "1"),
+                ("fan1_input", "0"),
+                ("fan1_min", "500"),
+            ],
+        );
+        write(
+            &sys.join("class/thermal/thermal_zone0"),
+            &[("type", "acpitz"), ("temp", "27800")],
+        );
+        write(
+            &sys.join("class/thermal/thermal_zone1"),
+            &[("type", "x86_pkg_temp"), ("temp", "86000")],
+        );
         let r = build(None, &sys, None, false);
         let cpu = r.chips.iter().find(|c| c.name == "coretemp").unwrap();
         assert_eq!(cpu.readings[0].status, Status::Warn, "91 is past 100 - 10");
-        assert_eq!(r.chips.iter().filter(|c| c.category == Category::Cpu).count(), 1, "x86_pkg_temp skipped");
+        assert_eq!(
+            r.chips
+                .iter()
+                .filter(|c| c.category == Category::Cpu)
+                .count(),
+            1,
+            "x86_pkg_temp skipped"
+        );
         let drive = r.chips.iter().find(|c| c.name == "drivetemp").unwrap();
         assert!(drive.readings[0].default_limits);
         assert_eq!(drive.readings[0].status, Status::Warn);
         let board = r.chips.iter().find(|c| c.name == "it8613").unwrap();
         let fan = board.readings.iter().find(|r| r.kind == Kind::Fan).unwrap();
         assert_eq!(fan.note.as_deref(), Some("Fan stopped"));
-        assert!(board.readings.iter().all(|r| r.kind != Kind::Temperature), "faulted probe dropped");
+        assert!(
+            board.readings.iter().all(|r| r.kind != Kind::Temperature),
+            "faulted probe dropped"
+        );
         assert!(r.chips.iter().any(|c| c.name == "acpitz"));
         let _ = fs::remove_dir_all(&sys);
     }
@@ -932,8 +1204,14 @@ mod tests {
     #[test]
     fn zones_alarms_and_json_faults() {
         let sys = tmp("zones");
-        write(&sys.join("class/thermal/thermal_zone0"), &[("type", "acpitz"), ("temp", "27800")]);
-        write(&sys.join("class/thermal/thermal_zone1"), &[("type", "acpitz"), ("temp", "45000")]);
+        write(
+            &sys.join("class/thermal/thermal_zone0"),
+            &[("type", "acpitz"), ("temp", "27800")],
+        );
+        write(
+            &sys.join("class/thermal/thermal_zone1"),
+            &[("type", "acpitz"), ("temp", "45000")],
+        );
         let lm = json!({
             "nct6798-isa-0290": {
                 "Adapter": "ISA adapter",
@@ -946,8 +1224,15 @@ mod tests {
         let acpi: Vec<_> = r.chips.iter().filter(|c| c.name == "acpitz").collect();
         assert_eq!(acpi.len(), 2, "two zones of one type stay separate");
         assert_ne!(acpi[0].id, acpi[1].id);
-        let board = r.chips.iter().find(|c| c.name.starts_with("nct6798")).unwrap();
-        assert!(board.readings.iter().all(|r| r.label != "AUXTIN0"), "faulted JSON input dropped");
+        let board = r
+            .chips
+            .iter()
+            .find(|c| c.name.starts_with("nct6798"))
+            .unwrap();
+        assert!(
+            board.readings.iter().all(|r| r.label != "AUXTIN0"),
+            "faulted JSON input dropped"
+        );
         let sys_t = board.readings.iter().find(|r| r.label == "SYSTIN").unwrap();
         assert_eq!(sys_t.status, Status::Crit, "crit alarm without a value");
         let cpu_t = board.readings.iter().find(|r| r.label == "CPUTIN").unwrap();
@@ -968,8 +1253,14 @@ mod tests {
     #[test]
     fn split_attrs() {
         assert_eq!(split_attr("temp1_input"), Some(("temp", "1", "input")));
-        assert_eq!(split_attr("in0_lcrit_alarm"), Some(("in", "0", "lcrit_alarm")));
+        assert_eq!(
+            split_attr("in0_lcrit_alarm"),
+            Some(("in", "0", "lcrit_alarm"))
+        );
         assert_eq!(split_attr("name"), None);
-        assert_eq!(split_attr("power1_average"), Some(("power", "1", "average")));
+        assert_eq!(
+            split_attr("power1_average"),
+            Some(("power", "1", "average"))
+        );
     }
 }

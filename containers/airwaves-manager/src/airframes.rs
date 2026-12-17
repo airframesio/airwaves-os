@@ -250,7 +250,8 @@ pub async fn poll_signin(
                 register_station(&state, &token).await,
             ),
             None => {
-                let skipped = serde_json::json!({ "status": "skipped", "reason": "no access token" });
+                let skipped =
+                    serde_json::json!({ "status": "skipped", "reason": "no access token" });
                 (skipped.clone(), skipped)
             }
         };
@@ -552,7 +553,9 @@ pub async fn sign_out() -> Result<Json<serde_json::Value>, AppError> {
         save(&c).await?;
     }
     drop(pending);
-    Ok(Json(serde_json::json!({ "signed_out": was, "unlinked": unlinked })))
+    Ok(Json(
+        serde_json::json!({ "signed_out": was, "unlinked": unlinked }),
+    ))
 }
 
 #[cfg(test)]

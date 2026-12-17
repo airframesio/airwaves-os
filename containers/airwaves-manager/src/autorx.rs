@@ -311,7 +311,10 @@ pub fn render_station_cfg(
             return Err("APRS needs your APRS-IS passcode (a number of up to 5 digits).".into());
         }
         if !APRS_SERVERS.contains(&aprs_server.as_str()) {
-            return Err(format!("auto_rx sends APRS only to {} (got \"{aprs_server}\").", APRS_SERVERS.join(" or ")));
+            return Err(format!(
+                "auto_rx sends APRS only to {} (got \"{aprs_server}\").",
+                APRS_SERVERS.join(" or ")
+            ));
         }
     }
 
@@ -372,7 +375,10 @@ pub fn render_station_cfg(
     if rotator {
         if sdrs.len() > 1 {
             // auto_rx refuses to start with a rotator and more than one SDR.
-            return Err("The rotator works only with one SDR: pick a single radio or turn the rotator off.".into());
+            return Err(
+                "The rotator works only with one SDR: pick a single radio or turn the rotator off."
+                    .into(),
+            );
         }
         if !host_ok(&rot_host) {
             return Err("Give the address of the computer running rotctld.".into());
@@ -486,7 +492,10 @@ pub fn render_station_cfg(
         "aprs_pass = {}",
         // Checked above when APRS is on; with APRS off a value that isn't a
         // passcode is never written.
-        if aprs_pass.is_empty() || !aprs_pass.chars().all(|c| c.is_ascii_digit()) || aprs_pass.len() > 5 {
+        if aprs_pass.is_empty()
+            || !aprs_pass.chars().all(|c| c.is_ascii_digit())
+            || aprs_pass.len() > 5
+        {
             "00000"
         } else {
             &aprs_pass
@@ -686,8 +695,7 @@ pub fn render_station_cfg(
 
 /// One install or re-apply of auto_rx at a time: each writes station.cfg
 /// and then re-creates the container from it.
-static APPLY: LazyLock<std::sync::Arc<tokio::sync::Mutex<()>>> =
-    LazyLock::new(Default::default);
+static APPLY: LazyLock<std::sync::Arc<tokio::sync::Mutex<()>>> = LazyLock::new(Default::default);
 
 /// station.cfg as written for one install or re-apply. Until [`commit`]
 /// (called once the container is up), dropping it puts the previous file
@@ -724,7 +732,9 @@ impl Drop for StationCfg {
             }),
         };
         match restored {
-            Ok(()) => tracing::info!("auto_rx: kept the previous station.cfg (the container was not re-created)"),
+            Ok(()) => tracing::info!(
+                "auto_rx: kept the previous station.cfg (the container was not re-created)"
+            ),
             Err(e) => tracing::warn!("auto_rx: restoring the previous station.cfg failed: {e}"),
         }
     }
@@ -2393,7 +2403,10 @@ mod tests {
         let back = json!({"RS41-S1": archive["RS41-S1"].clone()});
         forget_missing(&mut sondes, &back);
         assert_eq!(sondes.len(), 1);
-        assert!(absorb(&mut sondes, &back, now).is_empty(), "frame 10 was seen before the gap");
+        assert!(
+            absorb(&mut sondes, &back, now).is_empty(),
+            "frame 10 was seen before the gap"
+        );
     }
 
     fn sonde_vehicle(source: &str, seen: f64) -> Vehicle {
@@ -2410,7 +2423,10 @@ mod tests {
     #[test]
     fn merge_keeps_the_newer_record() {
         let mut kept = sonde_vehicle(APP_ID, 5.0);
-        kept.details = Some(serde_json::Map::from_iter([("prediction".to_string(), json!({}))]));
+        kept.details = Some(serde_json::Map::from_iter([(
+            "prediction".to_string(),
+            json!({}),
+        )]));
         merge_xng(&mut kept, sonde_vehicle("xng", 1.0));
         assert_eq!(kept.source, APP_ID, "auto_rx is current");
 
@@ -2420,7 +2436,10 @@ mod tests {
         merge_xng(&mut stale, sonde_vehicle("xng", 2.0));
         assert_eq!(stale.source, "xng");
         let d = stale.details.unwrap();
-        assert!(d.get("prediction").is_none(), "no auto_rx prediction on xng's position");
+        assert!(
+            d.get("prediction").is_none(),
+            "no auto_rx prediction on xng's position"
+        );
         assert_eq!(d["heard_by"], json!([APP_ID, "xng"]));
     }
 
@@ -2443,4 +2462,3 @@ mod tests {
         std::fs::remove_dir_all(&dir).unwrap();
     }
 }
-

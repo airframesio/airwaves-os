@@ -207,7 +207,9 @@ pub async fn install_app(
         crate::xng::clear_session_records(&mut app.env);
         crate::xng_radios::reclaim(&state, &req.reclaim).await?;
     } else if !req.reclaim.is_empty() {
-        return Err(AppError::BadRequest("Only xng can take radios from other apps.".into()));
+        return Err(AppError::BadRequest(
+            "Only xng can take radios from other apps.".into(),
+        ));
     }
 
     let config = state.config.read_config().await?;
@@ -253,7 +255,10 @@ pub async fn install_app(
         None
     };
 
-    let installed = state.docker.install_app(&with_position(&app, &config)).await;
+    let installed = state
+        .docker
+        .install_app(&with_position(&app, &config))
+        .await;
     if app.id == crate::xng::APP_ID {
         crate::xng::finish_station(installed.is_ok()).await;
     }
@@ -271,7 +276,11 @@ pub async fn install_app(
 
     for bundled_app in bundled_apps {
         let bundled_id = bundled_app.id.clone();
-        match state.docker.install_app(&with_position(&bundled_app, &config)).await {
+        match state
+            .docker
+            .install_app(&with_position(&bundled_app, &config))
+            .await
+        {
             Ok(_) => {
                 if let Err(e) = record_installed_app(&state, &bundled_app, false).await {
                     tracing::warn!(
@@ -303,11 +312,15 @@ pub async fn update_app_config(
         .unwrap_or(id);
     if !req.reclaim.is_empty() {
         if requested_id != crate::xng::APP_ID {
-            return Err(AppError::BadRequest("Only xng can take radios from other apps.".into()));
+            return Err(AppError::BadRequest(
+                "Only xng can take radios from other apps.".into(),
+            ));
         }
         crate::xng_radios::reclaim(&state, &req.reclaim).await?;
     }
-    Ok(Json(reapply_app(&state, &requested_id, req.env, req.image_tag).await?))
+    Ok(Json(
+        reapply_app(&state, &requested_id, req.env, req.image_tag).await?,
+    ))
 }
 
 /// Recreate an installed app from the current catalog entry plus its recorded
@@ -400,7 +413,10 @@ pub async fn reapply_app(
         None
     };
 
-    let installed = state.docker.install_app(&with_position(&app, &config)).await;
+    let installed = state
+        .docker
+        .install_app(&with_position(&app, &config))
+        .await;
     if app.id == crate::xng::APP_ID {
         crate::xng::finish_station(installed.is_ok()).await;
     }
@@ -416,7 +432,11 @@ pub async fn reapply_app(
 
     for bundled_app in bundled_apps {
         let bundled_id = bundled_app.id.clone();
-        match state.docker.install_app(&with_position(&bundled_app, &config)).await {
+        match state
+            .docker
+            .install_app(&with_position(&bundled_app, &config))
+            .await
+        {
             Ok(_) => {
                 if let Err(e) = record_installed_app(state, &bundled_app, false).await {
                     tracing::warn!(
@@ -472,7 +492,10 @@ fn check_field_formats(app: &CatalogApp) -> Result<(), AppError> {
         if app.id == crate::planewatch::APP_ID && f.key == crate::planewatch::API_KEY {
             crate::planewatch::check_api_key(v).map_err(AppError::BadRequest)?;
         } else if uuid::Uuid::parse_str(v).map_or(true, |u| u.is_nil()) {
-            return Err(AppError::BadRequest(format!("{}: expected an ID like 0a1b2c3d-1234-5678-9abc-0123456789ab.", f.label)));
+            return Err(AppError::BadRequest(format!(
+                "{}: expected an ID like 0a1b2c3d-1234-5678-9abc-0123456789ab.",
+                f.label
+            )));
         }
     }
     Ok(())
@@ -481,9 +504,9 @@ fn check_field_formats(app: &CatalogApp) -> Result<(), AppError> {
 /// True when an explicit image tag selects a version other than the catalog's.
 /// Pinned apps keep their tag when auto-update runs.
 fn is_pinned_tag(app: &CatalogApp, image_tag: Option<&str>) -> bool {
-    image_tag
-        .map(str::trim)
-        .is_some_and(|t| !t.is_empty() && t != app.version && retag_image(&app.image, t) != app.image)
+    image_tag.map(str::trim).is_some_and(|t| {
+        !t.is_empty() && t != app.version && retag_image(&app.image, t) != app.image
+    })
 }
 
 fn env_enabled(env: &std::collections::HashMap<String, String>, key: &str) -> bool {
@@ -827,7 +850,10 @@ pub fn recorded_app_image(
         .iter()
         .find(|a| a.get("id").and_then(|v| v.as_str()) == Some(id))?;
     let image = record.get("image")?.as_str()?.to_string();
-    let pinned = record.get("pinned").and_then(|v| v.as_bool()).unwrap_or(false);
+    let pinned = record
+        .get("pinned")
+        .and_then(|v| v.as_bool())
+        .unwrap_or(false);
     Some((image, pinned))
 }
 
@@ -1078,22 +1104,50 @@ mod tests {
         let catalog = baked_catalog();
         for app in &catalog {
             for req in &app.requires {
-                assert!(app.env.contains_key(&req.host_key), "{}: {} not in env", app.id, req.host_key);
+                assert!(
+                    app.env.contains_key(&req.host_key),
+                    "{}: {} not in env",
+                    app.id,
+                    req.host_key
+                );
                 if let Some(pk) = &req.port_key {
                     assert!(app.env.contains_key(pk), "{}: {pk} not in env", app.id);
                 }
                 assert!(!req.providers.is_empty(), "{}: no providers", app.id);
                 for id in &req.providers {
-                    let p = catalog.iter().find(|a| &a.id == id).unwrap_or_else(|| panic!("{}: provider {id} not in catalog", app.id));
-                    assert!(p.provides.iter().any(|x| x.kind == req.kind), "{}: {id} doesn't provide {}", app.id, req.kind);
+                    let p = catalog
+                        .iter()
+                        .find(|a| &a.id == id)
+                        .unwrap_or_else(|| panic!("{}: provider {id} not in catalog", app.id));
+                    assert!(
+                        p.provides.iter().any(|x| x.kind == req.kind),
+                        "{}: {id} doesn't provide {}",
+                        app.id,
+                        req.kind
+                    );
                 }
             }
         }
-        let pw = catalog.iter().find(|a| a.id == "plane-watch").expect("plane-watch");
-        assert_eq!(pw.requires[0].providers[0], "xng", "xng is the recommended ADS-B source");
-        assert!(pw.config_fields.iter().any(|f| f.key == "API_KEY" && f.format.as_deref() == Some("uuid")));
-        let al = catalog.iter().find(|a| a.id == "airplanes-live").expect("airplanes-live");
-        assert_eq!(al.requires[0].providers[0], "xng", "xng is the recommended ADS-B source");
+        let pw = catalog
+            .iter()
+            .find(|a| a.id == "plane-watch")
+            .expect("plane-watch");
+        assert_eq!(
+            pw.requires[0].providers[0], "xng",
+            "xng is the recommended ADS-B source"
+        );
+        assert!(pw
+            .config_fields
+            .iter()
+            .any(|f| f.key == "API_KEY" && f.format.as_deref() == Some("uuid")));
+        let al = catalog
+            .iter()
+            .find(|a| a.id == "airplanes-live")
+            .expect("airplanes-live");
+        assert_eq!(
+            al.requires[0].providers[0], "xng",
+            "xng is the recommended ADS-B source"
+        );
     }
 
     #[test]

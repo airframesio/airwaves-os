@@ -119,9 +119,16 @@ impl HostAdapter {
     /// Writes a file on the host (a backup restore). Only paths a backup
     /// carries are accepted; the content travels base64 in argv, so files
     /// must be small (Wi-Fi connections, SSH keys).
-    pub async fn restore_host_file(&self, path: &str, content: &[u8], mode: u32) -> Result<(), AppError> {
+    pub async fn restore_host_file(
+        &self,
+        path: &str,
+        content: &[u8],
+        mode: u32,
+    ) -> Result<(), AppError> {
         if !crate::backup::host_path_allowed(path) || content.len() > 64 * 1024 {
-            return Err(AppError::BadRequest(format!("Not a host file a backup restores: {path}")));
+            return Err(AppError::BadRequest(format!(
+                "Not a host file a backup restores: {path}"
+            )));
         }
         use base64::Engine;
         let b64 = base64::engine::general_purpose::STANDARD.encode(content);
@@ -164,7 +171,9 @@ impl HostAdapter {
     pub async fn sensors_json(&self) -> Result<Option<String>, TimedOut> {
         let mut cmd = if self.via_nsenter {
             let mut c = tokio::process::Command::new("nsenter");
-            c.args(["-t", "1", "-m", "-u", "-i", "-n", "-p", "--", "sensors", "-j"]);
+            c.args([
+                "-t", "1", "-m", "-u", "-i", "-n", "-p", "--", "sensors", "-j",
+            ]);
             c
         } else {
             let mut c = tokio::process::Command::new("sensors");
@@ -174,7 +183,8 @@ impl HostAdapter {
         // A hung `sensors` (a wedged I2C bus) is killed when the timeout
         // drops the future, so polling can't pile processes up.
         cmd.kill_on_drop(true).stdin(std::process::Stdio::null());
-        let Ok(out) = tokio::time::timeout(std::time::Duration::from_secs(8), cmd.output()).await else {
+        let Ok(out) = tokio::time::timeout(std::time::Duration::from_secs(8), cmd.output()).await
+        else {
             return Err(TimedOut);
         };
         let Ok(out) = out else { return Ok(None) };
@@ -209,24 +219,44 @@ impl HostAdapter {
         };
         if std::path::Path::new(&format!("{root}{SCRIPT}")).exists() {
             self.run(vec![SCRIPT.into(), "--force".into()]).await?;
-            return Ok(crate::sensors::SetupResult { method: "sensors-detect", loaded: read_conf() });
+            return Ok(crate::sensors::SetupResult {
+                method: "sensors-detect",
+                loaded: read_conf(),
+            });
         }
         if !matches!(std::env::consts::ARCH, "x86_64" | "x86") {
-            return Ok(crate::sensors::SetupResult { method: "device-tree", loaded: vec![] });
+            return Ok(crate::sensors::SetupResult {
+                method: "device-tree",
+                loaded: vec![],
+            });
         }
         let mut loaded = vec![];
         for m in ["coretemp", "k10temp", "drivetemp"] {
-            if self.run(vec!["modprobe".into(), "-q".into(), m.into()]).await.is_ok() {
+            if self
+                .run(vec!["modprobe".into(), "-q".into(), m.into()])
+                .await
+                .is_ok()
+            {
                 loaded.push(m.to_string());
             }
         }
         if !loaded.is_empty() {
-            let body = format!("# Airwaves OS - hardware sensor drivers\n{}\n", loaded.join("\n"));
+            let body = format!(
+                "# Airwaves OS - hardware sensor drivers\n{}\n",
+                loaded.join("\n")
+            );
             // Module names are from the fixed list above.
-            self.run(vec!["sh".into(), "-c".into(), format!("printf '%s' '{body}' > {CONF}")])
-                .await?;
+            self.run(vec![
+                "sh".into(),
+                "-c".into(),
+                format!("printf '%s' '{body}' > {CONF}"),
+            ])
+            .await?;
         }
-        Ok(crate::sensors::SetupResult { method: "modprobe", loaded })
+        Ok(crate::sensors::SetupResult {
+            method: "modprobe",
+            loaded,
+        })
     }
 
     /// Count upgradable apt packages on the host (best-effort, uses cached
@@ -250,7 +280,10 @@ impl HostAdapter {
     /// updater unit is Type=oneshot without RemainAfterExit, so systemd
     /// reports "activating" (not "active") for its entire run.
     fn is_running_state(state: &str) -> bool {
-        matches!(state, "active" | "activating" | "reloading" | "deactivating")
+        matches!(
+            state,
+            "active" | "activating" | "reloading" | "deactivating"
+        )
     }
 
     pub async fn is_update_service_active(&self) -> bool {
@@ -324,10 +357,14 @@ impl HostAdapter {
                 ])
                 .await;
             if executable {
-                let _ = self.run(vec!["chmod".into(), "+x".into(), dest.into()]).await;
+                let _ = self
+                    .run(vec!["chmod".into(), "+x".into(), dest.into()])
+                    .await;
             }
         }
-        let _ = self.run(vec!["systemctl".into(), "daemon-reload".into()]).await;
+        let _ = self
+            .run(vec!["systemctl".into(), "daemon-reload".into()])
+            .await;
         Ok(())
     }
 
@@ -471,8 +508,7 @@ fn valid_hostname(name: &str) -> bool {
     if bytes[0] == b'-' || bytes[bytes.len() - 1] == b'-' {
         return false;
     }
-    n.chars()
-        .all(|c| c.is_ascii_alphanumeric() || c == '-')
+    n.chars().all(|c| c.is_ascii_alphanumeric() || c == '-')
 }
 
 /// Validate a timezone identifier (e.g. "America/New_York"). Conservative: no
@@ -642,11 +678,31 @@ mod ssh_status_tests {
 
     #[test]
     fn parses_systemctl_show() {
-        let s = SshStatus::parse(Some("LoadState=loaded\nUnitFileState=enabled\nActiveState=active\n"));
-        assert_eq!(s, SshStatus { available: true, enabled: true, active: true });
-        let s = SshStatus::parse(Some("LoadState=loaded\nUnitFileState=disabled\nActiveState=inactive\n"));
-        assert_eq!(s, SshStatus { available: true, enabled: false, active: false });
-        let s = SshStatus::parse(Some("LoadState=not-found\nUnitFileState=\nActiveState=inactive\n"));
+        let s = SshStatus::parse(Some(
+            "LoadState=loaded\nUnitFileState=enabled\nActiveState=active\n",
+        ));
+        assert_eq!(
+            s,
+            SshStatus {
+                available: true,
+                enabled: true,
+                active: true
+            }
+        );
+        let s = SshStatus::parse(Some(
+            "LoadState=loaded\nUnitFileState=disabled\nActiveState=inactive\n",
+        ));
+        assert_eq!(
+            s,
+            SshStatus {
+                available: true,
+                enabled: false,
+                active: false
+            }
+        );
+        let s = SshStatus::parse(Some(
+            "LoadState=not-found\nUnitFileState=\nActiveState=inactive\n",
+        ));
         assert!(!s.available);
         assert!(!SshStatus::parse(None).available);
     }

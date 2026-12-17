@@ -16,7 +16,10 @@ pub async fn ingest_messages(
 
     // Update stats
     {
-        let mut stats = state.forwarding_stats.lock().unwrap_or_else(|e| e.into_inner());
+        let mut stats = state
+            .forwarding_stats
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
         stats.messages_received += count as u64;
         stats.last_received = Some(chrono::Utc::now().to_rfc3339());
     }
@@ -34,7 +37,10 @@ pub async fn ingest_messages(
 
     // Store in message buffer for the UI
     {
-        let mut buffer = state.message_buffer.lock().unwrap_or_else(|e| e.into_inner());
+        let mut buffer = state
+            .message_buffer
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
         for msg in messages {
             buffer.push_back(msg);
             if buffer.len() > 1000 {
@@ -53,7 +59,10 @@ pub async fn ingest_messages(
 pub async fn get_messages(
     State(state): State<AppState>,
 ) -> Result<Json<Vec<DecodedMessage>>, AppError> {
-    let buffer = state.message_buffer.lock().unwrap_or_else(|e| e.into_inner());
+    let buffer = state
+        .message_buffer
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
     let messages: Vec<DecodedMessage> = buffer.iter().cloned().collect();
     Ok(Json(messages))
 }
@@ -135,7 +144,12 @@ pub async fn get_forwarding_stats(
 /// in the manager's environment. Off on devices.
 pub fn demo_mode() -> bool {
     std::env::var("AIRWAVES_DEMO")
-        .map(|v| matches!(v.trim().to_ascii_lowercase().as_str(), "1" | "true" | "yes" | "on"))
+        .map(|v| {
+            matches!(
+                v.trim().to_ascii_lowercase().as_str(),
+                "1" | "true" | "yes" | "on"
+            )
+        })
         .unwrap_or(false)
 }
 
@@ -149,7 +163,8 @@ pub async fn simulate_messages(
 ) -> Result<Json<serde_json::Value>, AppError> {
     if !demo_mode() {
         return Err(AppError::NotFound(
-            "Simulated messages are only available when the manager runs with AIRWAVES_DEMO=1".into(),
+            "Simulated messages are only available when the manager runs with AIRWAVES_DEMO=1"
+                .into(),
         ));
     }
     use rand::Rng;
@@ -162,7 +177,9 @@ pub async fn simulate_messages(
         ("ais-catcher", "ais", "162.025 MHz"),
     ];
 
-    let callsigns = ["UAL123", "DAL456", "AAL789", "SWA321", "JBU567", "VSFIN", "GBHKP"];
+    let callsigns = [
+        "UAL123", "DAL456", "AAL789", "SWA321", "JBU567", "VSFIN", "GBHKP",
+    ];
     let node_names = ["airwaves-remote-1", "airwaves-attic", "airwaves-rooftop"];
 
     let mut messages = Vec::new();
@@ -172,22 +189,31 @@ pub async fn simulate_messages(
         let node = node_names[rng.random_range(0..node_names.len())];
 
         let raw = match msg_type {
-            "adsb" => format!("DF:17 CA:5 ICAO:{:06X} TC:11 Alt:{} Lat:{:.4} Lon:{:.4}",
+            "adsb" => format!(
+                "DF:17 CA:5 ICAO:{:06X} TC:11 Alt:{} Lat:{:.4} Lon:{:.4}",
                 rng.random_range(0xA00000u32..0xAFFFFFu32),
                 rng.random_range(1000..41000),
                 37.0 + rng.random_range(0.0f64..1.0),
-                -122.0 - rng.random_range(0.0f64..1.0)),
-            "acars" => format!("ACARS mode:2 label:H1 blk:{} ack:! tail:{} msg:{}",
-                rng.random_range(1..9), callsign,
-                ["POSRPT", "WXRPT", "OOOI", "FREETEXT"][rng.random_range(0..4)]),
-            "vdl2" => format!("VDL2 freq:{} src:{} dst:ATLTWXA msg:CPDLC WILCO",
-                freq, callsign),
-            "ais" => format!("AIS type:1 MMSI:{:09} nav:0 speed:{:.1} course:{:.1} lat:{:.4} lon:{:.4}",
+                -122.0 - rng.random_range(0.0f64..1.0)
+            ),
+            "acars" => format!(
+                "ACARS mode:2 label:H1 blk:{} ack:! tail:{} msg:{}",
+                rng.random_range(1..9),
+                callsign,
+                ["POSRPT", "WXRPT", "OOOI", "FREETEXT"][rng.random_range(0..4)]
+            ),
+            "vdl2" => format!(
+                "VDL2 freq:{} src:{} dst:ATLTWXA msg:CPDLC WILCO",
+                freq, callsign
+            ),
+            "ais" => format!(
+                "AIS type:1 MMSI:{:09} nav:0 speed:{:.1} course:{:.1} lat:{:.4} lon:{:.4}",
                 rng.random_range(200000000u32..799999999u32),
                 rng.random_range(0.0f64..25.0),
                 rng.random_range(0.0f64..360.0),
                 37.0 + rng.random_range(0.0f64..1.0),
-                -122.0 - rng.random_range(0.0f64..1.0)),
+                -122.0 - rng.random_range(0.0f64..1.0)
+            ),
             _ => "unknown".to_string(),
         };
 
@@ -208,7 +234,10 @@ pub async fn simulate_messages(
 
     // Inject into the message buffer (same path as real ingest)
     {
-        let mut stats = state.forwarding_stats.lock().unwrap_or_else(|e| e.into_inner());
+        let mut stats = state
+            .forwarding_stats
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
         stats.messages_received += count as u64;
         stats.last_received = Some(chrono::Utc::now().to_rfc3339());
     }
@@ -224,7 +253,10 @@ pub async fn simulate_messages(
     }
 
     {
-        let mut buffer = state.message_buffer.lock().unwrap_or_else(|e| e.into_inner());
+        let mut buffer = state
+            .message_buffer
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
         for msg in messages {
             buffer.push_back(msg);
             if buffer.len() > 1000 {

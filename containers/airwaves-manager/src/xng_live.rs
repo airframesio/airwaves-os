@@ -77,16 +77,23 @@ pub fn vehicles() -> Option<Vec<Vehicle>> {
             .iter()
             .filter_map(|i| iridium_vehicle(i, now)),
     );
-    out.extend(e.iridium_sats.iter().filter_map(|i| iridium_sat_vehicle(i, now)));
-    out.extend(e.iridium_rings.iter().filter_map(|i| iridium_beam_vehicle(i, now)));
+    out.extend(
+        e.iridium_sats
+            .iter()
+            .filter_map(|i| iridium_sat_vehicle(i, now)),
+    );
+    out.extend(
+        e.iridium_rings
+            .iter()
+            .filter_map(|i| iridium_beam_vehicle(i, now)),
+    );
     Some(out)
 }
 
 /// xng's start time as last seen, and when it was seen to change (kept
 /// across the follower's resets, so a crash between polls still counts).
 type Starts = (Option<u64>, VecDeque<chrono::DateTime<chrono::Utc>>);
-static STARTS: LazyLock<Mutex<Starts>> =
-    LazyLock::new(|| Mutex::new((None, VecDeque::new())));
+static STARTS: LazyLock<Mutex<Starts>> = LazyLock::new(|| Mutex::new((None, VecDeque::new())));
 
 fn note_start(started: Option<u64>) {
     let Some(started) = started else { return };
@@ -112,7 +119,10 @@ fn note_start(started: Option<u64>) {
 pub fn restarts(window: chrono::Duration) -> (usize, Option<chrono::DateTime<chrono::Utc>>) {
     let s = STARTS.lock().unwrap_or_else(|e| e.into_inner());
     let since = chrono::Utc::now() - window;
-    (s.1.iter().filter(|t| **t >= since).count(), s.1.back().copied())
+    (
+        s.1.iter().filter(|t| **t >= since).count(),
+        s.1.back().copied(),
+    )
 }
 
 #[derive(Default)]
@@ -207,8 +217,14 @@ async fn poll(
             .as_array()
             .cloned()
             .unwrap_or_default(),
-        iridium_sats: state["iridium_sats"].as_array().cloned().unwrap_or_default(),
-        iridium_rings: state["iridium_rings"].as_array().cloned().unwrap_or_default(),
+        iridium_sats: state["iridium_sats"]
+            .as_array()
+            .cloned()
+            .unwrap_or_default(),
+        iridium_rings: state["iridium_rings"]
+            .as_array()
+            .cloned()
+            .unwrap_or_default(),
     });
 
     // Counts: the growth of xng's per-mode totals since the last poll.
@@ -239,8 +255,16 @@ async fn poll(
                 // further behind each poll until xng's log drops entries.
                 let mut pages = 1;
                 while !first && list.len() == PAGE * pages && pages < MAX_PAGES {
-                    let after = list.last().and_then(|e| e["id"].as_u64()).unwrap_or(f.last_id);
-                    let more = match get_json(client, &format!("/api/messages?after={after}&limit={PAGE}")).await {
+                    let after = list
+                        .last()
+                        .and_then(|e| e["id"].as_u64())
+                        .unwrap_or(f.last_id);
+                    let more = match get_json(
+                        client,
+                        &format!("/api/messages?after={after}&limit={PAGE}"),
+                    )
+                    .await
+                    {
                         Ok(v) => v["messages"].as_array().cloned().unwrap_or_default(),
                         Err(_) => break,
                     };
@@ -672,7 +696,11 @@ mod tests {
         assert_eq!(v.subtype.as_deref(), Some("satellite"));
         assert!((v.altitude - 799_000.0 * FEET_PER_METER).abs() < 1.0);
         assert_eq!(v.trail.as_ref().map(Vec::len), Some(2));
-        let unnamed = iridium_sat_vehicle(&json!({ "sat": 7, "lat": 1.0, "lon": 2.0, "alt": 790.0 }), now).unwrap();
+        let unnamed = iridium_sat_vehicle(
+            &json!({ "sat": 7, "lat": 1.0, "lon": 2.0, "alt": 790.0 }),
+            now,
+        )
+        .unwrap();
         assert_eq!(unnamed.callsign, "Iridium satellite 7");
 
         let ring = json!({ "sat": 44, "beam": 12, "lat": 53.0, "lon": -8.5, "seen": 990 });

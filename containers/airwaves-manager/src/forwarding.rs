@@ -160,7 +160,10 @@ pub fn spawn_forwarding_service(
         {
             Ok(c) => c,
             Err(e) => {
-                tracing::error!("Forwarding service disabled: failed to create HTTP client: {}", e);
+                tracing::error!(
+                    "Forwarding service disabled: failed to create HTTP client: {}",
+                    e
+                );
                 return;
             }
         };
@@ -416,8 +419,16 @@ fn parse_ingested_message(line: &str, hostname: &str) -> Option<DecodedMessage> 
 fn ingest_frequency(json: &serde_json::Value, msg_type: &str) -> Option<String> {
     let mhz = match msg_type {
         // dumpvdl2 / dumphfdl report frequency in Hz, nested under their object.
-        "vdl2" => json.pointer("/vdl2/freq").and_then(serde_json::Value::as_f64)? / 1e6,
-        "hfdl" => json.pointer("/hfdl/freq").and_then(serde_json::Value::as_f64)? / 1e6,
+        "vdl2" => {
+            json.pointer("/vdl2/freq")
+                .and_then(serde_json::Value::as_f64)?
+                / 1e6
+        }
+        "hfdl" => {
+            json.pointer("/hfdl/freq")
+                .and_then(serde_json::Value::as_f64)?
+                / 1e6
+        }
         // acarsdec reports MHz already.
         "acars" => json.get("freq").and_then(serde_json::Value::as_f64)?,
         _ => return None,
@@ -427,8 +438,12 @@ fn ingest_frequency(json: &serde_json::Value, msg_type: &str) -> Option<String> 
 
 fn ingest_level(json: &serde_json::Value, msg_type: &str) -> Option<f64> {
     match msg_type {
-        "vdl2" => json.pointer("/vdl2/sig_level").and_then(serde_json::Value::as_f64),
-        "hfdl" => json.pointer("/hfdl/sig_level").and_then(serde_json::Value::as_f64),
+        "vdl2" => json
+            .pointer("/vdl2/sig_level")
+            .and_then(serde_json::Value::as_f64),
+        "hfdl" => json
+            .pointer("/hfdl/sig_level")
+            .and_then(serde_json::Value::as_f64),
         _ => json
             .get("level")
             .or_else(|| json.get("sig_level"))
@@ -483,10 +498,7 @@ fn ingest_raw_text(json: &serde_json::Value, msg_type: &str, line: &str) -> Stri
             }
         }
         "ais" => {
-            let mmsi = json
-                .get("mmsi")
-                .map(|v| v.to_string())
-                .unwrap_or_default();
+            let mmsi = json.get("mmsi").map(|v| v.to_string()).unwrap_or_default();
             format!("AIS MMSI:{mmsi}")
         }
         _ => String::new(),
@@ -504,9 +516,7 @@ fn ingest_raw_text(json: &serde_json::Value, msg_type: &str, line: &str) -> Stri
 
 #[cfg(test)]
 mod tests {
-    use super::{
-        looks_like_decoded_message, parse_ingested_message, should_forward_to_primary,
-    };
+    use super::{looks_like_decoded_message, parse_ingested_message, should_forward_to_primary};
     use crate::domain::{ForwardingConfig, ForwardingMode};
 
     fn fwd(enabled: bool, mode: ForwardingMode, target: &str) -> ForwardingConfig {
@@ -529,7 +539,11 @@ mod tests {
             ""
         )));
         // Enabled but no target, or mode disabled: still no forwarding.
-        assert!(!should_forward_to_primary(&fwd(true, ForwardingMode::All, "")));
+        assert!(!should_forward_to_primary(&fwd(
+            true,
+            ForwardingMode::All,
+            ""
+        )));
         assert!(!should_forward_to_primary(&fwd(
             true,
             ForwardingMode::Disabled,
@@ -578,7 +592,8 @@ mod tests {
 
     #[test]
     fn ingest_parses_ais_json() {
-        let line = r#"{"class":"AIS","type":1,"mmsi":507319468,"lat":37.5,"lon":-122.4,"speed":20.1}"#;
+        let line =
+            r#"{"class":"AIS","type":1,"mmsi":507319468,"lat":37.5,"lon":-122.4,"speed":20.1}"#;
         let m = parse_ingested_message(line, "airwaves-first").expect("ais parses");
         assert_eq!(m.decoder, "ais-catcher");
         assert_eq!(m.message_type, "ais");

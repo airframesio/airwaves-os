@@ -92,7 +92,8 @@ pub(crate) fn tmpfs_mounts(entries: &[String]) -> Option<HashMap<String, String>
         .filter_map(|e| {
             let (path, opts) = e.split_once(':').unwrap_or((e.as_str(), ""));
             let path = path.trim();
-            (path.starts_with('/') && !path.contains("..")).then(|| (path.to_string(), opts.trim().to_string()))
+            (path.starts_with('/') && !path.contains(".."))
+                .then(|| (path.to_string(), opts.trim().to_string()))
         })
         .collect();
     (!mounts.is_empty()).then_some(mounts)
@@ -135,8 +136,12 @@ impl DockerAdapter {
         {
             Ok(()) => Ok(true),
             // Already connected (raced with another start).
-            Err(bollard::errors::Error::DockerResponseServerError { status_code: 403, .. })
-            | Err(bollard::errors::Error::DockerResponseServerError { status_code: 409, .. }) => Ok(false),
+            Err(bollard::errors::Error::DockerResponseServerError {
+                status_code: 403, ..
+            })
+            | Err(bollard::errors::Error::DockerResponseServerError {
+                status_code: 409, ..
+            }) => Ok(false),
             Err(e) => Err(AppError::Docker(e)),
         }
     }
@@ -188,7 +193,11 @@ impl DockerAdapter {
         while let Some(result) = stream.next().await {
             result.map_err(AppError::Docker)?;
         }
-        let inspected = self.client.inspect_image(image).await.map_err(AppError::Docker)?;
+        let inspected = self
+            .client
+            .inspect_image(image)
+            .await
+            .map_err(AppError::Docker)?;
         inspected
             .id
             .ok_or_else(|| AppError::Internal(format!("Pulled {image} but it has no image ID")))
@@ -893,7 +902,12 @@ mod tests {
 
     #[test]
     fn tmpfs_entries() {
-        let m = tmpfs_mounts(&["/run:exec,size=64M".into(), "/var/log".into(), "relative:x".into()]).unwrap();
+        let m = tmpfs_mounts(&[
+            "/run:exec,size=64M".into(),
+            "/var/log".into(),
+            "relative:x".into(),
+        ])
+        .unwrap();
         assert_eq!(m.len(), 2);
         assert_eq!(m["/run"], "exec,size=64M");
         assert_eq!(m["/var/log"], "");

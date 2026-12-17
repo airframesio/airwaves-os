@@ -45,9 +45,7 @@ pub struct HardwareSummary {
     pub usb_devices: usize,
 }
 
-pub async fn get_overview(
-    State(state): State<AppState>,
-) -> Result<Json<SystemOverview>, AppError> {
+pub async fn get_overview(State(state): State<AppState>) -> Result<Json<SystemOverview>, AppError> {
     let mut info = state.system.get_info()?;
     if let Ok(config) = state.config.read_config().await {
         info.device_id = config.device.id;
@@ -58,7 +56,11 @@ pub async fn get_overview(
     let running = containers.iter().filter(|c| c.state == "running").count();
     let airwaves_apps = containers
         .iter()
-        .filter(|c| c.name.starts_with("airwaves-") && c.name != "airwaves-gateway" && c.name != "airwaves-manager")
+        .filter(|c| {
+            c.name.starts_with("airwaves-")
+                && c.name != "airwaves-gateway"
+                && c.name != "airwaves-manager"
+        })
         .count();
 
     let sdr_devices = state.hardware.list_sdr_devices().unwrap_or_default().len();

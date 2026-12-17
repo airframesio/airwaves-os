@@ -20,7 +20,10 @@ pub struct GatewayResponse {
 
 /// What xng's answer means.
 pub fn interpret(status: Option<u16>, body: Option<&str>) -> GatewayResponse {
-    let state = |s: &str| GatewayResponse { state: s.into(), gateway: None };
+    let state = |s: &str| GatewayResponse {
+        state: s.into(),
+        gateway: None,
+    };
     match status {
         Some(200) => match body.and_then(|b| serde_json::from_str::<Value>(b).ok()) {
             Some(v) if v.get("enabled").and_then(Value::as_bool) == Some(false) => state("off"),
@@ -65,12 +68,20 @@ mod tests {
     fn reads_xng_answers() {
         let ok = interpret(
             Some(200),
-            Some(r#"{"enabled":true,"connected":true,"transport":"quic","feeds":[{"key":"acars:0","state":"open"}]}"#),
+            Some(
+                r#"{"enabled":true,"connected":true,"transport":"quic","feeds":[{"key":"acars:0","state":"open"}]}"#,
+            ),
         );
         assert_eq!(ok.state, "ok");
         assert_eq!(ok.gateway.unwrap()["feeds"][0]["state"], "open");
-        assert_eq!(interpret(Some(200), Some(r#"{"enabled":false}"#)).state, "off");
-        assert_eq!(interpret(Some(200), Some("<!doctype html>")).state, "unsupported");
+        assert_eq!(
+            interpret(Some(200), Some(r#"{"enabled":false}"#)).state,
+            "off"
+        );
+        assert_eq!(
+            interpret(Some(200), Some("<!doctype html>")).state,
+            "unsupported"
+        );
         assert_eq!(interpret(Some(404), None).state, "unsupported");
         assert_eq!(interpret(None, None).state, "unreachable");
     }

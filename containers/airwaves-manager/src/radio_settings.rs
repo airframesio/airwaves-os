@@ -124,8 +124,7 @@ impl RadioSettings {
                 .iter()
                 .any(|g| &g.name == n && *v >= g.min - 1e-9 && *v <= g.max + 1e-9)
         });
-        if s
-            .bandwidth_mhz
+        if s.bandwidth_mhz
             .is_some_and(|bw| !c.bandwidths_mhz.iter().any(|b| (b - bw).abs() < 1e-6))
         {
             s.bandwidth_mhz = None;
@@ -133,7 +132,8 @@ impl RadioSettings {
         if s.antenna.as_ref().is_some_and(|a| !c.antennas.contains(a)) {
             s.antenna = None;
         }
-        s.notches.retain(|k, _| c.notches.iter().any(|n| &n.key == k));
+        s.notches
+            .retain(|k, _| c.notches.iter().any(|n| &n.key == k));
         // A converter sits in front of any radio: kept whatever the model.
         s
     }
@@ -180,7 +180,10 @@ fn offsets() -> &'static RwLock<HashMap<String, f64>> {
 
 #[cfg(test)]
 pub fn set_offset_for_test(key: &str, offset_mhz: f64) {
-    offsets().write().unwrap().insert(key.to_string(), offset_mhz);
+    offsets()
+        .write()
+        .unwrap()
+        .insert(key.to_string(), offset_mhz);
 }
 
 /// Remember each radio's converter offset (at start and after each save),
@@ -228,7 +231,9 @@ pub fn parse_offset_mhz(v: &str) -> Option<f64> {
 pub fn offset_in_sdr_string(sdr: &str) -> Option<Option<f64>> {
     let mut found = None;
     for part in sdr.split(',').map(str::trim) {
-        let Some((k, v)) = part.split_once('=') else { continue };
+        let Some((k, v)) = part.split_once('=') else {
+            continue;
+        };
         let sign = match k.trim() {
             "offset" | "freq_offset" | "upconverter" => 1.0,
             "downconverter" => -1.0,
@@ -390,7 +395,11 @@ mod tests {
         };
         s.validate(&RadioControls::default()).unwrap();
         assert_eq!(s.offset_arg(), ",offset=120M");
-        assert_eq!(s.sdr_args(true), "", "the offset has its own key and version check");
+        assert_eq!(
+            s.sdr_args(true),
+            "",
+            "the offset has its own key and version check"
+        );
         let down = RadioSettings {
             offset_mhz: Some(-1998.5),
             ..Default::default()
@@ -410,7 +419,11 @@ mod tests {
             assert!(s.validate(&RadioControls::default()).is_err(), "{bad}");
         }
         // A model without controls keeps the offset.
-        let hackrf = crate::sdr_models::by_id("hackrf-one").unwrap().controls.clone().unwrap();
+        let hackrf = crate::sdr_models::by_id("hackrf-one")
+            .unwrap()
+            .controls
+            .clone()
+            .unwrap();
         assert_eq!(s_with_offset().fitted(&hackrf).offset_mhz, Some(125.0));
     }
 
@@ -435,7 +448,11 @@ mod tests {
         // xng's record carries the bare hex; the settings use the full serial.
         assert_eq!(record_key_for("26a464dc28874393", &devices), key);
         assert_eq!(record_key_for("usb-1-4", &devices), key);
-        assert_eq!(record_key_for("978uat", &devices), "978uat", "not connected: kept as typed");
+        assert_eq!(
+            record_key_for("978uat", &devices),
+            "978uat",
+            "not connected: kept as typed"
+        );
     }
 
     fn s_with_offset() -> RadioSettings {
@@ -452,25 +469,46 @@ mod tests {
         assert_eq!(parse_offset_mhz("120000000"), Some(120.0));
         assert_eq!(parse_offset_mhz("-125M"), Some(-125.0));
         assert_eq!(parse_offset_mhz("far"), None);
-        assert_eq!(offset_in_sdr_string("driver=rtlsdr,downconverter=1998M"), Some(Some(-1998.0)));
+        assert_eq!(
+            offset_in_sdr_string("driver=rtlsdr,downconverter=1998M"),
+            Some(Some(-1998.0))
+        );
         assert_eq!(offset_in_sdr_string("driver=rtlsdr"), Some(None));
         assert_eq!(offset_in_sdr_string("offset=far"), None);
 
         let recorded = HashMap::from([
-            ("XNG_SDR_1".to_string(), "driver=rtlsdr,serial=978UAT".to_string()),
-            ("XNG_SDR_2".to_string(), "driver=rtlsdr,serial=00000002".to_string()),
-            ("AIRWAVES_SDR_ID__XNG_SDR_3".to_string(), "usb-1-1.3".to_string()),
-            ("XNG_SDR_3".to_string(), "driver=airspy,offset=120M".to_string()),
+            (
+                "XNG_SDR_1".to_string(),
+                "driver=rtlsdr,serial=978UAT".to_string(),
+            ),
+            (
+                "XNG_SDR_2".to_string(),
+                "driver=rtlsdr,serial=00000002".to_string(),
+            ),
+            (
+                "AIRWAVES_SDR_ID__XNG_SDR_3".to_string(),
+                "usb-1-1.3".to_string(),
+            ),
+            (
+                "XNG_SDR_3".to_string(),
+                "driver=airspy,offset=120M".to_string(),
+            ),
         ]);
         let mut edited = recorded.clone();
         // The screenshot from Discord: offset typed onto the record.
-        edited.insert("XNG_SDR_1".into(), "driver=rtlsdr,serial=978uat,offset=120M".into());
+        edited.insert(
+            "XNG_SDR_1".into(),
+            "driver=rtlsdr,serial=978uat,offset=120M".into(),
+        );
         // A record without a serial: matched by its device id; offset removed.
         edited.insert("XNG_SDR_3".into(), "driver=airspy".into());
         edited.insert("XNG_MODES".into(), "978uat=hfdl".into());
         assert_eq!(
             offsets_from_records(&edited, &recorded),
-            vec![("978uat".to_string(), Some(120.0)), ("usb-1-1.3".to_string(), None)]
+            vec![
+                ("978uat".to_string(), Some(120.0)),
+                ("usb-1-1.3".to_string(), None)
+            ]
         );
     }
 

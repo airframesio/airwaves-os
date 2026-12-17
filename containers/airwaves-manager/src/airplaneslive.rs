@@ -50,14 +50,24 @@ pub fn feed_config(mlat: bool) -> String {
 fn clean_name(raw: &str) -> String {
     raw.trim()
         .chars()
-        .map(|c| if c.is_ascii_alphanumeric() || c == '-' || c == '_' { c } else { '_' })
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || c == '-' || c == '_' {
+                c
+            } else {
+                '_'
+            }
+        })
         .collect()
 }
 
 /// Settle the settings the container is created with. The result is what
 /// gets recorded, so the UUID made here is kept.
 pub fn prepare(app: &mut CatalogApp) {
-    let uuid = app.env.get("UUID").map(|v| v.trim().to_string()).unwrap_or_default();
+    let uuid = app
+        .env
+        .get("UUID")
+        .map(|v| v.trim().to_string())
+        .unwrap_or_default();
     let uuid = if uuid.is_empty() {
         uuid::Uuid::new_v4().to_string()
     } else {
@@ -70,11 +80,15 @@ pub fn prepare(app: &mut CatalogApp) {
     // ENABLE_MLAT alone decides: the config carried over from the catalog or
     // the last install names MLAT whether or not it is wanted now.
     let mlat = app.env.get("ENABLE_MLAT").is_none_or(|v| {
-        matches!(v.trim().to_ascii_lowercase().as_str(), "" | "true" | "1" | "yes" | "on" | "enabled")
+        matches!(
+            v.trim().to_ascii_lowercase().as_str(),
+            "" | "true" | "1" | "yes" | "on" | "enabled"
+        )
     });
     app.env.insert("UUID".into(), uuid);
     app.env.insert("MLAT_USER".into(), name);
-    app.env.insert("ULTRAFEEDER_CONFIG".into(), feed_config(mlat));
+    app.env
+        .insert("ULTRAFEEDER_CONFIG".into(), feed_config(mlat));
 }
 
 #[derive(Debug, Serialize, Clone, Default, PartialEq)]
@@ -157,7 +171,8 @@ async fn ask_airplanes_live() -> (Result<NetworkStatus, String>, String) {
             .build()
             .map_err(|e| e.to_string())?;
         let res = client.get(STATUS_URL).send().await.map_err(|_| {
-            "Airplanes.live couldn't be reached. Check this device's internet connection.".to_string()
+            "Airplanes.live couldn't be reached. Check this device's internet connection."
+                .to_string()
         })?;
         if !res.status().is_success() {
             return Err(format!(
@@ -166,8 +181,9 @@ async fn ask_airplanes_live() -> (Result<NetworkStatus, String>, String) {
             ));
         }
         let body = res.text().await.map_err(|e| e.to_string())?;
-        parse_feed_status(&body)
-            .ok_or_else(|| "Airplanes.live sent a status this version doesn't understand.".to_string())
+        parse_feed_status(&body).ok_or_else(|| {
+            "Airplanes.live sent a status this version doesn't understand.".to_string()
+        })
     }
     .await;
     let checked_at = chrono::Utc::now().to_rfc3339();
@@ -232,9 +248,8 @@ mod tests {
     use super::*;
 
     fn app(env: &[(&str, &str)]) -> CatalogApp {
-        let raw = include_str!(
-            "../../../armbian/userpatches/extensions/airwaves-os/config/catalog.json"
-        );
+        let raw =
+            include_str!("../../../armbian/userpatches/extensions/airwaves-os/config/catalog.json");
         let mut app = serde_json::from_str::<Vec<CatalogApp>>(raw)
             .unwrap()
             .into_iter()
@@ -258,9 +273,15 @@ mod tests {
     fn prepare_settles_uuid_name_and_mlat() {
         let mut a = app(&[("ENABLE_MLAT", "false"), ("MLAT_USER", "Kevin's roof!")]);
         prepare(&mut a);
-        assert_eq!(a.env["ULTRAFEEDER_CONFIG"], "adsb,feed.airplanes.live,30004,beast_reduce_plus_out");
+        assert_eq!(
+            a.env["ULTRAFEEDER_CONFIG"],
+            "adsb,feed.airplanes.live,30004,beast_reduce_plus_out"
+        );
         assert_eq!(a.env["MLAT_USER"], "Kevin_s_roof_");
-        assert!(!crate::location::mlat_enabled(&a.env), "MLAT off must not ask for an exact location");
+        assert!(
+            !crate::location::mlat_enabled(&a.env),
+            "MLAT off must not ask for an exact location"
+        );
         let made = a.env["UUID"].clone();
         assert!(uuid::Uuid::parse_str(&made).is_ok_and(|u| !u.is_nil()));
 
