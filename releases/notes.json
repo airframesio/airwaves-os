@@ -4,7 +4,7 @@
   "releases": [
     {
       "version": "1.0.73",
-      "released": "",
+      "released": "2026-12-17",
       "title": "Hardware sensors",
       "summary": "See your device's temperatures, fan speeds and voltages, with a warning when something runs hot or the power supply can't keep up.",
       "changes": [
