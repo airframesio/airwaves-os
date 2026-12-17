@@ -58,11 +58,7 @@ pub struct SignalCheck {
 }
 
 /// Bands with signals nearly everywhere.
-pub const BANDS: [(&str, f64); 3] = [
-    ("FM broadcast", 98.0),
-    ("VHF aviation data", 131.0),
-    ("ADS-B", 1090.0),
-];
+pub const BANDS: [(&str, f64); 3] = [("FM broadcast", 98.0), ("VHF aviation data", 131.0), ("ADS-B", 1090.0)];
 
 fn results() -> &'static Mutex<HashMap<String, SignalCheck>> {
     static R: OnceLock<Mutex<HashMap<String, SignalCheck>>> = OnceLock::new();
@@ -71,10 +67,7 @@ fn results() -> &'static Mutex<HashMap<String, SignalCheck>> {
 
 /// The latest check of every radio checked since the manager started.
 pub fn latest() -> Vec<SignalCheck> {
-    let mut list: Vec<SignalCheck> = results()
-        .lock()
-        .map(|m| m.values().cloned().collect())
-        .unwrap_or_default();
+    let mut list: Vec<SignalCheck> = results().lock().map(|m| m.values().cloned().collect()).unwrap_or_default();
     list.sort_by(|a, b| a.radio_id.cmp(&b.radio_id));
     list
 }
@@ -121,9 +114,7 @@ async fn capture(serial: &str, mhz: f64) -> Result<Vec<u8>, String> {
     let out = tokio::time::timeout(
         Duration::from_secs(15),
         tokio::process::Command::new("rtl_sdr")
-            .args([
-                "-d", serial, "-f", &freq, "-s", &rate, "-g", GAIN_DB, "-n", &n, "-",
-            ])
+            .args(["-d", serial, "-f", &freq, "-s", &rate, "-g", GAIN_DB, "-n", &n, "-"])
             .kill_on_drop(true)
             .output(),
     )
@@ -132,10 +123,7 @@ async fn capture(serial: &str, mhz: f64) -> Result<Vec<u8>, String> {
     .map_err(|e| format!("Couldn't run rtl_sdr: {e}"))?;
     let stderr = String::from_utf8_lossy(&out.stderr);
     if stderr.contains("usb_claim_interface") || stderr.contains("Failed to open") {
-        return Err(
-            "The radio is in use by an app. Radios xng runs are checked by xng 0.32 or later."
-                .into(),
-        );
+        return Err("The radio is in use by an app. Radios xng runs are checked by xng 0.32 or later.".into());
     }
     if stderr.contains("No supported devices") || stderr.contains("No matching devices") {
         return Err("The radio wasn't found.".into());
@@ -154,9 +142,7 @@ pub fn analyze(band: &str, center_mhz: f64, iq: &[u8], rate: u32) -> BandReport 
     let norm: f32 = window.iter().sum::<f32>().powi(2);
     // Skip the DC spike and the band edges, where the RTL's filter rolls off.
     let edge = FFT / 10;
-    let kept: Vec<usize> = (edge..FFT - edge)
-        .filter(|&k| k.abs_diff(FFT / 2) > 4)
-        .collect();
+    let kept: Vec<usize> = (edge..FFT - edge).filter(|&k| k.abs_diff(FFT / 2) > 4).collect();
 
     let mut avg = vec![0f64; FFT];
     let mut frame_power = Vec::new();
@@ -221,11 +207,7 @@ pub fn analyze(band: &str, center_mhz: f64, iq: &[u8], rate: u32) -> BandReport 
         high = now;
     }
     let seconds = frames * FFT as f64 / rate as f64;
-    let bursts_per_s = if seconds > 0.0 {
-        bursts as f64 / seconds
-    } else {
-        0.0
-    };
+    let bursts_per_s = if seconds > 0.0 { bursts as f64 / seconds } else { 0.0 };
 
     let r1 = |v: f64| (v * 10.0).round() / 10.0;
     BandReport {
@@ -242,11 +224,7 @@ pub fn analyze(band: &str, center_mhz: f64, iq: &[u8], rate: u32) -> BandReport 
 
 /// A check made from xng's numbers for a radio it runs: one "band", the
 /// span xng captures, judged with the same rule.
-pub fn from_xng(
-    radio_id: &str,
-    center_hz: u64,
-    s: &crate::sdr_diagnostics::SignalHealth,
-) -> SignalCheck {
+pub fn from_xng(radio_id: &str, center_hz: u64, s: &crate::sdr_diagnostics::SignalHealth) -> SignalCheck {
     let heard = s.heard();
     SignalCheck {
         radio_id: radio_id.to_string(),
@@ -262,10 +240,7 @@ pub fn from_xng(
             bursts_per_s: s.bursts_per_s,
             heard,
         }],
-        checked_at: s
-            .updated_at
-            .clone()
-            .unwrap_or_else(|| chrono::Utc::now().to_rfc3339()),
+        checked_at: s.updated_at.clone().unwrap_or_else(|| chrono::Utc::now().to_rfc3339()),
     }
 }
 
@@ -288,9 +263,7 @@ fn xng_health_for<'a>(
 
 /// Checks from xng for every radio it runs and reports signal numbers for.
 async fn xng_checks(devices: &[crate::domain::SdrDevice]) -> Vec<SignalCheck> {
-    let crate::sdr_diagnostics::XngHealth::Radios(health) =
-        crate::sdr_diagnostics::fetch_radio_health().await
-    else {
+    let crate::sdr_diagnostics::XngHealth::Radios(health) = crate::sdr_diagnostics::fetch_radio_health().await else {
         return Vec::new();
     };
     devices
@@ -324,11 +297,10 @@ pub async fn run_check(
     // One radio at a time: each capture moves 2.4 MB/s over USB.
     static ONE_AT_A_TIME: OnceLock<tokio::sync::Mutex<()>> = OnceLock::new();
     let devices = state.hardware.list_sdr_devices()?;
-    let radio = devices.iter().find(|d| d.id == radio_id).ok_or_else(|| {
-        crate::error::AppError::NotFound(format!(
-            "SDR device {radio_id} is not currently connected"
-        ))
-    })?;
+    let radio = devices
+        .iter()
+        .find(|d| d.id == radio_id)
+        .ok_or_else(|| crate::error::AppError::NotFound(format!("SDR device {radio_id} is not currently connected")))?;
     // A radio xng runs: use xng's own numbers.
     if let Some(c) = xng_checks(std::slice::from_ref(radio)).await.pop() {
         remember(&c);
@@ -404,10 +376,7 @@ mod tests {
         fn gauss(&mut self) -> f32 {
             let mut s = 0.0;
             for _ in 0..12 {
-                self.0 = self
-                    .0
-                    .wrapping_mul(6364136223846793005)
-                    .wrapping_add(1442695040888963407);
+                self.0 = self.0.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
                 s += (self.0 >> 40) as f32 / (1u64 << 24) as f32;
             }
             s - 6.0
@@ -462,10 +431,7 @@ mod tests {
     fn a_spur_is_not_a_signal() {
         let iq = make(N, |t, r| {
             let ph = 2.0 * std::f32::consts::PI * 300_000.0 * t as f32 / RATE as f32;
-            (
-                0.03 * r.gauss() + 0.3 * ph.cos(),
-                0.03 * r.gauss() + 0.3 * ph.sin(),
-            )
+            (0.03 * r.gauss() + 0.3 * ph.cos(), 0.03 * r.gauss() + 0.3 * ph.sin())
         });
         let b = analyze("FM broadcast", 98.0, &iq, RATE);
         assert!(b.signal_margin_db > 20.0, "{b:?}");
@@ -477,13 +443,9 @@ mod tests {
         // A carrier swinging +-75 kHz around +400 kHz.
         let mut phase = 0f32;
         let iq = make(N, |t, r| {
-            let dev =
-                75_000.0 * (2.0 * std::f32::consts::PI * 1_000.0 * t as f32 / RATE as f32).sin();
+            let dev = 75_000.0 * (2.0 * std::f32::consts::PI * 1_000.0 * t as f32 / RATE as f32).sin();
             phase += 2.0 * std::f32::consts::PI * (400_000.0 + dev) / RATE as f32;
-            (
-                0.03 * r.gauss() + 0.3 * phase.cos(),
-                0.03 * r.gauss() + 0.3 * phase.sin(),
-            )
+            (0.03 * r.gauss() + 0.3 * phase.cos(), 0.03 * r.gauss() + 0.3 * phase.sin())
         });
         let b = analyze("FM broadcast", 98.0, &iq, RATE);
         assert!(b.wide_signals >= 1, "{b:?}");

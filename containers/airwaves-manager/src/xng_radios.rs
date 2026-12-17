@@ -360,7 +360,8 @@ pub async fn list(state: &AppState) -> Result<RadiosResponse, AppError> {
         .map(|d| {
             let usage = usage_for(d, &facts);
             let modes = crate::xng::supported_modes_for(d);
-            let suggested = (!modes.is_empty()).then(|| crate::xng::default_mode_for(d, rtl_index));
+            let suggested =
+                (!modes.is_empty()).then(|| crate::xng::default_mode_for(d, rtl_index));
             if matches!(d.device_type, SdrType::RtlSdr) {
                 rtl_index += 1;
             }

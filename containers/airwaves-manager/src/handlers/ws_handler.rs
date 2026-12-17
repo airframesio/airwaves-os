@@ -7,7 +7,10 @@ use futures::{SinkExt, StreamExt};
 use crate::AppState;
 
 /// WebSocket handler for broadcast events (stats, container changes)
-pub async fn ws_handler(ws: WebSocketUpgrade, State(state): State<AppState>) -> impl IntoResponse {
+pub async fn ws_handler(
+    ws: WebSocketUpgrade,
+    State(state): State<AppState>,
+) -> impl IntoResponse {
     ws.on_upgrade(move |socket| handle_events_socket(socket, state))
 }
 

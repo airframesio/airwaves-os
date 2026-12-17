@@ -63,8 +63,7 @@ pub async fn list_interfaces() -> Result<Json<Vec<NetworkInterface>>, AppError> 
 /// inet addr from the /sys/class/net/<iface>/.. tree isn't possible directly,
 /// so we parse /proc/net/fib_trie for local addresses per interface.
 fn parse_ip_addresses() -> std::collections::HashMap<String, Vec<String>> {
-    let mut result: std::collections::HashMap<String, Vec<String>> =
-        std::collections::HashMap::new();
+    let mut result: std::collections::HashMap<String, Vec<String>> = std::collections::HashMap::new();
 
     // Try reading from /proc/net/fib_trie - parse LOCAL entries
     // Alternatively, use the simpler approach of reading from /proc/net/route + ioctl

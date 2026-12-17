@@ -8,7 +8,9 @@ use crate::{AppError, AppState};
 const INSTALL_DIR: &str = "/etc/airwaves/install";
 
 /// GET /api/v1/system/disks — candidate internal disks to install onto.
-pub async fn get_disks(State(state): State<AppState>) -> Result<Json<serde_json::Value>, AppError> {
+pub async fn get_disks(
+    State(state): State<AppState>,
+) -> Result<Json<serde_json::Value>, AppError> {
     let raw = state.host.list_install_disks().await?;
     let disks: serde_json::Value = serde_json::from_str(&raw)
         .map_err(|e| AppError::Internal(format!("disk list parse failed: {e}")))?;
@@ -63,9 +65,7 @@ pub async fn start_install(
     );
 
     state.host.start_install(&req.device).await?;
-    Ok(Json(
-        serde_json::json!({ "status": "started", "device": req.device }),
-    ))
+    Ok(Json(serde_json::json!({ "status": "started", "device": req.device })))
 }
 
 /// GET /api/v1/system/install/progress — read the installer's status.json.

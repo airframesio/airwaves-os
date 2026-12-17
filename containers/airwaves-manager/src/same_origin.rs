@@ -89,38 +89,23 @@ mod tests {
 
     #[test]
     fn same_site_and_non_browser_requests_pass() {
-        let same = headers(&[
-            ("host", "airwaves-ab12cd.local"),
-            ("origin", "http://airwaves-ab12cd.local"),
-        ]);
+        let same = headers(&[("host", "airwaves-ab12cd.local"), ("origin", "http://airwaves-ab12cd.local")]);
         assert!(!cross_site(&Method::POST, &same));
         // nginx's $host drops the port; the browser's Origin keeps it.
-        let port = headers(&[
-            ("host", "192.168.1.20"),
-            ("origin", "http://192.168.1.20:8081"),
-        ]);
+        let port = headers(&[("host", "192.168.1.20"), ("origin", "http://192.168.1.20:8081")]);
         assert!(!cross_site(&Method::PUT, &port));
         let v6 = headers(&[("host", "[fe80::1]"), ("origin", "http://[fe80::1]:80")]);
         assert!(!cross_site(&Method::DELETE, &v6));
         // curl, the remote relay and Desktop send no Origin.
-        assert!(!cross_site(
-            &Method::POST,
-            &headers(&[("host", "localhost:8080")])
-        ));
+        assert!(!cross_site(&Method::POST, &headers(&[("host", "localhost:8080")])));
         // Vite dev server proxy.
-        let dev = headers(&[
-            ("host", "localhost:8080"),
-            ("origin", "http://localhost:5000"),
-        ]);
+        let dev = headers(&[("host", "localhost:8080"), ("origin", "http://localhost:5000")]);
         assert!(!cross_site(&Method::POST, &dev));
     }
 
     #[test]
     fn other_sites_are_refused_for_changes_and_websockets() {
-        let evil = headers(&[
-            ("host", "airwaves-ab12cd.local"),
-            ("origin", "http://evil.example"),
-        ]);
+        let evil = headers(&[("host", "airwaves-ab12cd.local"), ("origin", "http://evil.example")]);
         assert!(cross_site(&Method::POST, &evil));
         assert!(cross_site(&Method::DELETE, &evil));
         // Reads stay readable only by the same origin (no CORS headers).
@@ -134,10 +119,8 @@ mod tests {
         let null = headers(&[("host", "airwaves-ab12cd.local"), ("origin", "null")]);
         assert!(cross_site(&Method::POST, &null));
         // A look-alike name is still another host.
-        let lookalike = headers(&[
-            ("host", "airwaves-ab12cd.local"),
-            ("origin", "http://airwaves-ab12cd.local.evil.example"),
-        ]);
+        let lookalike =
+            headers(&[("host", "airwaves-ab12cd.local"), ("origin", "http://airwaves-ab12cd.local.evil.example")]);
         assert!(cross_site(&Method::POST, &lookalike));
     }
 }

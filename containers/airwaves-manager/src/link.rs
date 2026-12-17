@@ -193,11 +193,7 @@ pub async fn get_device(Query(q): Query<HashMap<String, String>>) -> Result<Json
             let v = match r.json::<Value>().await {
                 Ok(v) => v,
                 // Not cached: only a complete answer is.
-                Err(_) => {
-                    return Ok(Json(
-                        json!({ "linked": true, "error": "Airframes sent an incomplete answer" }),
-                    ))
-                }
+                Err(_) => return Ok(Json(json!({ "linked": true, "error": "Airframes sent an incomplete answer" }))),
             };
             let mut out = json!({ "linked": true, "device_id": v.pointer("/device/id") });
             for k in ["device", "account", "entitlements", "stations"] {

@@ -101,16 +101,7 @@ pub async fn get_status(State(state): State<AppState>) -> Result<Json<WifiStatus
     // SSID of the active AP on this interface.
     let ssid = state
         .host
-        .nmcli_capture(&[
-            "-t",
-            "-f",
-            "ACTIVE,SSID",
-            "device",
-            "wifi",
-            "list",
-            "ifname",
-            &iface,
-        ])
+        .nmcli_capture(&["-t", "-f", "ACTIVE,SSID", "device", "wifi", "list", "ifname", &iface])
         .await
         .and_then(|out| {
             out.lines().find_map(|l| {
@@ -156,34 +147,10 @@ pub async fn scan_networks(
 ) -> Result<Json<Vec<WifiNetwork>>, AppError> {
     if is_simulated() {
         return Ok(Json(vec![
-            WifiNetwork {
-                ssid: "AirwavesNet".to_string(),
-                signal: 92,
-                security: "WPA2".to_string(),
-                frequency: "2.4 GHz".to_string(),
-                connected: false,
-            },
-            WifiNetwork {
-                ssid: "HomeWiFi-5G".to_string(),
-                signal: 74,
-                security: "WPA2".to_string(),
-                frequency: "5 GHz".to_string(),
-                connected: false,
-            },
-            WifiNetwork {
-                ssid: "Neighbor_Guest".to_string(),
-                signal: 55,
-                security: "WPA2".to_string(),
-                frequency: "2.4 GHz".to_string(),
-                connected: false,
-            },
-            WifiNetwork {
-                ssid: "CoffeeShop".to_string(),
-                signal: 40,
-                security: "".to_string(),
-                frequency: "2.4 GHz".to_string(),
-                connected: false,
-            },
+            WifiNetwork { ssid: "AirwavesNet".to_string(), signal: 92, security: "WPA2".to_string(), frequency: "2.4 GHz".to_string(), connected: false },
+            WifiNetwork { ssid: "HomeWiFi-5G".to_string(), signal: 74, security: "WPA2".to_string(), frequency: "5 GHz".to_string(), connected: false },
+            WifiNetwork { ssid: "Neighbor_Guest".to_string(), signal: 55, security: "WPA2".to_string(), frequency: "2.4 GHz".to_string(), connected: false },
+            WifiNetwork { ssid: "CoffeeShop".to_string(), signal: 40, security: "".to_string(), frequency: "2.4 GHz".to_string(), connected: false },
         ]));
     }
 
@@ -220,22 +187,10 @@ pub async fn scan_networks(
         let signal: i32 = f[2].trim().parse().unwrap_or(0);
         let security = {
             let s = f[3].trim();
-            if s.is_empty() {
-                "Open".to_string()
-            } else {
-                s.to_string()
-            }
+            if s.is_empty() { "Open".to_string() } else { s.to_string() }
         };
-        let freq_mhz: u32 = f[4]
-            .split_whitespace()
-            .next()
-            .and_then(|s| s.parse().ok())
-            .unwrap_or(0);
-        let frequency = if freq_mhz >= 5000 {
-            "5 GHz".to_string()
-        } else {
-            "2.4 GHz".to_string()
-        };
+        let freq_mhz: u32 = f[4].split_whitespace().next().and_then(|s| s.parse().ok()).unwrap_or(0);
+        let frequency = if freq_mhz >= 5000 { "5 GHz".to_string() } else { "2.4 GHz".to_string() };
         networks.push(WifiNetwork {
             ssid,
             signal,

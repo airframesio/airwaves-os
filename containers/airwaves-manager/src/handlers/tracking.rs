@@ -317,9 +317,10 @@ pub(crate) async fn collect_vehicles() -> (Vec<Vehicle>, Vec<TrackingSource>) {
                 // current, else from xng, whose newer position never gets
                 // auto_rx's older prediction attached.
                 if autorx_count > 0 && v.vehicle_type == "sonde" {
-                    if let Some(kept) = vehicles.iter_mut().find(|k| {
-                        k.source == crate::autorx::APP_ID && crate::autorx::same_sonde(k, &v)
-                    }) {
+                    if let Some(kept) = vehicles
+                        .iter_mut()
+                        .find(|k| k.source == crate::autorx::APP_ID && crate::autorx::same_sonde(k, &v))
+                    {
                         crate::autorx::merge_xng(kept, v);
                         continue;
                     }

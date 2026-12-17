@@ -405,10 +405,7 @@ pub async fn put_location(
         // auto_rx's station.cfg must still be valid with the new location
         // (SondeHub and APRS uploads need one): say so now rather than save
         // a location its re-apply would then refuse.
-        if position_apps(&config)
-            .iter()
-            .any(|id| id == crate::autorx::APP_ID)
-        {
+        if position_apps(&config).iter().any(|id| id == crate::autorx::APP_ID) {
             let env = crate::handlers::apps::recorded_app_env(&config, crate::autorx::APP_ID);
             crate::autorx::render_station_cfg(&env, crate::autorx::station_position(&env, &config))
                 .map_err(|e| AppError::BadRequest(format!("radiosonde_auto_rx: {e}")))?;

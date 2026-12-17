@@ -923,12 +923,11 @@ mod tests {
         let got: Vec<&str> = d[0].notes.iter().map(|n| n.version.as_str()).collect();
         assert_eq!(got, vec!["0.38.0", "0.37.0", "0.36.0"]);
         // Build tags aren't versions: no notes rather than wrong ones.
-        let app: serde_json::Value =
-            serde_json::from_str(r#"{"changelog":[{"version":"1.0.0","changes":["x"]}]}"#).unwrap();
-        assert!(
-            UpdaterAdapter::app_notes_in_range(&app, Some("latest-build-1"), Some("1.0.0"))
-                .is_empty()
-        );
+        let app: serde_json::Value = serde_json::from_str(
+            r#"{"changelog":[{"version":"1.0.0","changes":["x"]}]}"#,
+        )
+        .unwrap();
+        assert!(UpdaterAdapter::app_notes_in_range(&app, Some("latest-build-1"), Some("1.0.0")).is_empty());
     }
 
     /// The catalog's changelogs must parse, newest first, and the newest
@@ -946,16 +945,8 @@ mod tests {
                 .iter()
                 .map(|n| UpdaterAdapter::parse_version(&n.version).expect("x.y.z"))
                 .collect();
-            assert!(
-                versions.windows(2).all(|w| w[0] > w[1]),
-                "{}: newest first",
-                app.id
-            );
-            assert!(
-                app.changelog.iter().all(|n| !n.changes.is_empty()),
-                "{}",
-                app.id
-            );
+            assert!(versions.windows(2).all(|w| w[0] > w[1]), "{}: newest first", app.id);
+            assert!(app.changelog.iter().all(|n| !n.changes.is_empty()), "{}", app.id);
         }
     }
 

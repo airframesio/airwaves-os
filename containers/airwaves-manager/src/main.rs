@@ -12,6 +12,8 @@ mod airframes;
 mod airplaneslive;
 mod airspy_probe;
 mod app_sources;
+mod link;
+mod location;
 mod auto_update;
 mod autorx;
 mod backup;
@@ -20,30 +22,28 @@ mod domain;
 mod error;
 mod forwarding;
 mod handlers;
-mod link;
-mod location;
 mod message_stats;
 mod military;
 mod netinstall;
 mod planewatch;
-mod ports;
-mod profiling;
-mod radio_settings;
 mod remote;
 mod same_origin;
+mod ports;
+mod profiling;
 mod sdr;
 mod sdr_diagnostics;
+mod radio_settings;
 mod sdr_models;
 mod sdr_serials;
 mod sensors;
 mod signal_check;
 mod sonde_scan;
 mod usb_buses;
-mod ws;
 mod xng;
 mod xng_gateway;
 mod xng_live;
 mod xng_radios;
+mod ws;
 
 pub use error::AppError;
 
@@ -64,466 +64,147 @@ pub struct AppState {
 fn api_router(state: AppState) -> Router {
     Router::new()
         // System endpoints
-        .route(
-            "/api/v1/system/info",
-            axum::routing::get(handlers::system::get_info),
-        )
-        .route(
-            "/api/v1/system/stats",
-            axum::routing::get(handlers::system::get_stats),
-        )
-        .route(
-            "/api/v1/system/overview",
-            axum::routing::get(handlers::system::get_overview),
-        )
+        .route("/api/v1/system/info", axum::routing::get(handlers::system::get_info))
+        .route("/api/v1/system/stats", axum::routing::get(handlers::system::get_stats))
+        .route("/api/v1/system/overview", axum::routing::get(handlers::system::get_overview))
         // Host control (privileged operations on the host)
-        .route(
-            "/api/v1/system/hostname",
-            axum::routing::post(handlers::host::set_hostname),
-        )
-        .route(
-            "/api/v1/system/reboot",
-            axum::routing::post(handlers::host::reboot),
-        )
-        .route(
-            "/api/v1/system/shutdown",
-            axum::routing::post(handlers::host::shutdown),
-        )
-        .route(
-            "/api/v1/system/timezone",
-            axum::routing::post(handlers::host::set_timezone),
-        )
-        .route(
-            "/api/v1/system/service/restart",
-            axum::routing::post(handlers::host::restart_service),
-        )
+        .route("/api/v1/system/hostname", axum::routing::post(handlers::host::set_hostname))
+        .route("/api/v1/system/reboot", axum::routing::post(handlers::host::reboot))
+        .route("/api/v1/system/shutdown", axum::routing::post(handlers::host::shutdown))
+        .route("/api/v1/system/timezone", axum::routing::post(handlers::host::set_timezone))
+        .route("/api/v1/system/service/restart", axum::routing::post(handlers::host::restart_service))
         // Host SSH server on/off
-        .route(
-            "/api/v1/system/ssh",
-            axum::routing::get(handlers::ssh::get_ssh),
-        )
-        .route(
-            "/api/v1/system/ssh",
-            axum::routing::put(handlers::ssh::set_ssh),
-        )
+        .route("/api/v1/system/ssh", axum::routing::get(handlers::ssh::get_ssh))
+        .route("/api/v1/system/ssh", axum::routing::put(handlers::ssh::set_ssh))
         // System updater
-        .route(
-            "/api/v1/system/update/status",
-            axum::routing::get(handlers::update::get_status),
-        )
-        .route(
-            "/api/v1/system/update/check",
-            axum::routing::post(handlers::update::check),
-        )
-        .route(
-            "/api/v1/system/update/apply",
-            axum::routing::post(handlers::update::apply),
-        )
-        .route(
-            "/api/v1/system/update/progress",
-            axum::routing::get(handlers::update::progress),
-        )
-        .route(
-            "/api/v1/system/update/channel",
-            axum::routing::post(handlers::update::set_channel),
-        )
-        .route(
-            "/api/v1/system/update/refresh",
-            axum::routing::post(handlers::update::refresh),
-        )
+        .route("/api/v1/system/update/status", axum::routing::get(handlers::update::get_status))
+        .route("/api/v1/system/update/check", axum::routing::post(handlers::update::check))
+        .route("/api/v1/system/update/apply", axum::routing::post(handlers::update::apply))
+        .route("/api/v1/system/update/progress", axum::routing::get(handlers::update::progress))
+        .route("/api/v1/system/update/channel", axum::routing::post(handlers::update::set_channel))
+        .route("/api/v1/system/update/refresh", axum::routing::post(handlers::update::refresh))
         // Install-to-disk (live USB -> internal disk)
-        .route(
-            "/api/v1/system/disks",
-            axum::routing::get(handlers::install::get_disks),
-        )
-        .route(
-            "/api/v1/system/install",
-            axum::routing::post(handlers::install::start_install),
-        )
-        .route(
-            "/api/v1/system/install/progress",
-            axum::routing::get(handlers::install::get_progress),
-        )
+        .route("/api/v1/system/disks", axum::routing::get(handlers::install::get_disks))
+        .route("/api/v1/system/install", axum::routing::post(handlers::install::start_install))
+        .route("/api/v1/system/install/progress", axum::routing::get(handlers::install::get_progress))
         // Container endpoints
-        .route(
-            "/api/v1/containers",
-            axum::routing::get(handlers::containers::list),
-        )
-        .route(
-            "/api/v1/containers/stats",
-            axum::routing::get(handlers::containers::stats),
-        )
-        .route(
-            "/api/v1/containers/{id}/start",
-            axum::routing::post(handlers::containers::start),
-        )
-        .route(
-            "/api/v1/containers/{id}/stop",
-            axum::routing::post(handlers::containers::stop),
-        )
-        .route(
-            "/api/v1/containers/{id}/restart",
-            axum::routing::post(handlers::containers::restart),
-        )
-        .route(
-            "/api/v1/containers/{id}/logs",
-            axum::routing::get(handlers::containers::logs),
-        )
+        .route("/api/v1/containers", axum::routing::get(handlers::containers::list))
+        .route("/api/v1/containers/stats", axum::routing::get(handlers::containers::stats))
+        .route("/api/v1/containers/{id}/start", axum::routing::post(handlers::containers::start))
+        .route("/api/v1/containers/{id}/stop", axum::routing::post(handlers::containers::stop))
+        .route("/api/v1/containers/{id}/restart", axum::routing::post(handlers::containers::restart))
+        .route("/api/v1/containers/{id}/logs", axum::routing::get(handlers::containers::logs))
         // Hardware endpoints
-        .route(
-            "/api/v1/hardware/devices",
-            axum::routing::get(handlers::hardware::list_devices),
-        )
-        .route(
-            "/api/v1/hardware/sdr",
-            axum::routing::get(handlers::hardware::list_sdr),
-        )
-        .route(
-            "/api/v1/hardware/sdr/serials",
-            axum::routing::post(sdr_serials::write_serials),
-        )
-        .route(
-            "/api/v1/hardware/sdr/models",
-            axum::routing::get(sdr_models::list_models),
-        )
-        .route(
-            "/api/v1/hardware/sdr/signal-checks",
-            axum::routing::get(signal_check::list_checks),
-        )
-        .route(
-            "/api/v1/hardware/sdr/{id}/signal-check",
-            axum::routing::post(signal_check::run_check),
-        )
-        .route(
-            "/api/v1/hardware/sensors",
-            axum::routing::get(sensors::get_sensors),
-        )
-        .route(
-            "/api/v1/hardware/sensors/detect",
-            axum::routing::post(sensors::detect),
-        )
-        .route(
-            "/api/v1/hardware/usb/buses",
-            axum::routing::get(usb_buses::get_buses),
-        )
-        .route(
-            "/api/v1/hardware/sdr/diagnostics",
-            axum::routing::get(sdr_diagnostics::get_diagnostics),
-        )
-        .route(
-            "/api/v1/hardware/sdr/sonde-scan",
-            axum::routing::get(sonde_scan::get_sonde_scan),
-        )
-        .route(
-            "/api/v1/hardware/sdr/{id}",
-            axum::routing::put(handlers::hardware::update_sdr),
-        )
-        .route(
-            "/api/v1/hardware/sdr/{id}/model",
-            axum::routing::put(handlers::hardware::set_sdr_model),
-        )
-        .route(
-            "/api/v1/hardware/sdr/settings",
-            axum::routing::get(handlers::hardware::list_sdr_settings),
-        )
-        .route(
-            "/api/v1/hardware/sdr/{id}/settings",
-            axum::routing::put(handlers::hardware::set_sdr_settings),
-        )
-        .route(
-            "/api/v1/hardware/sdrplay-license",
-            axum::routing::put(handlers::hardware::set_sdrplay_license),
-        )
+        .route("/api/v1/hardware/devices", axum::routing::get(handlers::hardware::list_devices))
+        .route("/api/v1/hardware/sdr", axum::routing::get(handlers::hardware::list_sdr))
+        .route("/api/v1/hardware/sdr/serials", axum::routing::post(sdr_serials::write_serials))
+        .route("/api/v1/hardware/sdr/models", axum::routing::get(sdr_models::list_models))
+        .route("/api/v1/hardware/sdr/signal-checks", axum::routing::get(signal_check::list_checks))
+        .route("/api/v1/hardware/sdr/{id}/signal-check", axum::routing::post(signal_check::run_check))
+        .route("/api/v1/hardware/sensors", axum::routing::get(sensors::get_sensors))
+        .route("/api/v1/hardware/sensors/detect", axum::routing::post(sensors::detect))
+        .route("/api/v1/hardware/usb/buses", axum::routing::get(usb_buses::get_buses))
+        .route("/api/v1/hardware/sdr/diagnostics", axum::routing::get(sdr_diagnostics::get_diagnostics))
+        .route("/api/v1/hardware/sdr/sonde-scan", axum::routing::get(sonde_scan::get_sonde_scan))
+        .route("/api/v1/hardware/sdr/{id}", axum::routing::put(handlers::hardware::update_sdr))
+        .route("/api/v1/hardware/sdr/{id}/model", axum::routing::put(handlers::hardware::set_sdr_model))
+        .route("/api/v1/hardware/sdr/settings", axum::routing::get(handlers::hardware::list_sdr_settings))
+        .route("/api/v1/hardware/sdr/{id}/settings", axum::routing::put(handlers::hardware::set_sdr_settings))
+        .route("/api/v1/hardware/sdrplay-license", axum::routing::put(handlers::hardware::set_sdrplay_license))
         // Network endpoints
-        .route(
-            "/api/v1/network/interfaces",
-            axum::routing::get(handlers::network::list_interfaces),
-        )
+        .route("/api/v1/network/interfaces", axum::routing::get(handlers::network::list_interfaces))
         // WiFi endpoints
-        .route(
-            "/api/v1/wifi/status",
-            axum::routing::get(handlers::wifi::get_status),
-        )
-        .route(
-            "/api/v1/wifi/scan",
-            axum::routing::get(handlers::wifi::scan_networks),
-        )
-        .route(
-            "/api/v1/wifi/connect",
-            axum::routing::post(handlers::wifi::connect),
-        )
+        .route("/api/v1/wifi/status", axum::routing::get(handlers::wifi::get_status))
+        .route("/api/v1/wifi/scan", axum::routing::get(handlers::wifi::scan_networks))
+        .route("/api/v1/wifi/connect", axum::routing::post(handlers::wifi::connect))
         // App proxy management
-        .route(
-            "/api/v1/proxy/list",
-            axum::routing::get(handlers::proxy::list_proxies),
-        )
-        .route(
-            "/api/v1/proxy/generate",
-            axum::routing::post(handlers::proxy::generate_nginx_config),
-        )
+        .route("/api/v1/proxy/list", axum::routing::get(handlers::proxy::list_proxies))
+        .route("/api/v1/proxy/generate", axum::routing::post(handlers::proxy::generate_nginx_config))
         // Config endpoints
-        .route(
-            "/api/v1/config",
-            axum::routing::get(handlers::config::get_config),
-        )
-        .route(
-            "/api/v1/location",
-            axum::routing::get(location::get_location).put(location::put_location),
-        )
-        .route(
-            "/api/v1/location/detect",
-            axum::routing::get(location::detect_location),
-        )
-        .route(
-            "/api/v1/config",
-            axum::routing::put(handlers::config::update_config),
-        )
-        .route(
-            "/api/v1/config/backup",
-            axum::routing::get(handlers::config::export_backup),
-        )
-        .route(
-            "/api/v1/config/restore",
-            axum::routing::post(handlers::config::import_backup),
-        )
+        .route("/api/v1/config", axum::routing::get(handlers::config::get_config))
+        .route("/api/v1/location", axum::routing::get(location::get_location).put(location::put_location))
+        .route("/api/v1/location/detect", axum::routing::get(location::detect_location))
+        .route("/api/v1/config", axum::routing::put(handlers::config::update_config))
+        .route("/api/v1/config/backup", axum::routing::get(handlers::config::export_backup))
+        .route("/api/v1/config/restore", axum::routing::post(handlers::config::import_backup))
         // App catalog endpoints
-        .route(
-            "/api/v1/apps/catalog",
-            axum::routing::get(handlers::apps::list_catalog),
-        )
-        .route(
-            "/api/v1/apps/install",
-            axum::routing::post(handlers::apps::install_app),
-        )
-        .route(
-            "/api/v1/apps/xng/radios",
-            axum::routing::get(xng_radios::get_radios),
-        )
-        .route(
-            "/api/v1/apps/xng/airframes",
-            axum::routing::get(xng_gateway::get_gateway),
-        )
-        .route(
-            "/api/v1/apps/plane-watch/status",
-            axum::routing::get(planewatch::get_status),
-        )
-        .route(
-            "/api/v1/apps/airplanes-live/status",
-            axum::routing::get(airplaneslive::get_status),
-        )
-        .route(
-            "/api/v1/apps/radiosonde-auto-rx/status",
-            axum::routing::get(autorx::get_status),
-        )
-        .route(
-            "/api/v1/apps/{id}/sources",
-            axum::routing::get(app_sources::get_sources),
-        )
+        .route("/api/v1/apps/catalog", axum::routing::get(handlers::apps::list_catalog))
+        .route("/api/v1/apps/install", axum::routing::post(handlers::apps::install_app))
+        .route("/api/v1/apps/xng/radios", axum::routing::get(xng_radios::get_radios))
+        .route("/api/v1/apps/xng/airframes", axum::routing::get(xng_gateway::get_gateway))
+        .route("/api/v1/apps/plane-watch/status", axum::routing::get(planewatch::get_status))
+        .route("/api/v1/apps/airplanes-live/status", axum::routing::get(airplaneslive::get_status))
+        .route("/api/v1/apps/radiosonde-auto-rx/status", axum::routing::get(autorx::get_status))
+        .route("/api/v1/apps/{id}/sources", axum::routing::get(app_sources::get_sources))
         .route(
             "/api/v1/apps/{id}/config",
             axum::routing::put(handlers::apps::update_app_config),
         )
-        .route(
-            "/api/v1/apps/{id}",
-            axum::routing::delete(handlers::apps::uninstall_app),
-        )
+        .route("/api/v1/apps/{id}", axum::routing::delete(handlers::apps::uninstall_app))
         // Automatic app updates
-        .route(
-            "/api/v1/apps/auto-update",
-            axum::routing::get(handlers::auto_update::get_auto_update),
-        )
-        .route(
-            "/api/v1/apps/auto-update",
-            axum::routing::put(handlers::auto_update::set_auto_update),
-        )
-        .route(
-            "/api/v1/apps/auto-update/run",
-            axum::routing::post(handlers::auto_update::run_auto_update),
-        )
+        .route("/api/v1/apps/auto-update", axum::routing::get(handlers::auto_update::get_auto_update))
+        .route("/api/v1/apps/auto-update", axum::routing::put(handlers::auto_update::set_auto_update))
+        .route("/api/v1/apps/auto-update/run", axum::routing::post(handlers::auto_update::run_auto_update))
         // Tracking (aircraft/ship positions from decoder containers)
-        .route(
-            "/api/v1/tracking/vehicles",
-            axum::routing::get(handlers::tracking::get_vehicles),
-        )
-        .route(
-            "/api/v1/military",
-            axum::routing::get(military::get_military),
-        )
-        .route(
-            "/api/v1/military/watchlist",
-            axum::routing::put(military::put_watchlist),
-        )
+        .route("/api/v1/tracking/vehicles", axum::routing::get(handlers::tracking::get_vehicles))
+        .route("/api/v1/military", axum::routing::get(military::get_military))
+        .route("/api/v1/military/watchlist", axum::routing::put(military::put_watchlist))
         // Fleet management (multi-node)
-        .route(
-            "/api/v1/fleet",
-            axum::routing::get(handlers::fleet::get_fleet),
-        )
-        .route(
-            "/api/v1/fleet/discover",
-            axum::routing::get(handlers::fleet::discover_nodes),
-        )
-        .route(
-            "/api/v1/fleet/pair",
-            axum::routing::post(handlers::fleet::pair_node),
-        )
-        .route(
-            "/api/v1/fleet/{id}",
-            axum::routing::delete(handlers::fleet::unpair_node),
-        )
+        .route("/api/v1/fleet", axum::routing::get(handlers::fleet::get_fleet))
+        .route("/api/v1/fleet/discover", axum::routing::get(handlers::fleet::discover_nodes))
+        .route("/api/v1/fleet/pair", axum::routing::post(handlers::fleet::pair_node))
+        .route("/api/v1/fleet/{id}", axum::routing::delete(handlers::fleet::unpair_node))
         // Feed management endpoints
-        .route(
-            "/api/v1/airframes/account",
-            axum::routing::get(airframes::get_account).delete(airframes::sign_out),
-        )
-        .route(
-            "/api/v1/airframes/device",
-            axum::routing::get(link::get_device),
-        )
+        .route("/api/v1/airframes/account", axum::routing::get(airframes::get_account).delete(airframes::sign_out))
+        .route("/api/v1/airframes/device", axum::routing::get(link::get_device))
         // Device analytics sent to Airframes on plans that include them (docs/AIRFRAMES.md)
-        .route(
-            "/api/v1/analytics/status",
-            axum::routing::get(device_analytics::get_status),
-        )
-        .route(
-            "/api/v1/analytics/settings",
-            axum::routing::put(device_analytics::put_settings),
-        )
-        .route(
-            "/api/v1/analytics/preview",
-            axum::routing::get(device_analytics::get_preview),
-        )
-        .route(
-            "/api/v1/airframes/signin/start",
-            axum::routing::post(airframes::start_signin),
-        )
-        .route(
-            "/api/v1/airframes/signin/poll",
-            axum::routing::post(airframes::poll_signin),
-        )
-        .route(
-            "/api/v1/airframes/atc/frequencies",
-            axum::routing::get(airframes::atc_frequencies),
-        )
-        .route(
-            "/api/v1/airframes/atc/frequency-reports",
-            axum::routing::post(airframes::atc_frequency_report),
-        )
+        .route("/api/v1/analytics/status", axum::routing::get(device_analytics::get_status))
+        .route("/api/v1/analytics/settings", axum::routing::put(device_analytics::put_settings))
+        .route("/api/v1/analytics/preview", axum::routing::get(device_analytics::get_preview))
+        .route("/api/v1/airframes/signin/start", axum::routing::post(airframes::start_signin))
+        .route("/api/v1/airframes/signin/poll", axum::routing::post(airframes::poll_signin))
+        .route("/api/v1/airframes/atc/frequencies", axum::routing::get(airframes::atc_frequencies))
+        .route("/api/v1/airframes/atc/frequency-reports", axum::routing::post(airframes::atc_frequency_report))
         // Backups (docs/AIRFRAMES.md)
-        .route(
-            "/api/v1/backups",
-            axum::routing::get(handlers::backups::get_backups),
-        )
-        .route(
-            "/api/v1/backups/settings",
-            axum::routing::put(handlers::backups::put_settings),
-        )
-        .route(
-            "/api/v1/backups/cloud",
-            axum::routing::post(handlers::backups::start_cloud),
-        )
-        .route(
-            "/api/v1/backups/cloud/{id}",
-            axum::routing::delete(handlers::backups::delete_cloud),
-        )
-        .route(
-            "/api/v1/backups/local",
-            axum::routing::post(handlers::backups::download_local),
-        )
+        .route("/api/v1/backups", axum::routing::get(handlers::backups::get_backups))
+        .route("/api/v1/backups/settings", axum::routing::put(handlers::backups::put_settings))
+        .route("/api/v1/backups/cloud", axum::routing::post(handlers::backups::start_cloud))
+        .route("/api/v1/backups/cloud/{id}", axum::routing::delete(handlers::backups::delete_cloud))
+        .route("/api/v1/backups/local", axum::routing::post(handlers::backups::download_local))
         .route(
             "/api/v1/backups/restore/local",
-            axum::routing::post(handlers::backups::restore_local).layer(
-                axum::extract::DefaultBodyLimit::max(handlers::backups::MAX_UPLOAD),
-            ),
+            axum::routing::post(handlers::backups::restore_local)
+                .layer(axum::extract::DefaultBodyLimit::max(handlers::backups::MAX_UPLOAD)),
         )
-        .route(
-            "/api/v1/backups/restore/cloud/{id}",
-            axum::routing::post(handlers::backups::restore_cloud),
-        )
-        .route(
-            "/api/v1/backups/restore/apply",
-            axum::routing::post(handlers::backups::apply_restore),
-        )
-        .route(
-            "/api/v1/backups/restore",
-            axum::routing::delete(handlers::backups::discard_restore),
-        )
+        .route("/api/v1/backups/restore/cloud/{id}", axum::routing::post(handlers::backups::restore_cloud))
+        .route("/api/v1/backups/restore/apply", axum::routing::post(handlers::backups::apply_restore))
+        .route("/api/v1/backups/restore", axum::routing::delete(handlers::backups::discard_restore))
         // Remote control from the owner's Airframes account (remote.rs)
-        .route(
-            "/api/v1/remote",
-            axum::routing::get(remote::get_remote).put(remote::put_remote),
-        )
+        .route("/api/v1/remote", axum::routing::get(remote::get_remote).put(remote::put_remote))
         // Opt-in hardware profiling (docs/PROFILING.md)
         .route(
             "/api/v1/profiling",
             axum::routing::get(profiling::get_status).put(profiling::put_settings),
         )
-        .route(
-            "/api/v1/profiling/preview",
-            axum::routing::get(profiling::get_preview),
-        )
-        .route(
-            "/api/v1/profiling/send",
-            axum::routing::post(profiling::send_now),
-        )
-        .route(
-            "/api/v1/profiling/forget",
-            axum::routing::post(profiling::forget),
-        )
-        .route(
-            "/api/v1/feeds",
-            axum::routing::get(handlers::feeds::list_feeds),
-        )
-        .route(
-            "/api/v1/feeds",
-            axum::routing::post(handlers::feeds::upsert_feed),
-        )
-        .route(
-            "/api/v1/feeds/{id}",
-            axum::routing::delete(handlers::feeds::delete_feed),
-        )
+        .route("/api/v1/profiling/preview", axum::routing::get(profiling::get_preview))
+        .route("/api/v1/profiling/send", axum::routing::post(profiling::send_now))
+        .route("/api/v1/profiling/forget", axum::routing::post(profiling::forget))
+        .route("/api/v1/feeds", axum::routing::get(handlers::feeds::list_feeds))
+        .route("/api/v1/feeds", axum::routing::post(handlers::feeds::upsert_feed))
+        .route("/api/v1/feeds/{id}", axum::routing::delete(handlers::feeds::delete_feed))
         // Message forwarding (multi-node)
-        .route(
-            "/api/v1/messages/ingest",
-            axum::routing::post(handlers::forwarding::ingest_messages),
-        )
-        .route(
-            "/api/v1/messages",
-            axum::routing::get(handlers::forwarding::get_messages),
-        )
-        .route(
-            "/api/v1/messages/stats",
-            axum::routing::get(handlers::forwarding::get_message_stats),
-        )
-        .route(
-            "/api/v1/forwarding/config",
-            axum::routing::get(handlers::forwarding::get_forwarding_config),
-        )
-        .route(
-            "/api/v1/forwarding/config",
-            axum::routing::put(handlers::forwarding::set_forwarding_config),
-        )
-        .route(
-            "/api/v1/forwarding/stats",
-            axum::routing::get(handlers::forwarding::get_forwarding_stats),
-        )
-        .route(
-            "/api/v1/messages/simulate",
-            axum::routing::post(handlers::forwarding::simulate_messages),
-        )
+        .route("/api/v1/messages/ingest", axum::routing::post(handlers::forwarding::ingest_messages))
+        .route("/api/v1/messages", axum::routing::get(handlers::forwarding::get_messages))
+        .route("/api/v1/messages/stats", axum::routing::get(handlers::forwarding::get_message_stats))
+        .route("/api/v1/forwarding/config", axum::routing::get(handlers::forwarding::get_forwarding_config))
+        .route("/api/v1/forwarding/config", axum::routing::put(handlers::forwarding::set_forwarding_config))
+        .route("/api/v1/forwarding/stats", axum::routing::get(handlers::forwarding::get_forwarding_stats))
+        .route("/api/v1/messages/simulate", axum::routing::post(handlers::forwarding::simulate_messages))
         // Command execution (web terminal)
-        .route(
-            "/api/v1/system/exec",
-            axum::routing::post(handlers::exec::exec_command),
-        )
+        .route("/api/v1/system/exec", axum::routing::post(handlers::exec::exec_command))
         // WebSocket
-        .route(
-            "/ws/events",
-            axum::routing::get(handlers::ws_handler::ws_handler),
-        )
-        .route(
-            "/ws/logs/{id}",
-            axum::routing::get(handlers::ws_handler::ws_logs_handler),
-        )
+        .route("/ws/events", axum::routing::get(handlers::ws_handler::ws_handler))
+        .route("/ws/logs/{id}", axum::routing::get(handlers::ws_handler::ws_logs_handler))
         // Health
         .route("/health", axum::routing::get(handlers::health))
         .layer(axum::extract::DefaultBodyLimit::max(1024 * 1024)) // 1MB max request body
@@ -539,10 +220,8 @@ fn api_router(state: AppState) -> Router {
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
     tracing_subscriber::registry()
-        .with(
-            tracing_subscriber::EnvFilter::try_from_default_env()
-                .unwrap_or_else(|_| "airwaves_manager=info,tower_http=info".into()),
-        )
+        .with(tracing_subscriber::EnvFilter::try_from_default_env()
+            .unwrap_or_else(|_| "airwaves_manager=info,tower_http=info".into()))
         .with(tracing_subscriber::fmt::layer())
         .init();
 
@@ -572,34 +251,34 @@ async fn main() -> anyhow::Result<()> {
     };
 
     /// Join the apps network (see `DockerAdapter::join_apps_network`), retrying
-    /// while Docker or the network isn't ready. Inside Docker the hostname is the
-    /// container id; outside Docker (development) there is nothing to join.
-    fn spawn_apps_network_join(docker: Arc<adapters::DockerAdapter>) {
-        if !std::path::Path::new("/.dockerenv").exists() {
-            return;
-        }
-        let me = std::env::var("HOSTNAME")
-            .ok()
-            .filter(|h| !h.is_empty())
-            .unwrap_or_else(|| "airwaves-manager".to_string());
-        tokio::spawn(async move {
-            for attempt in 1..=10u64 {
-                match docker.join_apps_network(&me).await {
-                    Ok(true) => {
-                        tracing::info!("Joined the {} network", adapters::docker::APPS_NETWORK);
-                        return;
-                    }
-                    Ok(false) => return,
-                    Err(e) => {
-                        tracing::warn!("Could not join the apps network (try {attempt}): {e}");
-                        tokio::time::sleep(std::time::Duration::from_secs(5 * attempt)).await;
-                    }
+/// while Docker or the network isn't ready. Inside Docker the hostname is the
+/// container id; outside Docker (development) there is nothing to join.
+fn spawn_apps_network_join(docker: Arc<adapters::DockerAdapter>) {
+    if !std::path::Path::new("/.dockerenv").exists() {
+        return;
+    }
+    let me = std::env::var("HOSTNAME")
+        .ok()
+        .filter(|h| !h.is_empty())
+        .unwrap_or_else(|| "airwaves-manager".to_string());
+    tokio::spawn(async move {
+        for attempt in 1..=10u64 {
+            match docker.join_apps_network(&me).await {
+                Ok(true) => {
+                    tracing::info!("Joined the {} network", adapters::docker::APPS_NETWORK);
+                    return;
+                }
+                Ok(false) => return,
+                Err(e) => {
+                    tracing::warn!("Could not join the apps network (try {attempt}): {e}");
+                    tokio::time::sleep(std::time::Duration::from_secs(5 * attempt)).await;
                 }
             }
-        });
-    }
+        }
+    });
+}
 
-    // Spawn background event broadcasters
+// Spawn background event broadcasters
     spawn_stats_broadcaster(state.system.clone(), state.events_tx.clone());
     spawn_docker_event_watcher(state.docker.clone(), state.events_tx.clone());
     spawn_update_checker(state.updater.clone(), state.events_tx.clone());
@@ -674,7 +353,10 @@ async fn shutdown_signal() {
 }
 
 /// Broadcasts system stats to WebSocket clients every 5 seconds
-fn spawn_stats_broadcaster(system: Arc<adapters::SystemAdapter>, tx: broadcast::Sender<ws::Event>) {
+fn spawn_stats_broadcaster(
+    system: Arc<adapters::SystemAdapter>,
+    tx: broadcast::Sender<ws::Event>,
+) {
     use crate::ports::SystemPort;
 
     tokio::spawn(async move {
@@ -708,10 +390,7 @@ fn spawn_app_reconciler(state: AppState) {
         tokio::time::sleep(std::time::Duration::from_secs(20)).await;
 
         if let Err(e) = handlers::apps::migrate_acarsdec_output_policy(&state).await {
-            tracing::warn!(
-                "App reconcile: failed ACARS decoder output migration: {}",
-                e
-            );
+            tracing::warn!("App reconcile: failed ACARS decoder output migration: {}", e);
         }
 
         if let Err(e) = handlers::apps::migrate_sdr_assignment_metadata(&state).await {
@@ -804,7 +483,10 @@ fn spawn_app_reconciler(state: AppState) {
 }
 
 /// Periodically checks for system updates and broadcasts when one is available.
-fn spawn_update_checker(updater: Arc<adapters::UpdaterAdapter>, tx: broadcast::Sender<ws::Event>) {
+fn spawn_update_checker(
+    updater: Arc<adapters::UpdaterAdapter>,
+    tx: broadcast::Sender<ws::Event>,
+) {
     use crate::ports::UpdatePort;
 
     tokio::spawn(async move {

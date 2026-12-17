@@ -159,9 +159,10 @@ pub async fn set_sdr_model(
     Json(request): Json<SetSdrModelRequest>,
 ) -> Result<Json<SdrDevice>, AppError> {
     let physical = state.hardware.list_sdr_devices()?;
-    let device = physical.iter().find(|d| d.id == device_id).ok_or_else(|| {
-        AppError::NotFound(format!("SDR device {device_id} is not currently connected"))
-    })?;
+    let device = physical
+        .iter()
+        .find(|d| d.id == device_id)
+        .ok_or_else(|| AppError::NotFound(format!("SDR device {device_id} is not currently connected")))?;
     let model = clean_optional(request.model);
     if let Some(m) = model.as_deref() {
         let fits = crate::sdr_models::alternatives(device.vendor_id, device.product_id)
@@ -216,8 +217,7 @@ fn restart_xng(state: &AppState, config: &AirwavesConfig) -> Vec<String> {
     let app = id.clone();
     tokio::spawn(async move {
         if let Err(e) =
-            crate::handlers::apps::reapply_app(&st, &app, std::collections::HashMap::new(), None)
-                .await
+            crate::handlers::apps::reapply_app(&st, &app, std::collections::HashMap::new(), None).await
         {
             tracing::warn!("Radio settings changed, but re-creating {app} failed: {e}");
         }
@@ -268,9 +268,10 @@ pub async fn set_sdr_settings(
     let mut devices = state.hardware.list_sdr_devices()?;
     crate::sdr::annotate_sdr_devices(&mut devices, &before);
     apply_sdr_overrides(&mut devices, &before);
-    let device = devices.iter().find(|d| d.id == device_id).ok_or_else(|| {
-        AppError::NotFound(format!("SDR device {device_id} is not currently connected"))
-    })?;
+    let device = devices
+        .iter()
+        .find(|d| d.id == device_id)
+        .ok_or_else(|| AppError::NotFound(format!("SDR device {device_id} is not currently connected")))?;
     let model = crate::sdr_models::for_device(device);
     let controls = model.controls.clone().unwrap_or_default();
     settings.validate(&controls).map_err(AppError::BadRequest)?;
@@ -336,9 +337,7 @@ pub(crate) async fn save_radio_offsets(
         }
         .validate(&Default::default())
         .map_err(AppError::BadRequest)?;
-        tracing::info!(
-            "Radio {key}: frequency offset {offset:?} MHz (typed on xng's radio record)"
-        );
+        tracing::info!("Radio {key}: frequency offset {offset:?} MHz (typed on xng's radio record)");
         if !s.is_empty() {
             all.insert(key.clone(), s);
         }

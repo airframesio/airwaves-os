@@ -7,7 +7,9 @@ use crate::domain::AirwavesConfig;
 use crate::ports::ConfigPort;
 use crate::{AppError, AppState};
 
-pub async fn get_config(State(state): State<AppState>) -> Result<Json<AirwavesConfig>, AppError> {
+pub async fn get_config(
+    State(state): State<AppState>,
+) -> Result<Json<AirwavesConfig>, AppError> {
     let config = state.config.read_config().await?;
     Ok(Json(config))
 }
@@ -102,7 +104,9 @@ pub struct SystemBackup {
     pub catalog: Value,
 }
 
-pub async fn export_backup(State(state): State<AppState>) -> Result<Json<SystemBackup>, AppError> {
+pub async fn export_backup(
+    State(state): State<AppState>,
+) -> Result<Json<SystemBackup>, AppError> {
     let config = state.config.read_config().await?;
     let mut config_value = serde_json::to_value(&config)?;
     redact_secrets(&mut config_value);
