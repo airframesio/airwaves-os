@@ -3,6 +3,18 @@
   "_comment": "Plain-language notes for each Airwaves OS release, shown on the control panel's Updates page. Add an entry before pinning a release (scripts/pin-manifest.py checks). Areas: manager (System manager), control (Control panel), catalog (App catalog: app versions), system (host OS files and scripts).",
   "releases": [
     {
+      "version": "1.0.74",
+      "released": "2026-12-17",
+      "title": "Clearer app versions and logs",
+      "summary": "My apps now shows the version an app is really running, and says so when its log can't be loaded.",
+      "changes": [
+        {
+          "area": "control",
+          "text": "My apps shows the version each app is actually running, with a note when a newer version is available (Settings, Auto-update Apps, Check now installs it). Before, it showed the catalog's version, so an app that hadn't updated yet looked up to date. If an app's log can't be loaded, the Logs tab now says why instead of showing an empty log, and its reload button works."
+        }
+      ]
+    },
+    {
       "version": "1.0.73",
       "released": "2026-12-17",
       "title": "Hardware sensors",
