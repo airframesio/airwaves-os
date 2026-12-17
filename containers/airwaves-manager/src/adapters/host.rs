@@ -1,5 +1,9 @@
 use std::process::Command;
 
+/// `sensors` ran past its time limit (a wedged I2C or SMBus).
+#[derive(Debug)]
+pub struct TimedOut;
+
 use crate::error::AppError;
 use crate::ports::HostPort;
 
@@ -152,6 +156,77 @@ impl HostAdapter {
         full.push("nmcli".to_string());
         full.extend(args.iter().map(|s| s.to_string()));
         self.run(full).await
+    }
+
+    /// `sensors -j` on the host (lm-sensors, images from 1.0.73). Returns
+    /// stdout even when `sensors` exits 1 (one chip failed, the rest read).
+    /// None when it isn't installed or prints nothing.
+    pub async fn sensors_json(&self) -> Result<Option<String>, TimedOut> {
+        let mut cmd = if self.via_nsenter {
+            let mut c = tokio::process::Command::new("nsenter");
+            c.args(["-t", "1", "-m", "-u", "-i", "-n", "-p", "--", "sensors", "-j"]);
+            c
+        } else {
+            let mut c = tokio::process::Command::new("sensors");
+            c.arg("-j");
+            c
+        };
+        // A hung `sensors` (a wedged I2C bus) is killed when the timeout
+        // drops the future, so polling can't pile processes up.
+        cmd.kill_on_drop(true).stdin(std::process::Stdio::null());
+        let Ok(out) = tokio::time::timeout(std::time::Duration::from_secs(8), cmd.output()).await else {
+            return Err(TimedOut);
+        };
+        let Ok(out) = out else { return Ok(None) };
+        let text = String::from_utf8_lossy(&out.stdout).trim().to_string();
+        Ok((!text.is_empty()).then_some(text))
+    }
+
+    /// Whether a command exists on the host (`command -v`). Only fixed names
+    /// are passed by callers.
+    pub async fn has_command(&self, name: &'static str) -> bool {
+        self.run_capture(vec!["sh".into(), "-c".into(), format!("command -v {name}")])
+            .await
+            .is_some_and(|s| !s.trim().is_empty())
+    }
+
+    /// Loads sensor drivers on the host. Images from 1.0.73 have
+    /// `airwaves-sensors-setup` (probes x86 with sensors-detect, writes
+    /// /etc/modules-load.d/airwaves-sensors.conf). Older images get the CPU
+    /// and SATA drive temperature drivers loaded and kept for next boot.
+    pub async fn sensors_setup(&self) -> Result<crate::sensors::SetupResult, AppError> {
+        const SCRIPT: &str = "/opt/airwaves/scripts/airwaves-sensors-setup";
+        const CONF: &str = "/etc/modules-load.d/airwaves-sensors.conf";
+        let root = std::env::var("HOST_ROOT").unwrap_or_default();
+        let read_conf = || {
+            std::fs::read_to_string(format!("{root}{CONF}"))
+                .unwrap_or_default()
+                .lines()
+                .map(str::trim)
+                .filter(|l| !l.is_empty() && !l.starts_with('#'))
+                .map(str::to_string)
+                .collect::<Vec<_>>()
+        };
+        if std::path::Path::new(&format!("{root}{SCRIPT}")).exists() {
+            self.run(vec![SCRIPT.into(), "--force".into()]).await?;
+            return Ok(crate::sensors::SetupResult { method: "sensors-detect", loaded: read_conf() });
+        }
+        if !matches!(std::env::consts::ARCH, "x86_64" | "x86") {
+            return Ok(crate::sensors::SetupResult { method: "device-tree", loaded: vec![] });
+        }
+        let mut loaded = vec![];
+        for m in ["coretemp", "k10temp", "drivetemp"] {
+            if self.run(vec!["modprobe".into(), "-q".into(), m.into()]).await.is_ok() {
+                loaded.push(m.to_string());
+            }
+        }
+        if !loaded.is_empty() {
+            let body = format!("# Airwaves OS - hardware sensor drivers\n{}\n", loaded.join("\n"));
+            // Module names are from the fixed list above.
+            self.run(vec!["sh".into(), "-c".into(), format!("printf '%s' '{body}' > {CONF}")])
+                .await?;
+        }
+        Ok(crate::sensors::SetupResult { method: "modprobe", loaded })
     }
 
     /// Count upgradable apt packages on the host (best-effort, uses cached

@@ -4,7 +4,10 @@
 //! device's load in the background and, once per chosen interval (hourly to
 //! weekly, daily by default), sends one anonymous summary: the hardware
 //! (board, CPU, memory, disk size), CPU, memory, load and temperature
-//! (average, 95th percentile and peak), power or heat throttling, the SDR
+//! (average, 95th percentile and peak), power or heat throttling, the
+//! hardware sensors (hottest reading per kind of part, the slowest fan,
+//! how often a reading was past its warning or critical limit, the sensor
+//! driver names), the SDR
 //! models and which app uses each, and every app's CPU, memory and message
 //! rate. The summaries let the project say which hardware handles which
 //! decoders and radios.
@@ -229,6 +232,149 @@ impl Series {
     }
 }
 
+/// The hardware sensors at one point in time (`crate::sensors`).
+#[derive(Debug, Default, Clone)]
+pub struct SensorPoint {
+    /// Hottest temperature per kind of part (`cpu`, `storage`, `board`...).
+    pub hottest: BTreeMap<String, f32>,
+    /// The slowest fan that is spinning (stopped headers are often unused).
+    pub slowest_fan_rpm: Option<f32>,
+    /// A reading was past its warning limit (or a fan stopped).
+    pub warn: bool,
+    /// A reading was past its critical limit.
+    pub crit: bool,
+    /// Under-voltage now (a voltage's low-critical alarm or the Pi flag).
+    pub under_voltage: bool,
+    /// Driver names (`coretemp`, `nvme`, `cpu_thermal`): no ids or serials.
+    pub chips: Vec<String>,
+    /// `lm-sensors`, `lm-sensors-container` or `sysfs`.
+    pub source: String,
+}
+
+impl SensorPoint {
+    pub fn from_report(r: &crate::sensors::SensorsReport) -> Option<SensorPoint> {
+        use crate::sensors::{Kind, Status};
+        if r.chips.is_empty() {
+            return None;
+        }
+        let mut p = SensorPoint {
+            source: r.source.clone(),
+            under_voltage: r.throttling.as_ref().is_some_and(|t| t.under_voltage_now),
+            ..Default::default()
+        };
+        for chip in &r.chips {
+            if is_word(&chip.name, 32) && !p.chips.contains(&chip.name) {
+                p.chips.push(chip.name.clone());
+            }
+            let cat = serde_json::to_value(chip.category)
+                .ok()
+                .and_then(|v| v.as_str().map(str::to_string))
+                .unwrap_or_else(|| "other".into());
+            for reading in &chip.readings {
+                match reading.status {
+                    Status::Crit => p.crit = true,
+                    Status::Warn => p.warn = true,
+                    Status::Ok => {}
+                }
+                // Only a low-critical alarm is under-voltage; crit/emergency
+                // alarms on a voltage are over-voltage.
+                if reading.kind == Kind::Voltage && reading.alarms.iter().any(|a| a == "lcrit_alarm") {
+                    p.under_voltage = true;
+                }
+                let Some(v) = reading.value else { continue };
+                match reading.kind {
+                    Kind::Temperature => {
+                        let e = p.hottest.entry(cat.clone()).or_insert(v as f32);
+                        *e = e.max(v as f32);
+                    }
+                    Kind::Fan if v > 0.0 => {
+                        p.slowest_fan_rpm = Some(p.slowest_fan_rpm.map_or(v as f32, |m| m.min(v as f32)));
+                    }
+                    _ => {}
+                }
+            }
+        }
+        p.chips.sort();
+        Some(p)
+    }
+}
+
+/// Everything the sensors told over the window.
+#[derive(Debug, Default, Clone)]
+struct SensorWindow {
+    samples: u32,
+    hottest: BTreeMap<String, Series>,
+    fan: Series,
+    fan_min: Option<f32>,
+    warn: u32,
+    crit: u32,
+    under_voltage: u32,
+    chips: std::collections::BTreeSet<String>,
+    source: Option<String>,
+}
+
+impl SensorWindow {
+    fn add(&mut self, p: &SensorPoint) {
+        self.samples += 1;
+        for (k, v) in &p.hottest {
+            self.hottest.entry(k.clone()).or_default().push(*v);
+        }
+        if let Some(f) = p.slowest_fan_rpm {
+            self.fan.push(f);
+            self.fan_min = Some(self.fan_min.map_or(f, |m| m.min(f)));
+        }
+        self.warn += (p.warn && !p.crit) as u32;
+        self.crit += p.crit as u32;
+        self.under_voltage += p.under_voltage as u32;
+        self.chips.extend(p.chips.iter().cloned());
+        self.source = Some(p.source.clone());
+    }
+
+    fn extend(&mut self, newer: SensorWindow) {
+        if newer.samples == 0 {
+            return;
+        }
+        self.samples += newer.samples;
+        for (k, v) in newer.hottest {
+            self.hottest.entry(k).or_default().extend(v);
+        }
+        self.fan.extend(newer.fan);
+        self.fan_min = match (self.fan_min, newer.fan_min) {
+            (Some(a), Some(b)) => Some(a.min(b)),
+            (a, b) => a.or(b),
+        };
+        self.warn += newer.warn;
+        self.crit += newer.crit;
+        self.under_voltage += newer.under_voltage;
+        self.chips.extend(newer.chips);
+        self.source = newer.source.or(self.source.take());
+    }
+
+    fn json(&self) -> Value {
+        if self.samples == 0 {
+            return Value::Null;
+        }
+        // One decimal, but a share above zero never rounds down to 0.
+        let pct = |n: u32| match n {
+            0 => 0.0,
+            _ => ((n as f64 / self.samples as f64 * 1000.0).round() / 10.0).max(0.1),
+        };
+        let hottest: BTreeMap<&String, Value> =
+            self.hottest.iter().map(|(k, s)| (k, stat_json(s))).collect();
+        json!({
+            "source": self.source,
+            "chips": self.chips,
+            "samples": self.samples,
+            "temperature_c": hottest,
+            "slowest_fan_rpm": stat_json(&self.fan),
+            "slowest_fan_rpm_min": self.fan_min.map(round1),
+            "warn_percent": pct(self.warn),
+            "crit_percent": pct(self.crit),
+            "under_voltage_percent": pct(self.under_voltage),
+        })
+    }
+}
+
 /// One point in time.
 #[derive(Debug, Default, Clone)]
 pub struct Sample {
@@ -238,6 +384,7 @@ pub struct Sample {
     pub load_1m: f32,
     pub temperature_c: Option<f32>,
     pub disk_percent: f32,
+    pub sensors: Option<SensorPoint>,
     /// (app id, CPU percent of the whole host, memory MB)
     pub apps: Vec<(String, f32, f32)>,
     pub messages_per_minute: f64,
@@ -262,6 +409,7 @@ pub struct Window {
     memory: Series,
     load: Series,
     temperature: Series,
+    sensors: SensorWindow,
     disk_percent: f32,
     apps: BTreeMap<String, AppSeries>,
     messages: Series,
@@ -279,6 +427,9 @@ impl Window {
         self.load.push(s.load_1m);
         if let Some(t) = s.temperature_c {
             self.temperature.push(t);
+        }
+        if let Some(p) = &s.sensors {
+            self.sensors.add(p);
         }
         self.disk_percent = s.disk_percent;
         for (id, cpu, mem) in &s.apps {
@@ -311,6 +462,7 @@ impl Window {
         self.memory.extend(newer.memory);
         self.load.extend(newer.load);
         self.temperature.extend(newer.temperature);
+        self.sensors.extend(newer.sensors);
         self.disk_percent = newer.disk_percent;
         for (id, a) in newer.apps {
             let mine = self.apps.entry(id).or_default();
@@ -423,6 +575,10 @@ async fn collect(state: &AppState) -> Sample {
         s.temperature_c = stats.temperature;
         s.disk_percent = stats.disk_percent;
     }
+    s.sensors = crate::sensors::read(state)
+        .await
+        .ok()
+        .and_then(|r| SensorPoint::from_report(&r));
     let known = known_app_ids().await;
     if let Ok(containers) = state.docker.container_stats().await {
         for c in containers {
@@ -609,6 +765,7 @@ pub fn build_report(settings: &ProfilingSettings, w: &Window, f: &Facts, now: i6
             "disk_percent": round1(w.disk_percent),
         },
         "throttling": f.throttling,
+        "sensors": w.sensors.json(),
         "sdrs": sdrs,
         "apps": apps,
         "messages_per_minute": stat_json(&w.messages),
@@ -1090,6 +1247,7 @@ mod tests {
             load_1m: 1.0,
             temperature_c: Some(55.0),
             disk_percent: 20.0,
+            sensors: None,
             apps: vec![("xng".into(), cpu / 2.0, 120.0)],
             messages_per_minute: 30.0,
             messages_by_decoder: [("xng".to_string(), 30.0)].into(),
@@ -1300,5 +1458,39 @@ mod tests {
         let s = settings_from_config(&c);
         assert!(s.enabled);
         assert_eq!(s.interval_hours, DEFAULT_INTERVAL_HOURS);
+    }
+
+    #[test]
+    fn sensors_summary_in_report() {
+        let lm = json!({
+            "coretemp-isa-0000": {"Package id 0": {"temp1_input": 52.0, "temp1_max": 105.0, "temp1_crit": 105.0}},
+            "nvme-pci-0100": {"Composite": {"temp1_input": 41.0, "temp1_max": 83.0, "temp1_crit": 85.0}},
+            "it8613-isa-0a30": {"fan1": {"fan1_input": 1200.0}, "fan2": {"fan2_input": 0.0}}
+        });
+        let sys = std::env::temp_dir().join(format!("aw-prof-sensors-{}", std::process::id()));
+        let report = crate::sensors::build(Some(("lm-sensors", lm)), &sys, None, true);
+        let p = SensorPoint::from_report(&report).unwrap();
+        assert_eq!(p.chips, vec!["coretemp", "it8613", "nvme"]);
+        assert_eq!(p.slowest_fan_rpm, Some(1200.0), "stopped fan left out");
+        let mut w = Window::default();
+        let mut a = sample(1_000, 20.0);
+        a.sensors = Some(p.clone());
+        w.add(&a);
+        let mut b = sample(1_120, 20.0);
+        let mut hot = p.clone();
+        hot.hottest.insert("cpu".into(), 99.0);
+        hot.warn = true;
+        b.sensors = Some(hot);
+        w.add(&b);
+        w.add(&sample(1_240, 20.0));
+        let r = build_report(&settings(), &w, &facts(), 1_300);
+        let sn = &r["sensors"];
+        assert_eq!(sn["samples"], 2);
+        assert_eq!(sn["temperature_c"]["cpu"]["max"], 99.0);
+        assert_eq!(sn["temperature_c"]["storage"]["max"], 41.0);
+        assert_eq!(sn["warn_percent"], 50.0);
+        assert_eq!(sn["slowest_fan_rpm_min"], 1200.0);
+        assert!(!r.to_string().contains("isa-0"), "no chip ids or addresses");
+        assert!(build_report(&settings(), &Window::default(), &facts(), 1_300)["sensors"].is_null());
     }
 }

@@ -224,7 +224,9 @@ impl SystemPort for SystemAdapter {
                 let label = c.label();
                 label.contains("CPU") || label.contains("cpu") || label.contains("SoC")
             })
-            .and_then(|c| c.temperature());
+            .and_then(|c| c.temperature())
+            // Intel N100 and friends: coretemp labels say "Package id 0".
+            .or_else(crate::sensors::cpu_temperature_sysfs);
 
         let load_avg = System::load_average();
 

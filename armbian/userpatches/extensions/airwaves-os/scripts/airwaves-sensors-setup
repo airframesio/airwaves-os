@@ -1,0 +1,72 @@
+#!/bin/sh
+#
+# Airwaves OS - hardware sensor drivers
+#
+# Loads the drivers for the board's temperature, fan and voltage sensors so
+# lm-sensors and the control app can read them. Runs once at first boot
+# (airwaves-sensors.service); `--force` runs it again (the control app's
+# "Look for more sensors" button).
+#
+# Only x86 boards are probed. ARM boards (Raspberry Pi, Rockchip) describe
+# their sensors in the device tree, so the kernel already loads them, and
+# probing I2C buses there can upset HATs and other add-on boards.
+#
+set -u
+
+STATE_DIR=/var/lib/airwaves
+STAMP="$STATE_DIR/sensors-setup.done"
+CONF=/etc/modules-load.d/airwaves-sensors.conf
+LOG="$STATE_DIR/sensors-detect.log"
+
+if [ "${1:-}" != "--force" ] && [ -e "$STAMP" ]; then
+	exit 0
+fi
+mkdir -p "$STATE_DIR"
+
+case "$(uname -m)" in
+x86_64 | i?86) ;;
+*)
+	echo "airwaves-sensors-setup: $(uname -m) board, sensors come from the device tree; nothing to probe"
+	touch "$STAMP"
+	exit 0
+	;;
+esac
+
+modules=""
+add_module() {
+	case " $modules " in
+	*" $1 "*) return ;;
+	esac
+	if modprobe -q "$1" 2>/dev/null; then
+		modules="$modules $1"
+	fi
+}
+
+# CPU and drive temperatures. coretemp/k10temp only bind to matching CPUs;
+# drivetemp reads SATA drive temperatures (NVMe drives report theirs already).
+add_module coretemp
+add_module k10temp
+add_module drivetemp
+
+# lm-sensors' own probe with its default answers: chipset and Super I/O
+# chips (motherboard fans and voltages). It prints the drivers to load
+# between "#----cut here----" lines; nothing else on the system is changed.
+if command -v sensors-detect >/dev/null 2>&1; then
+	if timeout 180 sensors-detect --auto >"$LOG" 2>&1 </dev/null; then :; fi
+	for m in $(awk '/^#----cut here----/{n++; next} n==1 && !/^#/ && NF {print $1}' "$LOG"); do
+		add_module "$m"
+	done
+fi
+
+# Only mark setup done once the list is saved, so a failed write (read-only
+# or full root) is tried again at the next boot.
+if ! {
+	echo "# Airwaves OS - hardware sensor drivers (airwaves-sensors-setup)"
+	for m in $modules; do echo "$m"; done
+} >"$CONF"; then
+	echo "airwaves-sensors-setup: could not write $CONF" >&2
+	exit 1
+fi
+
+touch "$STAMP" || exit 1
+echo "airwaves-sensors-setup: loaded${modules:- nothing}"

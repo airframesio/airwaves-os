@@ -33,6 +33,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     usbutils \
     rtl-sdr \
     util-linux \
+    lm-sensors \
     && rm -rf /var/lib/apt/lists/*
 
 COPY --from=builder /build/target/release/airwaves-manager /usr/local/bin/
