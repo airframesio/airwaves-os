@@ -3,6 +3,18 @@
   "_comment": "Plain-language notes for each Airwaves OS release, shown on the control panel's Updates page. Add an entry before pinning a release (scripts/pin-manifest.py checks). Areas: manager (System manager), control (Control panel), catalog (App catalog: app versions), system (host OS files and scripts).",
   "releases": [
     {
+      "version": "1.0.76",
+      "released": "2026-12-19",
+      "title": "More radiosonde data",
+      "summary": "xng 0.42.3 reads more from iMet-54, RS92 and MTS01 radiosondes.",
+      "changes": [
+        {
+          "area": "catalog",
+          "text": "xng 0.42.3: iMet-54 radiosondes now show battery voltage, CPU and inner temperature, and every GPS satellite with its signal level (plus pressure on sondes that carry the sensor). RS92 radiosondes say whether an ozone instrument is attached and pass its readings on to SondeHub. MTS01 radiosondes report how many satellites they use."
+        }
+      ]
+    },
+    {
       "version": "1.0.75",
       "released": "2026-12-17",
       "title": "Cleaner xng logs",
