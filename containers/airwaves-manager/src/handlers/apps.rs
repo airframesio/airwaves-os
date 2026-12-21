@@ -157,7 +157,7 @@ pub(crate) fn configure_acarsdec_output_policy(
     app: &mut CatalogApp,
     acarshub_installed: bool,
 ) -> Result<(), AppError> {
-    if app.id != "acarsdec" {
+    if app.id != "acarsdec" || crate::routes::acars::paused(&app.env) {
         return Ok(());
     }
 
@@ -271,7 +271,7 @@ pub async fn install_app(
     configure_acarsdec_output_policy(&mut app, acarshub_installed)?;
 
     let mut bundled_apps = if app.id == "acarshub" {
-        prepare_acarshub_bundle(&catalog, &mut app)
+        prepare_acarshub_bundle(&catalog, &mut app, Some(&config))
     } else {
         Vec::new()
     };
@@ -440,7 +440,7 @@ async fn reapply_with_reclaim(
     configure_acarsdec_output_policy(&mut app, acarshub_installed)?;
 
     let mut bundled_apps = if app.id == "acarshub" {
-        prepare_acarshub_bundle(&catalog, &mut app)
+        prepare_acarshub_bundle(&catalog, &mut app, Some(&config))
     } else {
         Vec::new()
     };
@@ -669,7 +669,32 @@ fn with_connection(list: &str, extra: &str) -> String {
     items.join(",")
 }
 
-fn prepare_acarshub_bundle(catalog: &[CatalogApp], hub: &mut CatalogApp) -> Vec<CatalogApp> {
+fn preserve_decoder_output(
+    source: &mut CatalogApp,
+    previous: &std::collections::HashMap<String, String>,
+    existing: bool,
+) {
+    // Rebuilding an existing companion is not consent to restore a removed
+    // destination, change a custom one or resume a paused one.
+    if crate::routes::acars::paused(previous) || (existing && previous.contains_key("OUTPUT_SERVER")) {
+        for key in [
+            ACARSDEC_FORWARD_TO_HUB_KEY, "OUTPUT_SERVER", "OUTPUT_SERVER_PORT",
+            "OUTPUT_SERVER_MODE", crate::routes::acars::PAUSED, "ACARSDEC_COMMAND_EXTRA",
+        ] {
+            if let Some(value) = previous.get(key) {
+                source.env.insert(key.into(), value.clone());
+            } else if key == ACARSDEC_FORWARD_TO_HUB_KEY {
+                source.env.insert(key.into(), "false".into());
+            }
+        }
+    }
+}
+
+fn prepare_acarshub_bundle(
+    catalog: &[CatalogApp],
+    hub: &mut CatalogApp,
+    config: Option<&crate::domain::AirwavesConfig>,
+) -> Vec<CatalogApp> {
     let mut bundled = Vec::new();
 
     if env_enabled(&hub.env, "ENABLE_LOCAL_ACARSDEC") {
@@ -722,6 +747,11 @@ fn prepare_acarshub_bundle(catalog: &[CatalogApp], hub: &mut CatalogApp) -> Vec<
                     source.env.get("TZ").map(String::as_str).unwrap_or("UTC"),
                 ),
             );
+            if let Some(config) = config {
+                let previous = recorded_app_env(config, "acarsdec");
+                let existing = env_enabled(&recorded_app_env(config, "acarshub"), "ENABLE_LOCAL_ACARSDEC");
+                preserve_decoder_output(&mut source, &previous, existing);
+            }
             bundled.push(source);
         }
     }
@@ -1337,7 +1367,7 @@ mod tests {
         hub.env
             .insert("ENABLE_LOCAL_DUMPVDL2".to_string(), "true".to_string());
 
-        let bundled = prepare_acarshub_bundle(&catalog, &mut hub);
+        let bundled = prepare_acarshub_bundle(&catalog, &mut hub, None);
         let vdl2 = bundled.iter().find(|a| a.id == "dumpvdl2").unwrap();
 
         assert_eq!(
@@ -1348,7 +1378,7 @@ mod tests {
         assert!(!vdl2.env.contains_key("SERVER_PORT"));
 
         // Saving again does not add the connection twice.
-        prepare_acarshub_bundle(&catalog, &mut hub);
+        prepare_acarshub_bundle(&catalog, &mut hub, None);
         assert_eq!(
             hub.env.get("VDLM_CONNECTIONS").map(String::as_str),
             Some("udp://0.0.0.0:5555,zmq://airwaves-dumpvdl2:5555")
@@ -1364,6 +1394,28 @@ mod tests {
             app.env.insert((*key).to_string(), (*value).to_string());
         }
         app
+    }
+
+    #[test]
+    fn hub_refresh_preserves_paused_and_removed_decoder_outputs() {
+        let mut app = acarsdec_app(&[
+            (ACARSDEC_FORWARD_TO_HUB_KEY, "true"),
+            ("OUTPUT_SERVER", "airwaves-acarshub"),
+            ("OUTPUT_SERVER_PORT", "5550"),
+            ("OUTPUT_SERVER_MODE", "udp"),
+        ]);
+        let mut previous = app.env.clone();
+        previous.insert(crate::routes::acars::PAUSED.into(), "true".into());
+        preserve_decoder_output(&mut app, &previous, true);
+        configure_acarsdec_output_policy(&mut app, false).unwrap();
+        assert!(!repair_recorded_acarsdec_output_env(&mut app.env, false));
+        assert_eq!(app.env, previous);
+        app.env.remove(crate::routes::acars::PAUSED);
+        assert!(configure_acarsdec_output_policy(&mut app, false).is_err());
+        previous.remove(crate::routes::acars::PAUSED);
+        clear_acarsdec_local_hub_output(&mut previous);
+        preserve_decoder_output(&mut app, &previous, true);
+        assert_eq!(app.env, previous);
     }
 
     #[test]

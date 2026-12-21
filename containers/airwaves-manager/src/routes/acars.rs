@@ -5,7 +5,7 @@ use crate::handlers::apps::{configure_acarsdec_output_policy, ACARSDEC_FORWARD_T
 use lifecycle::Action;
 
 pub const APP: &str = "acarsdec";
-const PAUSED: &str = "AIRWAVES_PAUSED_ACARS_OUTPUT";
+pub(crate) const PAUSED: &str = "AIRWAVES_PAUSED_ACARS_OUTPUT";
 const FIELDS: [&str; 3] = ["OUTPUT_SERVER", "OUTPUT_SERVER_PORT", "OUTPUT_SERVER_MODE"];
 
 pub(super) fn owns(row: &Route) -> bool {
