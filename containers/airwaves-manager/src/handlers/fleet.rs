@@ -488,9 +488,14 @@ fn host_ip_json(args: &[&str]) -> Option<serde_json::Value> {
     serde_json::from_slice(&output.stdout).ok()
 }
 
+/// Ask the host kernel for its route. This does not send any packets.
+pub(crate) fn primary_route() -> Option<serde_json::Value> {
+    host_ip_json(&["-4", "-j", "route", "get", "1.1.1.1"])
+}
+
 /// The host's LAN address (the source of its route to the internet).
 fn get_primary_ip() -> String {
-    host_ip_json(&["-4", "-j", "route", "get", "1.1.1.1"])
+    primary_route()
         .and_then(|j| j.get(0)?.get("prefsrc")?.as_str().map(str::to_string))
         .unwrap_or_else(|| "unknown".to_string())
 }

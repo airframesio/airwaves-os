@@ -18,6 +18,7 @@ mod auto_update;
 mod autorx;
 mod backup;
 mod device_analytics;
+mod device_dns;
 mod domain;
 mod event_id;
 mod error;
@@ -159,6 +160,7 @@ fn api_router(state: AppState) -> Router {
         // Feed management endpoints
         .route("/api/v1/airframes/account", axum::routing::get(airframes::get_account).delete(airframes::sign_out))
         .route("/api/v1/airframes/device", axum::routing::get(link::get_device))
+        .route("/api/v1/airframes/dns", axum::routing::get(device_dns::get).put(device_dns::put).delete(device_dns::delete))
         // Device analytics sent to Airframes on plans that include them (docs/AIRFRAMES.md)
         .route("/api/v1/analytics/status", axum::routing::get(device_analytics::get_status))
         .route("/api/v1/analytics/settings", axum::routing::put(device_analytics::put_settings))
