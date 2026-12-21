@@ -1,3 +1,4 @@
+mod beast;
 use bollard::container::LogOutput;
 use bollard::models::{ContainerCreateBody, NetworkConnectRequest, NetworkCreateRequest};
 use bollard::query_parameters::{
@@ -43,6 +44,10 @@ fn runtime_env_for_app(app: &CatalogApp) -> HashMap<String, String> {
                 }
             }
         }
+    }
+
+    if app.id=="ultrafeeder" {
+        crate::routes::beast::filter_runtime(&mut env);
     }
 
     // auto_rx reads its settings from station.cfg; its passwords stay there.

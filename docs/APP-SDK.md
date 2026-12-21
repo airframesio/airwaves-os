@@ -339,7 +339,7 @@ account from a secret. An ambiguous saved XNG receiver needs review.
 Use the opaque route ID returned by the inventory in these paths.
 
 - `GET /api/v1/feed-routes/{id}` returns the route, its owning app, other route IDs with the same owner and the owner's container state. A dedicated feeder owns its route even when another app supplies Beast. Ultrafeeder owns both sides of its connectors. An absent container reports `missing`. A Docker lookup that fails after three bounded attempts reports `unknown`. Container state cannot confirm network delivery.
-- `POST /api/v1/feed-routes/{id}/preview` takes `{"action":"pause"}`, `{"action":"resume"}` or `{"action":"remove"}`. Preview makes no changes. Only dedicated client pause and resume previews query Docker. Show the user the effect and any shared owner before proceeding.
+- `POST /api/v1/feed-routes/{id}/preview` takes `{"action":"pause"}`, `{"action":"resume"}` or `{"action":"remove"}`. Preview makes no changes. Live client and Ultrafeeder changes query Docker. Show the user the effect and any shared owner before proceeding.
 - For `update_saved_record` or `remove_saved_record`, send the same action and the returned `revision` to `POST /api/v1/feed-routes/{id}/apply`. A changed record or manager restart requires another preview. Apply returns the updated route or JSON null after deletion. An already paused or resumed record reports `unchanged` at preview and needs no write. A removed ID returns 404 on subsequent requests.
 
 Saved record operations change saved preferences only. They never create a sender.
@@ -347,7 +347,7 @@ Removing a saved record also removes its stored key. Pause retains it.
 The manager verifies a temporary copy before atomic replacement. A station
 that mounts only the config file and prevents replacement will reject the edit.
 For `requires_app_settings`, use the owning app's settings. The route API
-rejects direct changes to native outputs, relay connectors and client removal.
+rejects unsupported native outputs, inbound relay edits and client removal.
 
 ### Dedicated client pause and resume
 
@@ -369,3 +369,29 @@ Location and image updates stage a stopped replacement (state `created`).
 Explicit reinstallation, manual
 container starts, restoration and recreation of a deleted container can
 start the sender again. No saved credentials are removed.
+
+### Ultrafeeder Beast outputs
+
+Preview and apply support pause, resume and removal of one unambiguous
+outbound Beast connector. Use the same action and revision contract as
+saved records. Show these effects before the user confirms.
+
+- `restart_ultrafeeder_keep_mlat_settings` briefly interrupts all clients
+  using Ultrafeeder, including maps and MLAT. The other connectors and
+  MLAT settings stay configured. Pausing a Beast stream does not disable
+  an independent MLAT feed to the same network.
+- `remove_paused_output` forgets an already paused connector without
+  restarting anything.
+- `unchanged` requires no apply.
+
+The original connector list stays in `ULTRAFEEDER_CONFIG`. The manager
+uses `AIRWAVES_PAUSED_BEAST` to omit paused destinations at container
+creation. Retain both fields across configuration edits. Reinstalling
+from defaults or recreating with an older manager that ignores the pause
+list can reactivate outputs.
+
+The manager checks ownership, the live connector list and the image before
+switching containers. It checks Docker state and settings before saving
+and attempts to restore the prior container on failure. A successful
+change does not confirm network delivery. After a host interruption or
+rollback error, inspect Docker and the saved settings before retrying.
