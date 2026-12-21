@@ -918,6 +918,17 @@ pub async fn apply_restore(
         ));
     }
     let _applying = APPLYING.try_lock().map_err(|_| AppError::BadRequest("A restore is running.".into()))?;
+    // Once confirmed, a restore must retain its lock through publication,
+    // config writes and app reconciliation even if the HTTP client disconnects.
+    tokio::spawn(run_restore(state, req, _applying)).await
+        .map_err(|e| AppError::Internal(format!("Restore task failed: {e}")))?
+}
+
+async fn run_restore(
+    state: AppState,
+    req: ApplyRequest,
+    _applying: tokio::sync::MutexGuard<'static, ()>,
+) -> Result<Json<Value>, AppError> {
     let (staged, safety_backup) = {
         let mut slot = STAGED.lock().await;
         if !matches!(slot.as_ref(), Some((token, _)) if token == &req.token) {
