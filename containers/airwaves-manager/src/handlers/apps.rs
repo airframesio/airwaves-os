@@ -14,11 +14,33 @@ pub async fn load_catalog() -> Vec<CatalogApp> {
     let catalog_path = std::path::Path::new("/etc/airwaves/catalog.json");
     if let Ok(content) = tokio::fs::read_to_string(catalog_path).await {
         if let Ok(catalog) = serde_json::from_str::<Vec<CatalogApp>>(&content) {
-            return catalog;
+            return supported_catalog(catalog);
         }
         tracing::warn!("catalog.json present but failed to parse; using default catalog");
     }
-    default_catalog()
+    supported_catalog(default_catalog())
+}
+
+// Apply to cached catalogs too. An existing container can still be stopped
+// or removed, but an unverified image cannot replace it on an auto-update.
+fn supported_catalog(mut apps: Vec<CatalogApp>) -> Vec<CatalogApp> {
+    apps.retain(|app| app.id != "satdump");
+    for app in &mut apps {
+        app.suggested_feeds.retain(|f| {
+            !f.id.starts_with("marinetraffic-")
+                && !f.host.eq_ignore_ascii_case("feed.airframes.io")
+        });
+    }
+    apps
+}
+
+fn require_supported_app(id: &str) -> Result<(), AppError> {
+    if id == "satdump" {
+        return Err(AppError::BadRequest(
+            "SatDump installation and updates are paused until the image and capture command are verified for this device.".into()
+        ));
+    }
+    Ok(())
 }
 
 /// Returns the app catalog.
@@ -191,6 +213,7 @@ pub async fn install_app(
     State(state): State<AppState>,
     Json(req): Json<InstallRequest>,
 ) -> Result<Json<crate::domain::ContainerInfo>, AppError> {
+    require_supported_app(&req.app_id)?;
     let catalog = load_catalog().await;
     let app = catalog
         .iter()
@@ -321,6 +344,7 @@ pub async fn reapply_app(
     env: std::collections::HashMap<String, String>,
     image_tag: Option<String>,
 ) -> Result<crate::domain::ContainerInfo, AppError> {
+    require_supported_app(requested_id)?;
     let catalog = load_catalog().await;
     let app = catalog
         .iter()
@@ -1162,6 +1186,32 @@ mod tests {
             "../../../../armbian/userpatches/extensions/airwaves-os/config/catalog.json"
         ))
         .unwrap()
+    }
+
+    #[test]
+    fn validate_ingest_references_and_hide_unverified_actions() {
+        let mut apps = baked_catalog();
+        for (id, protocol, port) in [
+            ("acarsdec", "udp", 5550),
+            ("acars-router", "udp", 5550),
+            ("dumpvdl2", "udp", 5552),
+            ("dumphfdl", "tcp", 5556),
+        ] {
+            let app = apps.iter().find(|a| a.id == id).unwrap();
+            let f = app.suggested_feeds.iter().find(|f| f.host == "feed.airframes.io").unwrap();
+            assert_eq!((f.protocol.as_str(), f.port, f.enabled), (protocol, port, false));
+        }
+        // Simulate the misleading shared endpoint in an older catalog.
+        let ais = apps.iter_mut().find(|a| a.id == "ais-catcher").unwrap();
+        let mut old = ais.suggested_feeds[0].clone();
+        old.id = "marinetraffic-ais-catcher".into();
+        ais.suggested_feeds.push(old);
+        let visible = supported_catalog(apps);
+        assert!(require_supported_app("satdump").is_err());
+        assert!(visible.iter().all(|a| a.id != "satdump"));
+        let mut feeds = visible.iter().flat_map(|a| &a.suggested_feeds);
+        assert!(feeds.clone().any(|f| f.id == "acarshub-dumpvdl2" && f.port == 5555));
+        assert!(!feeds.any(|f| f.host == "feed.airframes.io" || f.id.starts_with("marinetraffic-")));
     }
 
     #[test]
