@@ -1,5 +1,6 @@
 //! AW-102. A read-only projection of station settings, never a second sender.
 //! Identity follows the owning record. Equivalence follows the actual stream.
+pub mod lifecycle;
 use crate::domain::{AirwavesConfig, CatalogApp, FeedConfig};
 use crate::handlers::apps::recorded_app_env;
 use crate::ports::ConfigPort;
@@ -410,7 +411,7 @@ mod tests {
     use super::*;
     use serde_json::json;
 
-    fn station() -> AirwavesConfig {
+    pub(super) fn station() -> AirwavesConfig {
         serde_json::from_value(json!({
             "version":1,"device":{"id":"node1","name":"station","hostname":"host"},
             "station":{"latitude":0.0,"longitude":0.0,"altitude_m":0,"operator":""},
@@ -421,7 +422,7 @@ mod tests {
         .unwrap()
     }
 
-    fn feed(id: &str, app: &str, host: &str) -> serde_json::Value {
+    pub(super) fn feed(id: &str, app: &str, host: &str) -> serde_json::Value {
         json!({"id":id,"name":"Test","app_id":app,"feed_type":"raw_stream","protocol":"TCP",
             "host":host,"port":30004,"enabled":true,"api_key":"test-private-key"})
     }
