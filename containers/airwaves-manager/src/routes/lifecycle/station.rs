@@ -162,8 +162,40 @@ fn enforce_pauses(raw: &str, mask: &str) -> Result<Option<String>, AppError> {
     changed.then(|| encode(raw, &doc)).transpose()
 }
 
+// The journal contains only the opaque route ID and a digest of the exact
+// paused file. A different file means replacement never ran or was reverted.
+async fn recover_pause(
+    adapter: &crate::adapters::ConfigAdapter,
+    path: &Path,
+) -> Result<(), AppError> {
+    let journal = path.with_extension("pause-intent");
+    if !fs::try_exists(&journal).await? {
+        return Ok(());
+    }
+    let intent = fs::read_to_string(&journal).await?;
+    let raw = fs::read_to_string(path).await?;
+    if let Some((id, digest)) = intent.split_once(':') {
+        if key(&[&raw]) == digest {
+            let mut config = adapter.edit_config().await?;
+            if let Some(row) = inventory(&config)
+                .into_iter()
+                .find(|r| owns(r) && r.id == id)
+            {
+                fs::write(path.with_extension("pause-pending"), b"restart").await?;
+                if row.enabled {
+                    config.apps = edit(&config, &row, Action::Pause)?.apps;
+                    config.save_verified().await?;
+                }
+            }
+        }
+    }
+    fs::remove_file(journal).await?;
+    Ok(())
+}
+
 pub(crate) async fn recover(state: &AppState) -> Result<(), AppError> {
     let _guard = EDIT.lock().await;
+    recover_pause(&state.config, &path()).await?;
     let config = state.config.read_config().await?;
     let env = recorded_app_env(&config, xng::APP_ID);
     let mask = value(&env, xng::PAUSED);
@@ -246,6 +278,7 @@ async fn inspect(docker: &DockerAdapter) -> Result<(String, String), AppError> {
 }
 
 pub(super) struct Change {
+    pause: Option<String>,
     old: String,
     new: String,
     id: String,
@@ -262,6 +295,7 @@ pub(super) async fn prepare(docker: &DockerAdapter, p: &mut Plan) -> Result<Chan
         .map(|rev| key(&[rev, &id, &started, &old]));
     p.current.container_state = Some("running".into());
     Ok(Change {
+        pause: (p.action == Action::Pause).then(|| p.current.route.id.clone()),
         old,
         new,
         id,
@@ -300,6 +334,16 @@ pub(super) async fn apply(
     save: impl std::future::Future<Output = Result<(), AppError>>,
 ) -> Result<(), AppError> {
     let path = path();
+    let journal = path.with_extension("pause-intent");
+    let pending = path.with_extension("pause-pending");
+    if let Some(id) = &change.pause {
+        use tokio::io::AsyncWriteExt;
+        let mut file = fs::File::create(&journal).await?;
+        file.write_all(format!("{id}:{}", key(&[&change.new])).as_bytes())
+            .await?;
+        file.sync_all().await?;
+    }
+    fs::write(&pending, b"restart").await?;
     replace(&path, &change.old, &change.new).await?;
     let result = async {
         timeout(
@@ -330,6 +374,10 @@ pub(super) async fn apply(
         .await
         .map_err(|_| stale())??;
     }
+    if change.pause.is_some() {
+        let _ = fs::remove_file(journal).await;
+    }
+    let _ = fs::remove_file(pending).await;
     result
 }
 
@@ -415,6 +463,40 @@ mod tests {
         assert!(plan(&paused, &id, Action::Resume).is_err());
         paused.apps[0]["env"]["XNG_FEED_AIRFRAMES"] = "false".into();
         assert!(plan(&paused, &id, Action::Resume).is_err());
+    }
+
+    #[tokio::test]
+    async fn interrupted_pause_reconciles_only_after_replacement() {
+        let dir = std::env::temp_dir().join(format!("aw-{}", uuid::Uuid::new_v4()));
+        fs::create_dir(&dir).await.unwrap();
+        let path = dir.join("station.toml");
+        let cfg = dir.join("config.json");
+        let (c, id, raw) = fixture();
+        let adapter = crate::adapters::ConfigAdapter::new(cfg.to_str().unwrap());
+        fs::write(&cfg, serde_json::to_vec(&c).unwrap())
+            .await
+            .unwrap();
+        let muted = patch(&raw, &detail(&c, &id).unwrap().route).unwrap();
+        let intent = format!("{id}:{}", key(&[&muted]));
+        for (data, enabled) in [(&raw, true), (&muted, false), (&muted, false)] {
+            fs::write(&path, data).await.unwrap();
+            fs::write(path.with_extension("pause-intent"), &intent)
+                .await
+                .unwrap();
+            recover_pause(&adapter, &path).await.unwrap();
+            let config = adapter.read_config().await.unwrap();
+            assert_eq!(detail(&config, &id).unwrap().route.enabled, enabled);
+            assert_eq!(
+                fs::try_exists(path.with_extension("pause-pending"))
+                    .await
+                    .unwrap(),
+                !enabled
+            );
+            assert!(!fs::try_exists(path.with_extension("pause-intent"))
+                .await
+                .unwrap());
+        }
+        fs::remove_dir_all(dir).await.unwrap();
     }
 
     #[tokio::test]
