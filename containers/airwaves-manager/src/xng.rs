@@ -445,19 +445,36 @@ pub fn missing_hf_driver(image: &str) -> bool {
     })
 }
 
-fn check_hf_driver(image: &str, sessions: &mut Vec<Session>) -> Result<(), AppError> {
-    if missing_hf_driver(image) {
-        let before = sessions.len();
-        sessions.retain(|s| s.sdr.split(',').next() != Some("driver=airspyhf"));
-        if sessions.len() != before {
-            let why = format!("{image} lacks the Airspy HF+ driver. Update to an xng image with native HF+ support or choose another receiver.");
-            if sessions.is_empty() {
-                return Err(AppError::BadRequest(why));
+fn image_sessions(
+    image: &str, mut radios: Vec<&SdrDevice>, modes: &str, channels: &str,
+) -> Result<Vec<Session>, AppError> {
+    if !missing_hf_driver(image) || !radios.iter().any(|d| matches!(d.device_type, SdrType::AirspyHf)) {
+        return sessions_with_channels(radios, modes, channels).map_err(AppError::BadRequest);
+    }
+    // Ignore the unsupported receiver before parsing even its saved settings.
+    // Keep those records in the stored env for a later, capable image.
+    let mut skipped = std::collections::HashSet::new();
+    for d in &radios {
+        if matches!(d.device_type, SdrType::AirspyHf) {
+            skipped.insert(d.id.as_str());
+            if let Some(serial) = d.configured_serial.as_deref().or(d.serial.as_deref()) {
+                skipped.insert(serial.trim());
             }
-            tracing::warn!("xng: leaving Airspy HF+ out. {why}");
         }
     }
-    Ok(())
+    radios.retain(|d| !matches!(d.device_type, SdrType::AirspyHf));
+    let active = |records: &str| records.split([',', '\n']).filter(|entry| {
+        let key = entry.split('=').next().unwrap_or_default().trim();
+        !skipped.contains(key) && !key.rsplit_once('+').is_some_and(|(base, _)| skipped.contains(base))
+    }).collect::<Vec<_>>().join(",");
+    let sessions = sessions_with_channels(radios, &active(modes), &active(channels))
+        .map_err(AppError::BadRequest)?;
+    let why = format!("{image} lacks the Airspy HF+ driver. Update to an xng image with native HF+ support or choose another receiver.");
+    if sessions.is_empty() {
+        return Err(AppError::BadRequest(why));
+    }
+    tracing::warn!("xng: leaving Airspy HF+ out. {why}");
+    Ok(sessions)
 }
 
 /// First xng with SDRplay support in its image (SoapySDRPlay3, SDRplay's
@@ -1665,13 +1682,11 @@ pub async fn prepare(
             })
         })
         .collect();
-    let mut sessions = sessions_with_channels(
-        free,
+    let mut sessions = image_sessions(
+        &app.image, free,
         env.get(MODES_KEY).map(String::as_str).unwrap_or(""),
         env.get(CHANNELS_KEY).map(String::as_str).unwrap_or(""),
-    )
-    .map_err(AppError::BadRequest)?;
-    check_hf_driver(&app.image, &mut sessions)?;
+    )?;
     // SDRplay radios need SDRplay's API, which xng downloads only once the
     // user accepted SDRplay's license, and an xng that has the support.
     let device_of = |id: &str| devices.iter().find(|d| d.id == id);
@@ -2742,10 +2757,10 @@ mod tests {
         assert_eq!(hf[0].mode, "hfdl");
         for tag in ["0.42.0", "0.43.2", "v0.43.2@sha256:abc"] {
             let image = format!("ghcr.io/airframesio/xng:{tag}");
-            assert!(check_hf_driver(&image, &mut hf.clone()).is_err());
-            let mut mixed = hf.clone();
-            mixed.push(Session { sdr: "driver=airspy,serial=1".into(), ..Default::default() });
-            check_hf_driver(&image, &mut mixed).unwrap();
+            assert!(image_sessions(&image, vec![&devices[0]], "", "").is_err());
+            let other = dev("a", SdrType::Airspy, Some("1"));
+            let mixed = image_sessions(&image, vec![&devices[0], &other],
+                "hf=bad,1=acars", "hf+hfdl=bad").unwrap();
             assert_eq!(mixed.len(), 1);
             assert_eq!(mixed[0].sdr, "driver=airspy,serial=1");
         }
