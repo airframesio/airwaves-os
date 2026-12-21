@@ -13,14 +13,14 @@
       "version": "1.0.80",
       "severity": "recommended",
       "image": "ghcr.io/airframesio/airwaves-manager",
-      "tag": "1.0.80-dev.256"
+      "tag": "1.0.80-dev.257"
     },
     "gateway": {
       "version": "1.0.80",
       "control_app_version": "1.0.80",
       "severity": "recommended",
       "image": "ghcr.io/airframesio/airwaves-gateway",
-      "tag": "1.0.80-dev.256"
+      "tag": "1.0.80-dev.257"
     },
     "compose": {
       "version": "2",
