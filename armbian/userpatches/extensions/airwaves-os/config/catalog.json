@@ -374,7 +374,9 @@
         "changes": [
           "Preserves GPS and UTC timestamps on SondeHub, identifies the time reference and decodes newer RS41 position and time blocks.",
           "Improves DFM-17 identification and temperature readings on sondes that share a serial channel with DFM-09.",
-          "Drains queued radio data during shutdown and resets Aero synchronization after rate gaps."
+          "Skips SondeHub uploads with missing or invalid times. RS41 tracks stay on one timeline when the clock format changes, and UTC frames no longer show a false satellite count.",
+          "Shared radios finish processing queued samples and the final partial block during a normal shutdown.",
+          "Inmarsat Aero waits for a complete synchronization word when a paused data rate resumes, preventing false frame starts."
         ]
       },
       {

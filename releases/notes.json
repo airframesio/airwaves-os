@@ -3,6 +3,38 @@
   "_comment": "Plain-language notes for each Airwaves OS release, shown on the control panel's Updates page. Add an entry before pinning a release (scripts/pin-manifest.py checks). Areas: manager (System manager), control (Control panel), catalog (App catalog: app versions), system (host OS files and scripts).",
   "releases": [
     {
+      "version": "1.0.80",
+      "released": "2026-12-20",
+      "title": "Preview app updates and tune in to amateur radio",
+      "summary": "Read what will change before updating your apps and listen for FT8, FT4 and WSPR signals with XNG.",
+      "changes": [
+        {
+          "area": "manager",
+          "text": "Update previews use the version installed on your device, even if the catalog has moved ahead. Apps pinned to a specific image stay on it."
+        },
+        {
+          "area": "control",
+          "text": "Settings shows pending app changes before you select Check now. On supported radios, choose FT8, FT4 or WSPR and use automatic tuning, a 40 or 20 meter preset, or your own frequency."
+        },
+        {
+          "area": "catalog",
+          "text": "XNG now lists changes for every version from 0.23.1 through 0.43.2, including shared radio shutdown, Inmarsat Aero reception and weather balloon reports."
+        }
+      ]
+    },
+    {
+      "version": "1.0.79",
+      "released": "2026-12-20",
+      "title": "Radiosonde telemetry improvements",
+      "summary": "XNG reports the clock used by RS41 sondes and improves DFM-17 identification.",
+      "changes": [
+        {
+          "area": "catalog",
+          "text": "XNG 0.43.2 preserves the transmitted RS41 time for SondeHub, supports newer UTC frames and improves DFM-17 temperature readings. It also fixes shared radio shutdown and Aero synchronization."
+        }
+      ]
+    },
+    {
       "version": "1.0.78",
       "released": "2026-12-20",
       "title": "Satellite decoder updates",
