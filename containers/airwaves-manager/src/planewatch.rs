@@ -26,7 +26,7 @@ use serde::{Deserialize, Serialize};
 use tokio::sync::Mutex;
 
 use crate::error::AppError;
-use crate::ports::{ConfigPort, DockerPort};
+use crate::ports::ConfigPort;
 use crate::AppState;
 
 pub const APP_ID: &str = "plane-watch";
@@ -86,6 +86,7 @@ pub struct SourceStatus {
 
 #[derive(Debug, Serialize, Clone, Default)]
 pub struct Status {
+    pub receiver_revision: String,
     pub installed: bool,
     /// Container state ("running", "exited", ...), when it has one.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -173,17 +174,13 @@ pub async fn get_status(State(state): State<AppState>) -> Result<Json<Status>, A
         installed,
         ..Default::default()
     };
+
+    let client = crate::routes::receiver::find(&state, APP_ID).await?;
+    out.receiver_revision = crate::routes::receiver::revision(&config, APP_ID, client.as_ref())?;
+    out.state = client.map(|c| c.state);
     if !installed {
         return Ok(Json(out));
     }
-    out.state = state
-        .docker
-        .list_containers()
-        .await
-        .unwrap_or_default()
-        .into_iter()
-        .find(|c| c.name.trim_start_matches('/') == format!("airwaves-{APP_ID}"))
-        .map(|c| c.state);
 
     let env = crate::handlers::apps::recorded_app_env(&config, APP_ID);
     let get = |k: &str| env.get(k).map(|v| v.trim().to_string()).unwrap_or_default();

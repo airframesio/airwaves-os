@@ -1,4 +1,5 @@
 mod output;
+mod receiver;
 use bollard::container::LogOutput;
 use bollard::models::{ContainerCreateBody, NetworkConnectRequest, NetworkCreateRequest};
 use bollard::query_parameters::{
@@ -652,18 +653,17 @@ impl DockerAdapter {
         result
     }
 
-    pub(crate) async fn replace_app(
+    async fn prepare_app(
         &self,
         app: &CatalogApp,
-        stopped: Option<&str>,
-    ) -> Result<ContainerInfo, AppError> {
+    ) -> Result<(CatalogApp, String, ContainerCreateBody), AppError> {
         // xng's web interface is published on the host only while its
         // setting is on; every path that creates the container comes here.
-        let mut app = app.clone();
-        if app.id == crate::xng::APP_ID {
-            crate::xng::apply_web_ui(&mut app);
+        let mut prepared = app.clone();
+        if prepared.id == crate::xng::APP_ID {
+            crate::xng::apply_web_ui(&mut prepared);
         }
-        let app = &app;
+        let app = &prepared;
         // Pull image
         let mut stream = self.client.create_image(
             Some(CreateImageOptions {
@@ -713,21 +713,6 @@ impl DockerAdapter {
                     }
                 }
             }
-        }
-
-        if stopped.is_none() {
-            // Make install idempotent: remove any pre-existing container with the
-            // same name (e.g. a stale/failed prior attempt) so retries succeed.
-            let _ = self
-                .client
-                .remove_container(
-                    &container_name,
-                    Some(RemoveContainerOptions {
-                        force: true,
-                        ..Default::default()
-                    }),
-                )
-                .await;
         }
 
         let mut labels = HashMap::new();
@@ -874,6 +859,30 @@ impl DockerAdapter {
             host_config: Some(host_config),
             ..Default::default()
         };
+
+        Ok((prepared, container_name, config))
+    }
+
+    pub(crate) async fn replace_app(
+        &self,
+        app: &CatalogApp,
+        stopped: Option<&str>,
+    ) -> Result<ContainerInfo, AppError> {
+        let (app, container_name, config) = self.prepare_app(app).await?;
+        if stopped.is_none() {
+            // Make install idempotent: remove any pre-existing container with the
+            // same name (e.g. a stale/failed prior attempt) so retries succeed.
+            let _ = self
+                .client
+                .remove_container(
+                    &container_name,
+                    Some(RemoveContainerOptions {
+                        force: true,
+                        ..Default::default()
+                    }),
+                )
+                .await;
+        }
 
         if let Some(old) = stopped {
             self.swap_stopped(old, &container_name, config).await?;

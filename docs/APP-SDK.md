@@ -447,3 +447,27 @@ session enabled, recovery disables it and requests a reload for a running
 client. It retries during reconciliation. Recovery never enables sharing
 or starts a manually stopped client. If Docker starts XNG before the
 manager recovers, forwarding can occur during that interval.
+
+### Guarding ADS-B receiver edits (AW-104)
+
+Plane.Watch and Airplanes.live status responses include an opaque
+`receiver_revision`. Send that value in the JSON body of `POST /api/v1/apps/install`
+for a new receiver or `PUT /api/v1/apps/{id}/config` for an installed receiver.
+When supplied, the manager checks the device, destination, recorded apps,
+station settings, Docker container ID and client state under the route edit
+lock. Location edits and manual container actions take the same lock.
+Installation requires both the record and container to be absent. Updates
+require one record and a running, stopped or newly created managed container.
+
+Guarded writes stage a replacement and recheck ownership, name and state
+after the image pull. A name conflict fails without removing the conflicting
+container. A stopped receiver stays stopped. If the manager cannot verify
+the new configuration on disk, it removes the staged receiver and attempts
+to restore the previous one. A disconnected HTTP request leaves the guarded
+operation running. Check My Apps before retrying after a timeout or rollback
+error.
+
+On a mismatch, refresh status and ask the user to review the new settings.
+Never retry the write without the revision. The field is optional for existing
+callers. A manager restart invalidates outstanding revisions. The revision does
+not establish delivery, replace route apply tokens or lock external Docker edits.

@@ -24,6 +24,7 @@ pub async fn start(
     State(state): State<AppState>,
     Path(id): Path<String>,
 ) -> Result<Json<serde_json::Value>, AppError> {
+    let _route_edit = crate::routes::EDIT.lock().await;
     // An app that gave its radio to xng would open it again.
     if let Ok(config) = state.config.read_config().await {
         let app_id = id.strip_prefix("airwaves-").unwrap_or(&id);
@@ -39,6 +40,7 @@ pub async fn stop(
     State(state): State<AppState>,
     Path(id): Path<String>,
 ) -> Result<Json<serde_json::Value>, AppError> {
+    let _route_edit = crate::routes::EDIT.lock().await;
     state.docker.stop_container(&id).await?;
     Ok(Json(serde_json::json!({"status": "stopped", "id": id})))
 }
@@ -47,6 +49,7 @@ pub async fn restart(
     State(state): State<AppState>,
     Path(id): Path<String>,
 ) -> Result<Json<serde_json::Value>, AppError> {
+    let _route_edit = crate::routes::EDIT.lock().await;
     state.docker.restart_container(&id).await?;
     Ok(Json(serde_json::json!({"status": "restarted", "id": id})))
 }
