@@ -511,7 +511,7 @@ pub async fn get_backups(
         "job": JOB.lock().await.clone(),
         "cloud": cloud,
         "staged": staged,
-        "previous_available": tokio::fs::try_exists(backup::work_dir().join("before-restore.awb")).await.unwrap_or(false)
+        "previous_available": tokio::fs::try_exists(backup::work_dir().join("before-restore-v2.awb")).await.unwrap_or(false)
             && tokio::fs::try_exists(backup::work_dir().join("restore-local-key")).await.unwrap_or(false),
     })))
 }
@@ -789,38 +789,79 @@ async fn local_key(dir: &std::path::Path) -> Result<String, AppError> {
     let path = dir.join("restore-local-key");
     if !tokio::fs::try_exists(&path).await? {
         let value = uuid::Uuid::new_v4().to_string();
-        let mut file = tokio::fs::OpenOptions::new()
-            .write(true).create_new(true).mode(0o600).open(&path).await?;
-        file.write_all(value.as_bytes()).await?;
-        file.sync_all().await?;
+        let tmp = dir.join(format!("local-key-{}.tmp", uuid::Uuid::new_v4()));
+        let result = async {
+            let mut file = tokio::fs::OpenOptions::new()
+                .write(true).create_new(true).mode(0o600).open(&tmp).await?;
+            file.write_all(value.as_bytes()).await?;
+            file.sync_all().await?;
+            tokio::fs::rename(&tmp, &path).await?;
+            tokio::fs::File::open(dir).await?.sync_all().await
+        }.await;
+        if let Err(e) = result {
+            let _ = tokio::fs::remove_file(&tmp).await;
+            return Err(e.into());
+        }
     }
     let key = tokio::fs::read_to_string(path).await?;
     uuid::Uuid::parse_str(&key).map_err(|_| AppError::Internal("Invalid local restore key".into()))?;
     Ok(key)
 }
 
-async fn save_previous(state: &AppState) -> Result<(), AppError> {
-    let contents = gather(state, "pre_restore", 0).await?;
-    if !contents.entries.iter().any(|(name, bytes)| name == "config/config.json"
-        && serde_json::from_slice::<crate::domain::AirwavesConfig>(bytes).is_ok()) {
-        return Err(AppError::Internal("Safety copy is missing a valid config.json".into()));
-    }
+async fn save_previous(state: &AppState) -> Result<&'static str, AppError> {
     let dir = backup::work_dir();
+    let contents = match gather(state, "pre_restore", 0).await {
+        Ok(contents) => contents,
+        Err(err) => {
+            // An invalid current configuration must be repairable. Preserve
+            // its raw bytes separately, keeping any usable undo point.
+            match tokio::fs::read(backup::config_dir().join("config.json")).await {
+                Ok(bytes) if serde_json::from_slice::<crate::domain::AirwavesConfig>(&bytes).is_err() => {}
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+                _ => return Err(err),
+            }
+            Contents {
+                manifest: Manifest {
+                    format: backup::FORMAT,
+                    created_at: chrono::Utc::now().to_rfc3339(),
+                    kind: "repair".into(),
+                    ..Default::default()
+                },
+                entries: tokio::task::spawn_blocking(backup::collect_files).await
+                    .map_err(|e| AppError::Internal(e.to_string()))?,
+            }
+        }
+    };
+    let filename = if contents.manifest.kind == "repair" {
+        "before-repair.awb"
+    } else {
+        if !contents.entries.iter().any(|(name, bytes)| name == "config/config.json"
+            && serde_json::from_slice::<crate::domain::AirwavesConfig>(bytes).is_ok()) {
+            return Err(AppError::Internal("Safety copy is missing a valid config.json".into()));
+        }
+        "before-restore-v2.awb"
+    };
     let key = local_key(&dir).await?;
     let built = build(contents, Encryption::Passphrase(key)).await?;
-    if let Err(e) = tokio::fs::rename(&built.path, dir.join("before-restore.awb")).await {
+    let result = async {
+        tokio::fs::File::open(&built.path).await?.sync_all().await?;
+        tokio::fs::rename(&built.path, dir.join(filename)).await?;
+        tokio::fs::File::open(&dir).await?.sync_all().await
+    }.await;
+    if let Err(e) = result {
         let _ = tokio::fs::remove_file(&built.path).await;
         return Err(e.into());
     }
-    Ok(())
+    Ok(filename)
 }
 
 /// Staging consumes the input file. Always stage a copy of the undo point.
 pub async fn restore_previous() -> Result<Json<Value>, AppError> {
+    let _applying = APPLYING.try_lock().map_err(|_| AppError::BadRequest("A restore is running.".into()))?;
     let dir = backup::work_dir();
     let key = tokio::fs::read_to_string(dir.join("restore-local-key")).await?;
     let input = dir.join(format!("previous-{}.awb", uuid::Uuid::new_v4()));
-    tokio::fs::copy(dir.join("before-restore.awb"), &input).await?;
+    tokio::fs::copy(dir.join("before-restore-v2.awb"), &input).await?;
     Ok(Json(stage(input, Decryption::Passphrase(key)).await?))
 }
 
@@ -845,17 +886,22 @@ pub async fn apply_restore(
         ));
     }
     let _applying = APPLYING.try_lock().map_err(|_| AppError::BadRequest("A restore is running.".into()))?;
-    let staged = {
+    let (staged, safety_backup) = {
         let mut slot = STAGED.lock().await;
         if !matches!(slot.as_ref(), Some((token, _)) if token == &req.token) {
             return Err(AppError::BadRequest("That restore is no longer staged".into()));
         }
         // Leave the preview intact on failure. No settings may be changed
         // until the undo archive is in place.
-        save_previous(&state).await.map_err(|e| AppError::Internal(format!(
+        let candidate = &slot.as_ref().expect("checked token").1;
+        let bytes = tokio::fs::read(candidate.dir.join("config/config.json")).await
+            .map_err(|_| AppError::BadRequest("Backup has no config.json".into()))?;
+        serde_json::from_slice::<crate::domain::AirwavesConfig>(&bytes)
+            .map_err(|_| AppError::BadRequest("Backup contains an invalid config.json".into()))?;
+        let safety_backup = save_previous(&state).await.map_err(|e| AppError::Internal(format!(
             "Cannot save the safety copy. No changes applied. {e}"
         )))?;
-        slot.take().expect("staged token checked under lock").1
+        (slot.take().expect("staged token checked under lock").1, safety_backup)
     };
 
     let mut written = 0usize;
@@ -925,7 +971,7 @@ pub async fn apply_restore(
         "host_files": host,
         "apps": apps,
         "errors": errors,
-        "safety_backup": "before-restore.awb",
+        "safety_backup": safety_backup,
     })))
 }
 
