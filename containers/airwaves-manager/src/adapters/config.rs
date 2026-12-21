@@ -48,6 +48,23 @@ impl ConfigAdapter {
         })
     }
 
+    /// A complete replacement can repair a missing or malformed config.
+    /// Hold the writer lock while resolving any references to previous values.
+    pub async fn replace_config(
+        &self,
+        mut next: AirwavesConfig,
+        merge: impl FnOnce(&mut AirwavesConfig, Option<&AirwavesConfig>) -> Result<(), AppError>,
+    ) -> Result<(), AppError> {
+        let _lock = self.lock.lock().await;
+        let current = match fs::read(&self.path).await {
+            Ok(bytes) => serde_json::from_slice(&bytes).ok(),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
+            Err(e) => return Err(e.into()),
+        };
+        merge(&mut next, current.as_ref())?;
+        self.store(&next).await
+    }
+
     /// Write through a temporary file and rename it, so a crash or power
     /// cut mid-write never leaves a half-written config. Falls back to a
     /// plain write when the rename can't be done (file bind-mounted alone).
@@ -96,14 +113,6 @@ impl ConfigPort for ConfigAdapter {
         let config: AirwavesConfig = serde_json::from_str(&content)?;
         Ok(config)
     }
-
-    /// Replace the whole config (PUT /config). Takes the write lock, so it
-    /// waits for an edit in progress. To change part of the config use
-    /// `edit_config`.
-    async fn write_config(&self, config: &AirwavesConfig) -> Result<(), AppError> {
-        let _lock = self.lock.lock().await;
-        self.store(config).await
-    }
 }
 
 #[cfg(test)]
@@ -141,6 +150,22 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn full_replace_repairs_missing_or_malformed_config() {
+        let (_dir, adapter) = temp_config();
+        fs::remove_file(&adapter.path).await.unwrap();
+        for bytes in [None, Some("{"), Some("{}")] {
+            if let Some(raw) = bytes {
+                fs::write(&adapter.path, raw).await.unwrap();
+            }
+            adapter.replace_config(base(), |_, previous| {
+                assert!(previous.is_none());
+                Ok(())
+            }).await.unwrap();
+            assert_eq!(adapter.read_config().await.unwrap().device.name, "n");
+        }
+    }
+
+    #[tokio::test]
     async fn concurrent_edits_keep_every_change() {
         let (_dir, adapter) = temp_config();
         let mut tasks = Vec::new();
@@ -173,7 +198,6 @@ mod tests {
         }
         let c = adapter.edit_config().await.unwrap();
         assert_eq!(c.device.name, "n");
-        drop(c);
-        adapter.write_config(&base()).await.unwrap();
+        c.save().await.unwrap();
     }
 }

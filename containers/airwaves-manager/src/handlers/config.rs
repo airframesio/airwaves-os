@@ -10,7 +10,8 @@ use crate::{AppError, AppState};
 pub async fn get_config(
     State(state): State<AppState>,
 ) -> Result<Json<AirwavesConfig>, AppError> {
-    let config = state.config.read_config().await?;
+    let mut config = state.config.read_config().await?;
+    super::feeds::hide_keys(&mut config.aggregators);
     Ok(Json(config))
 }
 
@@ -18,7 +19,10 @@ pub async fn update_config(
     State(state): State<AppState>,
     Json(config): Json<AirwavesConfig>,
 ) -> Result<Json<serde_json::Value>, AppError> {
-    state.config.write_config(&config).await?;
+    state.config.replace_config(config, |next, current| {
+        let old = current.map(|c| &c.aggregators).unwrap_or(&Value::Null);
+        super::feeds::merge_keys(&mut next.aggregators, old, false)
+    }).await?;
     Ok(Json(serde_json::json!({"status": "updated"})))
 }
 
@@ -135,6 +139,9 @@ pub async fn import_backup(
     let current_value = serde_json::to_value(&*current)?;
 
     let mut uploaded = backup.config;
+    if let Some(feeds) = uploaded.get_mut("aggregators") {
+        super::feeds::merge_keys(feeds, &current.aggregators, true)?;
+    }
     restore_redacted(&mut uploaded, &current_value);
 
     let config: AirwavesConfig = serde_json::from_value(uploaded)
