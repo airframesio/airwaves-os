@@ -121,8 +121,7 @@ fn supports_image(output: &AppProvides, image: &str) -> bool {
     semver::VersionReq::parse(range).is_ok_and(|req| req.matches(&version))
 }
 
-/// Resolve one output per app. Prefer a compatible port on the installed
-/// version when multiple releases of a provider use different ports.
+/// Resolve one output per app. Keep ports stable across manager and decoder upgrades.
 fn providers<'a>(
     req: &AppRequirement,
     catalog: &'a [CatalogApp],
@@ -133,6 +132,14 @@ fn providers<'a>(
     for a in catalog {
         if a.id == for_app || a.category == "visualization" {
             continue;
+        }
+        // Earlier managers select the first same-kind port. An image update
+        // does not rewrite dependent feeders. Never offer a variable port.
+        let mut ports = a.provides.iter().filter(|p| p.kind == req.kind).map(|p| p.port);
+        if let Some(first) = ports.next() {
+            if ports.any(|port| port != first) {
+                continue;
+            }
         }
         let installed = facts.installed.contains(&a.id);
         let image = if installed {
@@ -264,6 +271,9 @@ pub fn check(
     catalog: &[CatalogApp],
     facts: &Facts,
 ) -> Result<Vec<String>, AppError> {
+    // Maintenance can continue with the recorded endpoint on error.
+    // Commit host and port normalization only after every input passes.
+    let mut env = app.env.clone();
     let mut reapply = Vec::new();
     for req in app.requires.clone() {
         let host = env_value(&app.env, &req.host_key).to_string();
@@ -272,10 +282,10 @@ pub fn check(
             .strip_prefix(PREFIX)
             .is_some_and(|id| catalog.iter().any(|a| a.id == id))
         {
-            app.env.insert(req.host_key.clone(), normalized.clone());
+            env.insert(req.host_key.clone(), normalized.clone());
             normalized
         } else if req.kind == "beast" && xng_host(&host) {
-            app.env.insert(req.host_key.clone(), "airwaves-xng".into());
+            env.insert(req.host_key.clone(), "airwaves-xng".into());
             "airwaves-xng".to_string()
         } else {
             host
@@ -317,7 +327,7 @@ pub fn check(
                 )));
             }
             if let Some(pk) = &req.port_key {
-                app.env.insert(pk.clone(), c.port.to_string());
+                env.insert(pk.clone(), c.port.to_string());
             }
             if c.app_id == crate::xng::APP_ID && req.kind == "beast" && !facts.xng.beast {
                 reapply.push(c.app_id.clone());
@@ -344,6 +354,7 @@ pub fn check(
             }
         }
     }
+    app.env = env;
     Ok(reapply)
 }
 
@@ -563,7 +574,7 @@ mod tests {
     }
 
     #[test]
-    fn different_versions_can_use_different_ports() {
+    fn different_versions_must_keep_a_stable_port() {
         let f = feeder("airwaves-readsb", "");
         let mut a = app("readsb", Some(30005));
         a.provides[0].image_versions = Some("<2".into());
@@ -575,10 +586,20 @@ mod tests {
         facts.installed.push(a.id.clone());
         facts.states.insert(a.id.clone(), "running".into());
         facts.images.insert(a.id.clone(), "example:2.0.0".into());
+        assert!(candidates(&f.requires[0], std::slice::from_ref(&a), "feeder", &facts).is_empty());
+        a.provides[1].port = 30005;
         let c = candidates(&f.requires[0], &[a], "feeder", &facts);
         assert_eq!(c.len(), 1);
         assert!(c[0].ready);
-        assert_eq!(c[0].port, 30006);
+        assert_eq!(c[0].port, 30005);
+    }
+
+    #[test]
+    fn rejected_source_preserves_recorded_host_and_port() {
+        let mut app = feeder("AIRWAVES-ReadSB.", "30123");
+        let saved = app.env.clone();
+        assert!(check(&mut app, &catalog(), &Facts::default()).is_err());
+        assert_eq!(app.env, saved);
     }
 
     #[test]

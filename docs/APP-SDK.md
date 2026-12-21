@@ -193,8 +193,9 @@ single-radio check still applies. A visualization cannot supply a stream.
 the running container's tag for an installed app and the catalog tag for an
 install suggestion. A digest without a tag cannot satisfy a version range.
 An installed app with an unknown or incompatible version offers Configure.
-Leave the range off for non-SemVer images. When multiple outputs match,
-the first compatible port wins. Both sides may omit `capability` in legacy
+Leave the range off for non-SemVer images. Keep one port per kind across versions.
+Older managers use the first port and upgrading a provider does not rewrite
+its dependents. The manager excludes a provider with conflicting ports. Both sides may omit `capability` in legacy
 catalogs. Update both together because mixed declarations do not match.
 Manual network sources remain subject to `allow_custom` and are unverified.
 
