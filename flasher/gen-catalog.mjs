@@ -94,9 +94,10 @@ for (const rel of releases) {
 
   for (const a of rel.assets) {
     // Keep the bootable PC installer distinct from direct-to-disk images.
-    const live = /^Airwaves_OS_LiveUSB_([0-9.]+)_x86_UEFI_[a-z0-9-]+\.img\.xz$/i.exec(a.name);
+    const live = /^Airwaves_OS_LiveUSB_([0-9.]+)(?:-([a-z0-9]+))?_x86_UEFI_[a-z0-9-]+\.img\.xz$/i.exec(a.name);
     const asset = /^Airwaves_OS_([0-9.]+)(?:-[a-z0-9]+)?_([a-z0-9-]+)_.+\.img\.xz$/i.exec(a.name);
     if ((live ?? asset)?.[1] !== version) continue;
+    if (live && ['dev', 'beta'].includes(live[2]) && live[2] !== channel) continue;
     const device = live ? 'liveusb-x86' : asset[2].toLowerCase();
     if (live && major === 1 && minor === 0 && patch < 41) continue;
     if (!Object.hasOwn(DEVICES, device)) continue;
