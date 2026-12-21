@@ -9,7 +9,8 @@
 //! - POST   /local                -> { passphrase } -> the encrypted backup file (download)
 //! - POST   /restore/local (body: the file, X-Backup-Passphrase header) -> preview
 //! - POST   /restore/cloud/{id}   -> { passphrase? } -> preview
-//! - POST   /restore/apply        -> { token } -> safety backup, then restore
+//! - POST   /restore/previous     -> preview the last local safety copy
+//! - POST   /restore/apply        -> { token, confirm_station } -> safety backup, then restore
 //! - DELETE /restore              -> discard a staged restore
 //! - DELETE /cloud/{id}           -> remove a cloud backup
 
@@ -510,6 +511,8 @@ pub async fn get_backups(
         "job": JOB.lock().await.clone(),
         "cloud": cloud,
         "staged": staged,
+        "previous_available": tokio::fs::try_exists(backup::work_dir().join("before-restore.awb")).await.unwrap_or(false)
+            && tokio::fs::try_exists(backup::work_dir().join("restore-local-key")).await.unwrap_or(false),
     })))
 }
 
@@ -780,9 +783,54 @@ pub async fn discard_restore() -> Result<Json<Value>, AppError> {
     Ok(Json(json!({ "discarded": true })))
 }
 
+// A device-local key independent of the owner's changeable cloud
+// passphrase. The entire backups directory is excluded from archives.
+async fn local_key(dir: &std::path::Path) -> Result<String, AppError> {
+    let path = dir.join("restore-local-key");
+    if !tokio::fs::try_exists(&path).await? {
+        let value = uuid::Uuid::new_v4().to_string();
+        let mut file = tokio::fs::OpenOptions::new()
+            .write(true).create_new(true).mode(0o600).open(&path).await?;
+        file.write_all(value.as_bytes()).await?;
+        file.sync_all().await?;
+    }
+    let key = tokio::fs::read_to_string(path).await?;
+    uuid::Uuid::parse_str(&key).map_err(|_| AppError::Internal("Invalid local restore key".into()))?;
+    Ok(key)
+}
+
+async fn save_previous(state: &AppState) -> Result<(), AppError> {
+    let contents = gather(state, "pre_restore", 0).await?;
+    if !contents.entries.iter().any(|(name, bytes)| name == "config/config.json"
+        && serde_json::from_slice::<crate::domain::AirwavesConfig>(bytes).is_ok()) {
+        return Err(AppError::Internal("Safety copy is missing a valid config.json".into()));
+    }
+    let dir = backup::work_dir();
+    let key = local_key(&dir).await?;
+    let built = build(contents, Encryption::Passphrase(key)).await?;
+    if let Err(e) = tokio::fs::rename(&built.path, dir.join("before-restore.awb")).await {
+        let _ = tokio::fs::remove_file(&built.path).await;
+        return Err(e.into());
+    }
+    Ok(())
+}
+
+/// Staging consumes the input file. Always stage a copy of the undo point.
+pub async fn restore_previous() -> Result<Json<Value>, AppError> {
+    let dir = backup::work_dir();
+    let key = tokio::fs::read_to_string(dir.join("restore-local-key")).await?;
+    let input = dir.join(format!("previous-{}.awb", uuid::Uuid::new_v4()));
+    tokio::fs::copy(dir.join("before-restore.awb"), &input).await?;
+    Ok(Json(stage(input, Decryption::Passphrase(key)).await?))
+}
+
+static APPLYING: Mutex<()> = Mutex::const_new(());
+
 #[derive(Deserialize)]
 pub struct ApplyRequest {
     token: String,
+    #[serde(default)]
+    confirm_station: bool,
 }
 
 /// Applies a staged restore: a safety backup of the current settings (kept
@@ -791,30 +839,24 @@ pub async fn apply_restore(
     State(state): State<AppState>,
     Json(req): Json<ApplyRequest>,
 ) -> Result<Json<Value>, AppError> {
+    if !req.confirm_station {
+        return Err(AppError::BadRequest(
+            "Confirm station identity and feed restart in the restore preview before applying.".into()
+        ));
+    }
+    let _applying = APPLYING.try_lock().map_err(|_| AppError::BadRequest("A restore is running.".into()))?;
     let staged = {
         let mut slot = STAGED.lock().await;
-        match slot.take() {
-            Some((t, s)) if t == req.token => s,
-            Some(other) => {
-                *slot = Some(other);
-                return Err(AppError::BadRequest(
-                    "That restore is no longer staged".into(),
-                ));
-            }
-            None => return Err(AppError::BadRequest("No restore is staged".into())),
+        if !matches!(slot.as_ref(), Some((token, _)) if token == &req.token) {
+            return Err(AppError::BadRequest("That restore is no longer staged".into()));
         }
+        // Leave the preview intact on failure. No settings may be changed
+        // until the undo archive is in place.
+        save_previous(&state).await.map_err(|e| AppError::Internal(format!(
+            "Cannot save the safety copy. No changes applied. {e}"
+        )))?;
+        slot.take().expect("staged token checked under lock").1
     };
-    // Safety copy of what is here now, readable without an account.
-    let safety = gather(&state, "pre_restore", 0).await;
-    if let (Ok(contents), Some(p)) = (safety, passphrase().await.or_else(machine_passphrase)) {
-        match build(contents, Encryption::Passphrase(p)).await {
-            Ok(b) => {
-                let keep = backup::work_dir().join("before-restore.awb");
-                let _ = tokio::fs::rename(&b.path, &keep).await;
-            }
-            Err(e) => tracing::warn!("Safety backup before restore failed: {e}"),
-        }
-    }
 
     let mut written = 0usize;
     let mut errors: Vec<String> = Vec::new();
@@ -887,8 +929,6 @@ pub async fn apply_restore(
     })))
 }
 
-/// A device-local passphrase for the safety copy when the owner set none:
-/// derived from the machine ID, so it never leaves the device.
 /// The tag of an image reference (`ghcr.io/x/y:1.2` gives `1.2`); None for
 /// digests and untagged names, which take the catalog's image.
 pub(crate) fn image_tag(image: &str) -> Option<String> {
@@ -897,13 +937,6 @@ pub(crate) fn image_tag(image: &str) -> Option<String> {
     }
     let (_, tag) = image.rsplit_once(':')?;
     (!tag.contains('/') && !tag.is_empty()).then(|| tag.to_string())
-}
-
-fn machine_passphrase() -> Option<String> {
-    std::fs::read_to_string("/etc/machine-id")
-        .or_else(|_| std::fs::read_to_string("/host/etc/machine-id"))
-        .ok()
-        .map(|s| format!("airwaves-local-{}", s.trim()))
 }
 
 pub async fn delete_cloud(Path(id): Path<String>) -> Result<Json<Value>, AppError> {
@@ -975,6 +1008,26 @@ pub fn spawn_scheduler(state: AppState) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn safety_copy_key_is_private_and_stable() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = std::env::temp_dir().join(uuid::Uuid::new_v4().to_string());
+        tokio::fs::create_dir(&dir).await.unwrap();
+        let first = local_key(&dir).await.unwrap();
+        assert_eq!(local_key(&dir).await.unwrap(), first);
+        let path = dir.join("restore-local-key");
+        assert_eq!(tokio::fs::metadata(&path).await.unwrap().permissions().mode() & 0o777, 0o600);
+        tokio::fs::write(&path, "").await.unwrap();
+        assert!(local_key(&dir).await.is_err());
+        tokio::fs::remove_dir_all(dir).await.unwrap();
+    }
+
+    #[test]
+    fn legacy_apply_does_not_confirm_station_transfer() {
+        let req: ApplyRequest = serde_json::from_value(json!({"token":"t"})).unwrap();
+        assert!(!req.confirm_station);
+    }
 
     #[test]
     fn retry_after_comes_from_the_header_within_bounds() {

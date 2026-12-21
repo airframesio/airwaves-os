@@ -177,6 +177,7 @@ fn api_router(state: AppState) -> Router {
                 .layer(axum::extract::DefaultBodyLimit::max(handlers::backups::MAX_UPLOAD)),
         )
         .route("/api/v1/backups/restore/cloud/{id}", axum::routing::post(handlers::backups::restore_cloud))
+        .route("/api/v1/backups/restore/previous", axum::routing::post(handlers::backups::restore_previous))
         .route("/api/v1/backups/restore/apply", axum::routing::post(handlers::backups::apply_restore))
         .route("/api/v1/backups/restore", axum::routing::delete(handlers::backups::discard_restore))
         // Remote control from the owner's Airframes account (remote.rs)
