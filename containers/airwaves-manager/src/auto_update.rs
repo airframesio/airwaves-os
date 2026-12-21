@@ -85,6 +85,7 @@ pub struct AutoUpdateStatus {
     #[serde(flatten)]
     pub settings: AutoUpdateSettings,
     pub running: bool,
+    pub pending: Vec<crate::domain::CatalogChange>,
     pub last_run: Option<AutoUpdateRun>,
 }
 
@@ -122,7 +123,12 @@ pub async fn save_settings(
 
 pub async fn status(state: &AppState) -> Result<AutoUpdateStatus, AppError> {
     let config = state.config.read_config().await?;
+    let pending = load_catalog().await.into_iter().filter_map(|app| {
+        let (image, pinned) = recorded_app_image(&config, &app.id)?;
+        preview(app, &image, pinned)
+    }).collect();
     Ok(AutoUpdateStatus {
+        pending,
         settings: settings_from_config(&config),
         running: run_lock().try_lock().is_err(),
         last_run: last_run().lock().ok().and_then(|g| g.clone()),
@@ -164,6 +170,26 @@ fn plan_for(recorded_image: &str, pinned: bool, catalog_image: &str) -> Plan {
             },
         }
     }
+}
+
+/// Use the same plan as Check now. A pinned image only gets refreshed.
+fn preview(app: crate::domain::CatalogApp, image: &str, pinned: bool) -> Option<crate::domain::CatalogChange> {
+    if plan_for(image, pinned, &app.image) != Plan::MoveToCatalog {
+        return None;
+    }
+    let from = image_tag(image);
+    let notes = crate::adapters::UpdaterAdapter::filter_app_notes(
+        app.changelog, from.as_deref(), Some(&app.version),
+    );
+    Some(crate::domain::CatalogChange {
+        id: app.id,
+        name: app.name,
+        change: "updated".into(),
+        installed: true,
+        from,
+        to: Some(app.version),
+        notes,
+    })
 }
 
 async fn update_one(state: &AppState, app_id: &str) -> AppUpdateResult {
@@ -290,6 +316,20 @@ pub fn spawn_auto_updater(state: AppState) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn preview_uses_installed_tag_and_respects_pins() {
+        let apps: Vec<crate::domain::CatalogApp> = serde_json::from_str(include_str!(
+            "../../../armbian/userpatches/extensions/airwaves-os/config/catalog.json"
+        )).unwrap();
+        let app = apps.into_iter().find(|a| a.id == "xng").unwrap();
+        let old = "ghcr.io/airframesio/xng:0.35.5";
+        assert!(preview(app.clone(), old, true).is_none());
+        assert!(preview(app.clone(), &app.image, false).is_none());
+        let change = preview(app.clone(), old, false).unwrap();
+        assert_eq!(change.notes.first().unwrap().version, app.version);
+        assert_eq!(change.notes.last().unwrap().version, "0.35.6");
+    }
 
     #[test]
     fn unpinned_app_moves_to_catalog_image() {

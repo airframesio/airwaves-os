@@ -71,7 +71,7 @@
         "kind": "text",
         "default": "",
         "required": false,
-        "help": "Leave blank to let Airwaves choose. Otherwise serial=mode, comma separated, e.g. 00000001=acars, 00000002=adsb@40. Modes: airband, acars, vdl2, hfdl, adsb, uat, ads-l, aero, iridium, std-c, ais, vdes, dsc, navtex, sonde, sarsat, vor, ils, dme, aprs, meshtastic, meshcore, fanet, pocsag, flex, eot, atcs, itc, time, rid-wifi, dji-droneid, drone-link, fpv, analog-video, ble, ble5, bt-classic, or off. aero, vor, ils and dme need their channels in Channels per radio. The drone and Bluetooth modes need a HackRF of their own."
+        "help": "Leave blank to let Airwaves choose. Otherwise serial=mode, comma separated, e.g. 00000001=acars, 00000002=adsb@40. Modes: airband, acars, vdl2, hfdl, adsb, uat, ads-l, aero, iridium, std-c, ais, vdes, dsc, navtex, sonde, sarsat, vor, ils, dme, aprs, meshtastic, meshcore, fanet, pocsag, flex, eot, atcs, itc, time, ft8, ft4, wspr, rid-wifi, dji-droneid, drone-link, fpv, analog-video, ble, ble5, bt-classic, or off. aero, vor, ils and dme need their channels in Channels per radio. The drone and Bluetooth modes need a HackRF of their own."
       },
       {
         "key": "XNG_CHANNELS",
@@ -495,6 +495,182 @@
         "released": "2026-12-08",
         "changes": [
           "Once signed in to Airframes, xng links the stations it feeds to your account, and renames on the website follow."
+        ]
+      },
+      {
+        "version": "0.35.6",
+        "released": "2026-12-08",
+        "changes": [
+          "Add RS92, CF-06, SRS-C50 and WxR-301D sondes and Meisei weather readings. Transmission labels help distinguish ATC feeds on shared frequencies."
+        ]
+      },
+      {
+        "version": "0.35.5",
+        "released": "2026-12-08",
+        "changes": [
+          "Temporary sign-in errors no longer sign ATC feeders out."
+        ]
+      },
+      {
+        "version": "0.35.4",
+        "released": "2026-12-08",
+        "changes": [
+          "Check MIAM integrity and decode embedded messages. Read Airbus post-flight reports, free-text airport broadcasts and departure clearances."
+        ]
+      },
+      {
+        "version": "0.35.3",
+        "released": "2026-12-08",
+        "changes": [
+          "Decode more flight milestones, door and engine events, weather, maintenance, position and flight management reports."
+        ]
+      },
+      {
+        "version": "0.35.2",
+        "released": "2026-12-08",
+        "changes": [
+          "Airframes feeds use the feed gateway by default."
+        ]
+      },
+      {
+        "version": "0.35.1",
+        "released": "2026-12-06",
+        "changes": [
+          "The scanner recognizes more radiosondes, including DFM, M10/M20, iMet, LMS6 and Meisei models. Weak ACARS reception improves and the dashboard hides bad frames. Maps add air taxi icons."
+        ]
+      },
+      {
+        "version": "0.35.0",
+        "released": "2026-12-02",
+        "changes": [
+          "Scan for radiosondes, track flights and landing predictions, and optionally upload to SondeHub and APRS. RS41 gains calibrated weather data and better weak-signal reception.",
+          "Decode shortwave and low-frequency time stations and more aircraft monitoring reports."
+        ]
+      },
+      {
+        "version": "0.34.3",
+        "released": "2026-12-02",
+        "changes": [
+          "Extract more aircraft positions from Southwest, Jetstar, Cathay, JetBlue and other ACARS reports."
+        ]
+      },
+      {
+        "version": "0.34.2",
+        "released": "2026-12-02",
+        "changes": [
+          "XNG Desktop compares engine trends side by side. This display change applies only to the desktop app."
+        ]
+      },
+      {
+        "version": "0.34.1",
+        "released": "2026-12-02",
+        "changes": [
+          "Decode headerless MDC blocks, digital airport information, AFN logons and clearances."
+        ]
+      },
+      {
+        "version": "0.34.0",
+        "released": "2026-12-01",
+        "changes": [
+          "VDL2 adds ATN and XID decoding and forwarding. ACARS adds maintenance, engine and position reports, with clearer link and ADS-C summaries."
+        ]
+      },
+      {
+        "version": "0.33.0",
+        "released": "2026-12-01",
+        "changes": [
+          "Decode all FANS-1/A CPDLC elements, including route clearances, and more aircraft weather observations."
+        ]
+      },
+      {
+        "version": "0.32.0",
+        "released": "2026-12-01",
+        "changes": [
+          "Channels outside the capture are skipped with a warning. Per-radio statistics show lost samples, overflows, CPU and signal levels. HFDL adds station, logon and frequency data."
+        ]
+      },
+      {
+        "version": "0.31.0",
+        "released": "2026-12-01",
+        "changes": [
+          "Several modes can share one radio. Capture rates adjust to selected channels, and embedded dashboards can request only new messages."
+        ]
+      },
+      {
+        "version": "0.30.1",
+        "released": "2026-11-28",
+        "changes": [
+          "Airband ignores short noise bursts and reports calls even when no speech is detected."
+        ]
+      },
+      {
+        "version": "0.30.0",
+        "released": "2026-11-28",
+        "changes": [
+          "Receive VOR navigation signals and ILS localizer and glide slope signals."
+        ]
+      },
+      {
+        "version": "0.29.0",
+        "released": "2026-11-28",
+        "changes": [
+          "Receive DME pulse pairs and Morse identifiers. Multiple modes can share one QUIC connection to the Airframes gateway."
+        ]
+      },
+      {
+        "version": "0.28.0",
+        "released": "2026-11-28",
+        "changes": [
+          "ATC setup can plan feeds across radios. Maps can follow a selected target. Each Airframes feed carries a station UUID."
+        ]
+      },
+      {
+        "version": "0.27.0",
+        "released": "2026-11-28",
+        "changes": [
+          "Airband can find nearby ATC frequencies automatically."
+        ]
+      },
+      {
+        "version": "0.26.0",
+        "released": "2026-11-27",
+        "changes": [
+          "Airframes accepts radiosonde summaries. Airband matches ATC feeds to catalog entries and retries temporary sign-in failures."
+        ]
+      },
+      {
+        "version": "0.25.0",
+        "released": "2026-11-27",
+        "changes": [
+          "Maps distinguish vessel, aircraft and balloon types. Choose altitude units and see more ACARS positions and flight milestones."
+        ]
+      },
+      {
+        "version": "0.24.0",
+        "released": "2026-11-26",
+        "changes": [
+          "Decode Meshtastic and MeshCore traffic with the native LoRa receiver."
+        ]
+      },
+      {
+        "version": "0.23.3",
+        "released": "2026-11-26",
+        "changes": [
+          "Aircraft positions from ACARS appear on the map and SBS output. Iridium ring alerts can estimate receiver location without GPS. Gate and motion reports are more accurate."
+        ]
+      },
+      {
+        "version": "0.23.2",
+        "released": "2026-11-25",
+        "changes": [
+          "AIS adds long-range channels C and D. More airline messages identify gates, stands and parking bays. Linux builds add armhf support."
+        ]
+      },
+      {
+        "version": "0.23.1",
+        "released": "2026-11-22",
+        "changes": [
+          "Airframes receives native feed formats, including Aero and HFDL. More airline reports show arrival estimates and flight milestones."
         ]
       }
     ]
