@@ -177,6 +177,8 @@ pub struct TrackingSource {
     pub source_type: String,
     pub vehicle_count: usize,
     pub available: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub status: Option<String>,
 }
 
 /// Fetch real-time vehicle positions from running decoder containers.
@@ -245,6 +247,7 @@ pub(crate) async fn collect_vehicles() -> (Vec<Vehicle>, Vec<TrackingSource>) {
                 source_type: "adsb".to_string(),
                 vehicle_count: count,
                 available: true,
+                status: None,
             });
         }
         Err(_) => {
@@ -253,31 +256,25 @@ pub(crate) async fn collect_vehicles() -> (Vec<Vehicle>, Vec<TrackingSource>) {
                 source_type: "adsb".to_string(),
                 vehicle_count: 0,
                 available: false,
+                status: None,
             });
         }
     }
 
-    // Try fetching from ais-catcher
-    match fetch_ais_vessels().await {
-        Ok(ships) => {
-            let count = ships.len();
-            vehicles.extend(ships);
-            sources.push(TrackingSource {
-                name: "ais-catcher".to_string(),
-                source_type: "ais".to_string(),
-                vehicle_count: count,
-                available: true,
-            });
-        }
-        Err(_) => {
-            sources.push(TrackingSource {
-                name: "ais-catcher".to_string(),
-                source_type: "ais".to_string(),
-                vehicle_count: 0,
-                available: false,
-            });
-        }
-    }
+    let ais = fetch_ais_vessels("http://airwaves-ais-catcher:8100").await;
+    let available = ais.is_ok();
+    let (ships, status) = match ais {
+        Ok((ships, status)) => (ships, status.to_string()),
+        Err(reason) => (Vec::new(), reason),
+    };
+    sources.push(TrackingSource {
+        name: "ais-catcher".to_string(),
+        source_type: "ais".to_string(),
+        vehicle_count: ships.len(),
+        available,
+        status: Some(status),
+    });
+    vehicles.extend(ships);
 
     // radiosonde_auto_rx's sondes, with their telemetry and predictions.
     let autorx_count = match crate::autorx::vehicles() {
@@ -289,6 +286,7 @@ pub(crate) async fn collect_vehicles() -> (Vec<Vehicle>, Vec<TrackingSource>) {
                 source_type: "sonde".to_string(),
                 vehicle_count: count,
                 available: true,
+                status: None,
             });
             count
         }
@@ -303,6 +301,7 @@ pub(crate) async fn collect_vehicles() -> (Vec<Vehicle>, Vec<TrackingSource>) {
                 source_type: "multi".to_string(),
                 vehicle_count: list.len(),
                 available: true,
+                status: None,
             });
             // readsb or AIS-catcher may hear the same aircraft or ship: keep
             // their record, with what only xng knows added to it.
@@ -317,10 +316,9 @@ pub(crate) async fn collect_vehicles() -> (Vec<Vehicle>, Vec<TrackingSource>) {
                 // current, else from xng, whose newer position never gets
                 // auto_rx's older prediction attached.
                 if autorx_count > 0 && v.vehicle_type == "sonde" {
-                    if let Some(kept) = vehicles
-                        .iter_mut()
-                        .find(|k| k.source == crate::autorx::APP_ID && crate::autorx::same_sonde(k, &v))
-                    {
+                    if let Some(kept) = vehicles.iter_mut().find(|k| {
+                        k.source == crate::autorx::APP_ID && crate::autorx::same_sonde(k, &v)
+                    }) {
                         crate::autorx::merge_xng(kept, v);
                         continue;
                     }
@@ -340,6 +338,7 @@ pub(crate) async fn collect_vehicles() -> (Vec<Vehicle>, Vec<TrackingSource>) {
             source_type: "multi".to_string(),
             vehicle_count: 0,
             available: false,
+            status: None,
         }),
     }
 
@@ -445,45 +444,73 @@ async fn fetch_readsb_aircraft_protobuf() -> Result<Vec<Aircraft>, AppError> {
         .collect())
 }
 
-/// Fetch ship positions from ais-catcher container
-async fn fetch_ais_vessels() -> Result<Vec<Vehicle>, AppError> {
-    // ais-catcher exposes a JSON API on port 8100
-    let url = "http://airwaves-ais-catcher:8100/api/ships";
+// v0.71 enables the legacy object list for the catalog's -N 8100 server.
+// A service without api_v0 may serve an HTML page or a 404 instead.
+async fn fetch_ais_vessels(base: &str) -> Result<(Vec<Vehicle>, &'static str), String> {
     let client = reqwest::Client::builder()
         .timeout(std::time::Duration::from_secs(3))
+        .redirect(reqwest::redirect::Policy::none())
         .build()
-        .map_err(|e| AppError::Internal(e.to_string()))?;
-
+        .map_err(|_| "unreachable")?;
     let resp = client
-        .get(url)
+        .get(format!("{base}/api/ships.json"))
         .send()
         .await
-        .map_err(|e| AppError::Internal(format!("ais-catcher unreachable: {}", e)))?;
-
-    // AIS-catcher returns various formats; parse what we can
-    let data: serde_json::Value = resp
-        .json()
-        .await
-        .map_err(|e| AppError::Internal(format!("ais-catcher parse error: {}", e)))?;
-
-    Ok(ships_from_json(&data))
+        .map_err(|_| "unreachable")?;
+    if !resp.status().is_success() {
+        return Err(format!("http_{}", resp.status().as_u16()));
+    }
+    let data = resp.json().await.map_err(|_| "invalid_json")?;
+    ships_from_json(&data).map_err(String::from)
 }
 
-/// Ships from AIS-catcher's JSON: a bare array, or `{"ships": [...]}`.
-fn ships_from_json(data: &serde_json::Value) -> Vec<Vehicle> {
-    let list = data.as_array().or_else(|| data["ships"].as_array());
+fn ships_from_json(data: &serde_json::Value) -> Result<(Vec<Vehicle>, &'static str), &'static str> {
+    if data["error"] == true {
+        return Err("decoder_error");
+    }
+    let list = data
+        .as_array()
+        .or_else(|| data["ships"].as_array())
+        .ok_or("invalid_schema")?;
     let mut ships = Vec::new();
-    for ship in list.into_iter().flatten() {
-        let mmsi = ship["mmsi"]
-            .as_str()
-            .map(|s| s.trim().to_string())
-            .or_else(|| ship["mmsi"].as_u64().map(|n| format!("{n:09}")))
-            .unwrap_or_default();
-        let lat = ship["lat"].as_f64().or(ship["latitude"].as_f64());
-        let lon = ship["lon"].as_f64().or(ship["longitude"].as_f64());
-        let (Some(lat), Some(lon)) = (lat, lon) else {
+    let mut stale = false;
+    for ship in list {
+        let number = ship["mmsi"]
+            .as_u64()
+            .or_else(|| ship["mmsi"].as_str()?.trim().parse().ok())
+            .filter(|n| (1..=999_999_999).contains(n))
+            .ok_or("invalid_schema")?;
+        let mmsi = format!("{number:09}");
+        let lat = ship
+            .get("lat")
+            .or_else(|| ship.get("latitude"))
+            .ok_or("invalid_schema")?;
+        let lon = ship
+            .get("lon")
+            .or_else(|| ship.get("longitude"))
+            .ok_or("invalid_schema")?;
+        // A valid static report has an identity but no position yet.
+        if lat.is_null() && lon.is_null() {
             continue;
-        };
+        }
+        let lat = lat
+            .as_f64()
+            .filter(|v| (-90.0..=90.0).contains(v))
+            .ok_or("invalid_schema")?;
+        let lon = lon
+            .as_f64()
+            .filter(|v| (-180.0..=180.0).contains(v))
+            .ok_or("invalid_schema")?;
+        // UiFormat reports seconds since reception. Do not let an old AIS
+        // position take precedence over a fresh xng position for the same ship.
+        let seen = ship
+            .get("last_signal")
+            .map(|v| v.as_u64().ok_or("invalid_schema"))
+            .transpose()?;
+        if seen.is_some_and(|age| age > 600) {
+            stale = true;
+            continue;
+        }
         // AIS "not available": heading 511, course 360.
         let heading = ship["heading"]
             .as_f64()
@@ -505,6 +532,7 @@ fn ships_from_json(data: &serde_json::Value) -> Vec<Vehicle> {
             speed: ship["speed"].as_f64().unwrap_or(0.0),
             heading,
             source: "ais-catcher".to_string(),
+            seen: seen.map(|age| age as f64),
             mmsi: (!mmsi.is_empty()).then(|| mmsi.clone()),
             ship_type: ship["shiptype"].as_u64().filter(|t| *t > 0),
             category: None,
@@ -516,7 +544,16 @@ fn ships_from_json(data: &serde_json::Value) -> Vec<Vehicle> {
             ..Default::default()
         });
     }
-    ships
+    let status = if !ships.is_empty() {
+        "positions"
+    } else if stale {
+        "stale"
+    } else if list.is_empty() {
+        "empty"
+    } else {
+        "no_position"
+    };
+    Ok((ships, status))
 }
 
 #[cfg(test)]
@@ -554,14 +591,80 @@ mod ship_tests {
         assert_eq!(ship.ship_type, Some(70));
     }
 
+    #[tokio::test]
+    async fn ais_catcher_http_contract() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let base = format!("http://{}", listener.local_addr().unwrap());
+        let server = tokio::spawn(async move {
+            // Reduced v0.71 -N response after replaying upstream SAMPLE_A.
+            let vessel = r#"{"count":1,"ships":[{"mmsi":366730000,"lat":37.803802,"lon":-122.392532,"heading":null,"cog":51.299999,"speed":20.800001,"last_signal":1}],"error":false}"#;
+            for (code, body) in [
+                ("404 Not Found", "[]"),
+                ("200 OK", "<html>"),
+                ("200 OK", vessel),
+            ] {
+                let (mut socket, _) = listener.accept().await.unwrap();
+                let mut buffer = [0; 24];
+                socket.read_exact(&mut buffer).await.unwrap();
+                assert!(buffer.starts_with(b"GET /api/ships.json "));
+                let response = format!(
+                    "HTTP/1.1 {code}\r\nConnection: close\r\nContent-Length: {}\r\n\r\n{body}",
+                    body.len()
+                );
+                socket.write_all(response.as_bytes()).await.unwrap();
+            }
+        });
+        assert_eq!(fetch_ais_vessels(&base).await.unwrap_err(), "http_404");
+        assert_eq!(fetch_ais_vessels(&base).await.unwrap_err(), "invalid_json");
+        let (ships, _) = fetch_ais_vessels(&base).await.unwrap();
+        assert_eq!(ships[0].id, "366730000");
+        assert_eq!(ships[0].seen, Some(1.0));
+        assert_eq!(ships[0].heading, 51.299999);
+        assert_eq!(ships[0].speed, 20.800001);
+        server.await.unwrap();
+    }
+
+    #[test]
+    fn ship_list_distinguishes_empty_stale_and_changed_formats() {
+        use serde_json::json;
+        assert_eq!(
+            ships_from_json(&json!({"ships": [], "error": false}))
+                .unwrap()
+                .1,
+            "empty"
+        );
+        for bad in [
+            json!({}),
+            json!({"ships": {}}),
+            json!([[1, 2]]),
+            json!([{"mmsi": 1, "lat": 91, "lon": 181}]),
+        ] {
+            assert_eq!(ships_from_json(&bad).unwrap_err(), "invalid_schema");
+        }
+        assert_eq!(
+            ships_from_json(&json!({"ships": [], "error": true})).unwrap_err(),
+            "decoder_error"
+        );
+        let mut data =
+            json!({"ships":[{"mmsi": 123456789, "lat": 1, "lon": 2, "last_signal": 601}]});
+        let (ships, status) = ships_from_json(&data).unwrap();
+        assert!(ships.is_empty());
+        assert_eq!(status, "stale");
+        data["ships"][0]["last_signal"] = json!(7);
+        assert_eq!(ships_from_json(&data).unwrap().0[0].seen, Some(7.0));
+    }
+
     #[test]
     fn reads_ais_catcher_ships() {
         let data = serde_json::json!({ "ships": [
             { "mmsi": 2573000, "lat": 59.9, "lon": 10.7, "heading": 511, "cog": 360 },
             { "mmsi": "366998410", "lat": 37.8, "lon": -122.4, "shiptype": 70, "heading": 511, "cog": 91.5, "speed": 12.1, "shipname": "BAY TRADER " },
-            { "mmsi": 1, "shiptype": 30 }
+            { "mmsi": 1, "shiptype": 30, "lat": null, "lon": null }
         ]});
-        let ships = ships_from_json(&data);
+        let (ships, status) = ships_from_json(&data).unwrap();
+        assert_eq!(status, "positions");
+        assert_eq!(ships[1].speed, 12.1);
         assert_eq!(ships.len(), 2);
         assert_eq!(ships[0].mmsi.as_deref(), Some("002573000"));
         assert_eq!(ships[0].heading, 0.0);
