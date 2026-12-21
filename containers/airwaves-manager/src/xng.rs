@@ -132,25 +132,52 @@ const BEAST_LISTEN: &str = "0.0.0.0:30005";
 pub struct AdsbState {
     pub adsb: bool,
     pub beast: bool,
+    pub unsafe_source: bool,
+}
+
+/// The current Beast server shares a bus with display traffic. UAT and
+/// HFDL can synthesize squitters. Multiple 1090 receivers mix clocks.
+/// Restrict the socket until a native per-receiver output is available.
+fn beast_source<'a>(sessions: impl Iterator<Item = (&'a str, &'a str)>) -> AdsbState {
+    let mut state = AdsbState::default();
+    for (mode, sdr) in sessions {
+        if mode == "adsb" {
+            state.unsafe_source |= state.adsb || !matches!(
+                sdr.split(',').next(),
+                Some("driver=rtlsdr" | "driver=airspy" | "driver=hackrf" | "driver=sdrplay")
+            );
+            state.adsb = true;
+        } else if matches!(mode, "uat" | "hfdl") || !MODES.contains(&mode) {
+            state.unsafe_source = true;
+        }
+    }
+    state.unsafe_source &= state.adsb;
+    state.beast = state.adsb && !state.unsafe_source;
+    state
+}
+
+fn planned_beast(sessions: &[Session]) -> bool {
+    beast_source(sessions.iter().map(|s| (s.mode.as_str(), s.sdr.as_str()))).beast
 }
 
 pub fn adsb_state_of(station_toml: &str) -> AdsbState {
     let Ok(v) = toml::from_str::<toml::Table>(station_toml) else {
         return AdsbState::default();
     };
-    let adsb = v
-        .get("session")
-        .and_then(|s| s.as_array())
-        .is_some_and(|ss| {
-            ss.iter()
-                .any(|s| s.get("mode").and_then(|m| m.as_str()) == Some("adsb"))
-        });
+    let Some(sessions) = v.get("session").and_then(|s| s.as_array()) else {
+        return AdsbState::default();
+    };
+    let mut state = beast_source(sessions.iter().map(|s| (
+        s.get("mode").and_then(|m| m.as_str()).unwrap_or(""),
+        s.get("sdr").and_then(|m| m.as_str()).unwrap_or(""),
+    )));
     let beast = v
         .get("outputs")
         .and_then(|o| o.get("beast"))
         .and_then(|b| b.as_str())
         .is_some_and(|b| !b.trim().is_empty());
-    AdsbState { adsb, beast }
+    state.beast &= beast;
+    state
 }
 
 /// [`adsb_state_of`] for the installed xng's station file.
@@ -874,7 +901,7 @@ struct Outputs {
     #[serde(skip_serializing_if = "Option::is_none")]
     sonde: Option<SondeOutputsFile>,
     /// Beast binary TCP server (Mode S / ADS-B) for feeder apps such as
-    /// Plane.Watch, on the app network only; set while a radio is on adsb.
+    /// Plane.Watch, on the app network only; only with one unmixed 1090 source.
     #[serde(skip_serializing_if = "Option::is_none")]
     beast: Option<&'static str>,
 }
@@ -1426,7 +1453,7 @@ fn render_station_full(
             },
             airband: airband_outputs,
             sonde,
-            beast: sessions.iter().any(|s| s.mode == "adsb").then_some(BEAST_LISTEN),
+            beast: planned_beast(sessions).then_some(BEAST_LISTEN),
         },
         session: sessions
             .iter()
@@ -1694,6 +1721,22 @@ pub async fn prepare(
             "xng found no free SDR. Plug one in, free one from another app, or check XNG_MODES for SDRs set to off."
                 .into(),
         ));
+    }
+
+    // Reject a change before touching station.toml if it would strand a
+    // configured feeder. The user can switch that feeder to another source.
+    // A restored mixed plan must still decode locally. Its new station
+    // file omits Beast, so it cannot continue forwarding synthesized frames.
+    let prior = crate::handlers::apps::recorded_app_env(config, APP_ID);
+    if !planned_beast(&sessions) && prior.get(MODES_KEY) != env.get(MODES_KEY) {
+        for id in [crate::planewatch::APP_ID, crate::airplaneslive::APP_ID] {
+            let settings = crate::handlers::apps::recorded_app_env(config, id);
+            if settings.get("BEASTHOST").is_some_and(|host| crate::app_sources::xng_host(host)) {
+                return Err(AppError::BadRequest(format!(
+                    "{id} uses xng for ADS-B. Keep one 1090 MHz radio without UAT or HFDL, or change the feeder source first."
+                )));
+            }
+        }
     }
 
     // Modes newer than the installed xng.
@@ -2666,6 +2709,23 @@ mod tests {
     }
 
     #[test]
+    fn keep_synthetic_or_mixed_frames_off_feeder_sockets() {
+        for mode in ["uat", "hfdl", "adsb"] {
+            let sessions = [
+                Session { sdr: "driver=rtlsdr,serial=A".into(), mode: "adsb".into(), ..Default::default() },
+                Session { sdr: "driver=rtlsdr,serial=B".into(), mode: mode.into(), ..Default::default() },
+            ];
+            let out = render_station("XX", false, None, &sessions, &Airband::default());
+            assert!(!out.contains("beast ="));
+            let mut old: toml::Value = toml::from_str(&out).unwrap();
+            old["outputs"].as_table_mut().unwrap().insert("beast".into(), BEAST_LISTEN.into());
+            let state = adsb_state_of(&toml::to_string(&old).unwrap());
+            assert!(state.adsb && state.unsafe_source && !state.beast);
+        }
+        assert!(!beast_source([("adsb", "file")].into_iter()).beast);
+    }
+
+    #[test]
     fn beast_output_follows_adsb_radios() {
         let mut s = vec![Session {
             sdr: "driver=rtlsdr,serial=A".into(),
@@ -2673,7 +2733,7 @@ mod tests {
             ..Default::default()
         }];
         let out = render_station("XX", true, None, &s, &Airband::default());
-        assert_eq!(adsb_state_of(&out), AdsbState { adsb: false, beast: false });
+        assert_eq!(adsb_state_of(&out), AdsbState::default());
         s.push(Session {
             sdr: "driver=rtlsdr,serial=B".into(),
             mode: "adsb".into(),
@@ -2682,10 +2742,10 @@ mod tests {
         let out = render_station("XX", true, None, &s, &Airband::default());
         let v: toml::Value = toml::from_str(&out).unwrap();
         assert_eq!(v["outputs"]["beast"].as_str(), Some("0.0.0.0:30005"));
-        assert_eq!(adsb_state_of(&out), AdsbState { adsb: true, beast: true });
+        assert_eq!(adsb_state_of(&out), AdsbState { adsb: true, beast: true, unsafe_source: false });
         // A file from an older manager: adsb radio, no Beast output.
         let old = out.replace("beast = \"0.0.0.0:30005\"\n", "");
-        assert_eq!(adsb_state_of(&old), AdsbState { adsb: true, beast: false });
+        assert_eq!(adsb_state_of(&old), AdsbState { adsb: true, beast: false, unsafe_source: false });
         assert_eq!(adsb_state_of("not toml ["), AdsbState::default());
     }
 }
