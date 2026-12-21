@@ -408,6 +408,31 @@ pub fn image_hears_wide_airband(image: &str) -> bool {
 /// for these (they scan by default either way).
 pub const SONDE_SCAN_XNG: (u32, u32, u32) = (0, 35, 0);
 
+/// These official images omit native HF+ and Bookworm's Soapy Airspy
+/// module serves the R2/Mini only. Keep custom and newer builds independent.
+pub fn missing_hf_driver(image: &str) -> bool {
+    let image = image.split('@').next().unwrap_or_default();
+    image.strip_prefix("ghcr.io/airframesio/xng:").is_some_and(|tag| {
+        matches!(tag.trim_start_matches('v'),
+            "0.42.0" | "0.42.1" | "0.42.2" | "0.42.3" | "0.43.0" | "0.43.1" | "0.43.2")
+    })
+}
+
+fn check_hf_driver(image: &str, sessions: &mut Vec<Session>) -> Result<(), AppError> {
+    if missing_hf_driver(image) {
+        let before = sessions.len();
+        sessions.retain(|s| s.sdr.split(',').next() != Some("driver=airspyhf"));
+        if sessions.len() != before {
+            let why = format!("{image} lacks the Airspy HF+ driver. Update to an xng image with native HF+ support or choose another receiver.");
+            if sessions.is_empty() {
+                return Err(AppError::BadRequest(why));
+            }
+            tracing::warn!("xng: leaving Airspy HF+ out. {why}");
+        }
+    }
+    Ok(())
+}
+
 /// First xng with SDRplay support in its image (SoapySDRPlay3, SDRplay's
 /// API downloaded on the device once the license is accepted) and the
 /// `bandwidth=` radio key (xng #415).
@@ -1619,6 +1644,7 @@ pub async fn prepare(
         env.get(CHANNELS_KEY).map(String::as_str).unwrap_or(""),
     )
     .map_err(AppError::BadRequest)?;
+    check_hf_driver(&app.image, &mut sessions)?;
     // SDRplay radios need SDRplay's API, which xng downloads only once the
     // user accepted SDRplay's license, and an xng that has the support.
     let device_of = |id: &str| devices.iter().find(|d| d.id == id);
@@ -2663,6 +2689,25 @@ mod tests {
         assert!(!image_has_sonde_outputs(&format!("ghcr.io/airframesio/xng:0.34.3{digest}")));
         assert!(image_has_sonde_outputs(&format!("ghcr.io/airframesio/xng:0.35.0{digest}")));
         assert!(image_has_sonde_outputs(&format!("ghcr.io/airframesio/xng{digest}")));
+    }
+
+    #[test]
+    fn airspy_hf_hfdl_needs_a_driver_before_starting_the_container() {
+        let devices = vec![dev("hf", SdrType::AirspyHf, Some("AIRSPYHF SN:0123456789ABCDEF"))];
+        let hf = sessions_with_channels(&devices, "", "").unwrap();
+        assert_eq!(hf[0].sdr, "driver=airspyhf,serial=0123456789ABCDEF");
+        assert_eq!(hf[0].mode, "hfdl");
+        for tag in ["0.42.0", "0.43.2", "v0.43.2@sha256:abc"] {
+            let image = format!("ghcr.io/airframesio/xng:{tag}");
+            assert!(check_hf_driver(&image, &mut hf.clone()).is_err());
+            let mut mixed = hf.clone();
+            mixed.push(Session { sdr: "driver=airspy,serial=1".into(), ..Default::default() });
+            check_hf_driver(&image, &mut mixed).unwrap();
+            assert_eq!(mixed.len(), 1);
+            assert_eq!(mixed[0].sdr, "driver=airspy,serial=1");
+        }
+        assert!(!missing_hf_driver("local/xng:0.43.2"));
+        assert!(!missing_hf_driver("ghcr.io/airframesio/xng:dev"));
     }
 
     #[test]

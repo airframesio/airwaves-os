@@ -354,12 +354,22 @@ pub async fn list(state: &AppState) -> Result<RadiosResponse, AppError> {
         .iter()
         .any(|id| id == crate::xng::APP_ID);
 
+    let image = crate::handlers::apps::recorded_app_image(&config, crate::xng::APP_ID)
+        .filter(|(_, pinned)| *pinned)
+        .map(|(image, _)| image)
+        .or_else(|| catalog.iter().find(|app| app.id == crate::xng::APP_ID).map(|app| app.image.clone()));
+    let missing_hf = image.as_deref().is_some_and(crate::xng::missing_hf_driver);
     let mut rtl_index = 0;
     let radios = devices
         .iter()
         .map(|d| {
-            let usage = usage_for(d, &facts);
-            let modes = crate::xng::supported_modes_for(d);
+            let mut usage = usage_for(d, &facts);
+            let mut modes = crate::xng::supported_modes_for(d);
+            if missing_hf && matches!(d.device_type, SdrType::AirspyHf) {
+                modes.clear();
+                usage.state = "unsupported";
+                usage.reason = Some("missing_airspyhf_driver");
+            }
             let suggested =
                 (!modes.is_empty()).then(|| crate::xng::default_mode_for(d, rtl_index));
             if matches!(d.device_type, SdrType::RtlSdr) {
