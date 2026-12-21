@@ -373,7 +373,8 @@
         "released": "2026-12-20",
         "changes": [
           "Corrects Iridium broadcast timestamps that appeared 334 days ahead.",
-          "Allows one radio to decode multiple Inmarsat Aero or STD-C channels together."
+          "Multiple Inmarsat Aero or STD-C channels now share processing to reduce CPU use, including on radios shared with other modes.",
+          "Aero locks onto the active data rate and checks the other rates again when the signal goes quiet."
         ]
       },
       {
@@ -381,7 +382,11 @@
         "released": "2026-12-20",
         "changes": [
           "Iridium receivers can report satellite positions, beams, timing and channel activity to Airframes even when no ACARS messages are available.",
-          "The new telemetry feed omits subscriber IDs, terminal locations, voice, private message contents and raw frames."
+          "The new telemetry feed omits subscriber IDs, terminal locations, voice, private message contents and raw frames.",
+          "ACARS and VDL2 recover more weak or interrupted messages and share processing on one radio. Duplicate frequencies are decoded once.",
+          "The Airband page keeps your scroll position during refreshes. Iridium retains learned beam information across upgrades.",
+          "Airspy gain settings and sample loss reports are more accurate. HackRF retuning and antenna power handling improve, and SDRplay avoids rapid retries during startup.",
+          "Stations report failures and flush pending messages before exiting. Rail receivers keep both direct and repeated end-of-train packets."
         ]
       },
       {
