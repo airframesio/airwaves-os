@@ -84,9 +84,18 @@ impl LogFilter {
         for line in logs.split_inclusive('\n') {
             let lower = line.to_ascii_lowercase();
             if ["authorization:", "api_key", "api-key", "apikey", "password", "bearer ",
-                "token=", "/api/v1/feeders/"].iter().any(|s| lower.contains(s))
+                "token=", "aprs_pass", "passcode", "smtp_pass", "/api/v1/feeders/"].iter().any(|s| lower.contains(s))
                 || (line.contains("://") && line.contains(['@', '?']))
-                || self.0.iter().any(|secret| line.contains(secret))
+                || self.0.iter().any(|secret| {
+                    // Short APRS codes can be a single digit. Do not erase
+                    // unrelated telemetry just because it contains that digit.
+                    if secret.len() < 6 {
+                        line.trim() == secret || (line.contains(secret)
+                            && [" pass ", "pass=", "auth ", "login ", "key="].iter().any(|key| lower.contains(key)))
+                    } else {
+                        line.contains(secret)
+                    }
+                })
             {
                 output.push_str(REDACTED);
                 if line.ends_with('\n') {
@@ -235,7 +244,9 @@ mod tests {
 
     #[test]
     fn logs_hide_known_credentials_headers_and_urls() {
-        let filter = LogFilter(vec!["marked-key".into()]);
+        let filter = LogFilter(vec!["marked-key".into(), "1".into()]);
+        assert_eq!(filter.filter("received 11 frames at 12:01"), "received 11 frames at 12:01");
+        assert_eq!(filter.filter("user TEST pass 1 vers Client"), REDACTED);
         let out = filter.filter("connected\nmarked-key\nAuthorization: Basic abc\nhttps://a:b@host/\nAPI_KEY=key");
         assert_eq!(out, "connected\n__REDACTED__\n__REDACTED__\n__REDACTED__\n__REDACTED__");
     }

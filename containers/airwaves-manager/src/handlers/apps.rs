@@ -102,6 +102,19 @@ fn retag_image(image: &str, tag: &str) -> String {
     }
 }
 
+fn resolve_install_keys(
+    overrides: &mut std::collections::HashMap<String, String>,
+    saved: &std::collections::HashMap<String, String>,
+) -> Result<(), AppError> {
+    for (key, value) in overrides {
+        if super::config::is_sensitive_key(key) && value == super::config::REDACTED {
+            *value = saved.get(key).filter(|s| !s.is_empty() && *s != super::config::REDACTED)
+                .ok_or_else(|| AppError::BadRequest(format!("Re-enter {key} for this app.")))?.clone();
+        }
+    }
+    Ok(())
+}
+
 fn apply_app_overrides(
     app: &mut CatalogApp,
     env: std::collections::HashMap<String, String>,
@@ -230,7 +243,14 @@ pub async fn install_app(
     let mut app = app.clone();
     crate::xng::local_defaults(&mut app);
     let pinned = is_pinned_tag(&app, req.image_tag.as_deref());
-    apply_app_overrides(&mut app, req.env, req.image_tag);
+    // Reinstall can submit the same placeholders as a settings edit.
+    // Resolve only requested secrets and only for the same recorded app.
+    let mut overrides = req.env;
+    if overrides.iter().any(|(k, v)| super::config::is_sensitive_key(k) && v == super::config::REDACTED) {
+        let config = state.config.read_config().await?;
+        resolve_install_keys(&mut overrides, &recorded_app_env(&config, &app.id))?;
+    }
+    apply_app_overrides(&mut app, overrides, req.image_tag);
     if app.id == crate::xng::APP_ID {
         crate::xng::clear_session_records(&mut app.env);
         crate::xng_radios::reclaim(&state, &req.reclaim).await?;
@@ -1075,6 +1095,17 @@ fn default_catalog() -> Vec<CatalogApp> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn reinstall_keeps_only_requested_stored_credentials() {
+        use std::collections::HashMap;
+        let mut update = HashMap::from([("API_KEY".into(), crate::handlers::config::REDACTED.into())]);
+        assert!(resolve_install_keys(&mut update, &HashMap::new()).is_err());
+        let old = HashMap::from([("API_KEY".into(), "saved".into()), ("TOKEN".into(), "other".into())]);
+        resolve_install_keys(&mut update, &old).unwrap();
+        assert_eq!(update["API_KEY"], "saved");
+        assert!(!update.contains_key("TOKEN"));
+    }
 
     #[test]
     fn baked_catalog_parses() {
