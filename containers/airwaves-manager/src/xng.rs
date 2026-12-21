@@ -435,6 +435,51 @@ pub fn image_hears_wide_airband(image: &str) -> bool {
 /// for these (they scan by default either way).
 pub const SONDE_SCAN_XNG: (u32, u32, u32) = (0, 35, 0);
 
+/// These official images omit native HF+ and Bookworm's Soapy Airspy
+/// module serves the R2/Mini only. Keep custom and newer builds independent.
+pub fn missing_hf_driver(image: &str) -> bool {
+    let image = image.split('@').next().unwrap_or_default();
+    image.strip_prefix("ghcr.io/airframesio/xng:").is_some_and(|tag| {
+        matches!(tag.trim_start_matches('v'),
+            "0.42.0" | "0.42.1" | "0.42.2" | "0.42.3" | "0.43.0" | "0.43.1" | "0.43.2")
+    })
+}
+
+fn session_serial(d: &SdrDevice) -> Option<&str> {
+    d.configured_serial.as_deref().or(d.serial.as_deref()).map(str::trim).filter(|s| !s.is_empty())
+}
+
+fn image_sessions(
+    image: &str, mut radios: Vec<&SdrDevice>, modes: &str, channels: &str,
+) -> Result<Vec<Session>, AppError> {
+    if !missing_hf_driver(image) || !radios.iter().any(|d| matches!(d.device_type, SdrType::AirspyHf)) {
+        return sessions_with_channels(radios, modes, channels).map_err(AppError::BadRequest);
+    }
+    // Parse only keys that sessions_with_channels can actually select.
+    // Old USB addresses and aliases can outlive a replug. A skipped radio's
+    // alias can also match another radio's serial. Keep exact active matches.
+    radios.retain(|d| !matches!(d.device_type, SdrType::AirspyHf));
+    let mut keys = std::collections::HashSet::new();
+    for d in &radios {
+        keys.insert(d.id.as_str());
+        if let Some(serial) = session_serial(d) {
+            keys.insert(serial);
+        }
+    }
+    let active = |records: &str, per_mode: bool| records.split([',', '\n']).filter(|entry| {
+        let key = entry.split('=').next().unwrap_or_default().trim();
+        keys.contains(key) || (per_mode && key.rsplit_once('+').is_some_and(|(base, _)| keys.contains(base)))
+    }).collect::<Vec<_>>().join(",");
+    let sessions = sessions_with_channels(radios, &active(modes, false), &active(channels, true))
+        .map_err(AppError::BadRequest)?;
+    let why = format!("{image} lacks the Airspy HF+ driver. Update to an xng image with native HF+ support or choose another receiver.");
+    if sessions.is_empty() {
+        return Err(AppError::BadRequest(why));
+    }
+    tracing::warn!("xng: leaving Airspy HF+ out. {why}");
+    Ok(sessions)
+}
+
 /// First xng with SDRplay support in its image (SoapySDRPlay3, SDRplay's
 /// API downloaded on the device once the license is accepted) and the
 /// `bandwidth=` radio key (xng #415).
@@ -720,12 +765,7 @@ pub fn sessions_with_channels<'a>(
         let Some(drv) = driver(&d.device_type) else {
             continue;
         };
-        let serial = d
-            .configured_serial
-            .as_deref()
-            .or(d.serial.as_deref())
-            .map(str::trim)
-            .filter(|s| !s.is_empty());
+        let serial = session_serial(d);
         let chosen = serial
             .and_then(|s| overrides.get(s))
             .or_else(|| overrides.get(&d.id));
@@ -1640,12 +1680,11 @@ pub async fn prepare(
             })
         })
         .collect();
-    let mut sessions = sessions_with_channels(
-        free,
+    let mut sessions = image_sessions(
+        &app.image, free,
         env.get(MODES_KEY).map(String::as_str).unwrap_or(""),
         env.get(CHANNELS_KEY).map(String::as_str).unwrap_or(""),
-    )
-    .map_err(AppError::BadRequest)?;
+    )?;
     // SDRplay radios need SDRplay's API, which xng downloads only once the
     // user accepted SDRplay's license, and an xng that has the support.
     let device_of = |id: &str| devices.iter().find(|d| d.id == id);
@@ -2706,6 +2745,33 @@ mod tests {
         assert!(!image_has_sonde_outputs(&format!("ghcr.io/airframesio/xng:0.34.3{digest}")));
         assert!(image_has_sonde_outputs(&format!("ghcr.io/airframesio/xng:0.35.0{digest}")));
         assert!(image_has_sonde_outputs(&format!("ghcr.io/airframesio/xng{digest}")));
+    }
+
+    #[test]
+    fn airspy_hf_hfdl_needs_a_driver_before_starting_the_container() {
+        let mut devices = vec![dev("hf", SdrType::AirspyHf, Some("AIRSPYHF SN:0123456789ABCDEF"))];
+        let hf = sessions_with_channels(&devices, "", "").unwrap();
+        assert_eq!(hf[0].sdr, "driver=airspyhf,serial=0123456789ABCDEF");
+        assert_eq!(hf[0].mode, "hfdl");
+        devices[0].configured_serial = Some("MY-HF".into());
+        for tag in ["0.42.0", "0.43.2", "v0.43.2@sha256:abc"] {
+            let image = format!("ghcr.io/airframesio/xng:{tag}");
+            assert!(image_sessions(&image, vec![&devices[0]], "", "").is_err());
+            let other = dev("a", SdrType::Airspy, Some("1"));
+            let mixed = image_sessions(&image, vec![&devices[0], &other],
+                "hf=bad,1=acars,MY-HF=bad,0123456789abcdef=bad",
+                "hf+hfdl=bad,MY-HF+hfdl=bad,AIRSPYHF SN:0123456789ABCDEF+hfdl=bad").unwrap();
+            assert_eq!(mixed.len(), 1);
+            assert_eq!(mixed[0].sdr, "driver=airspy,serial=1");
+            let shared = dev("b", SdrType::Airspy, Some("MY-HF"));
+            let active = image_sessions(&image, vec![&devices[0], &shared],
+                "old-alias=bad,MY-HF=acars", "old-alias+hfdl=bad,MY-HF+acars=131.550").unwrap();
+            assert_eq!(active[0].mode, "acars");
+            assert_eq!(active[0].channels.len(), 1);
+            assert!(image_sessions(&image, vec![&devices[0], &shared], "MY-HF=bad", "").is_err());
+        }
+        assert!(!missing_hf_driver("local/xng:0.43.2"));
+        assert!(!missing_hf_driver("ghcr.io/airframesio/xng:dev"));
     }
 
     #[test]
