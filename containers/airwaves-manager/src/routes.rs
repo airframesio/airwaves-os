@@ -82,7 +82,7 @@ fn physical(env: &Env) -> Option<String> {
 pub struct Route {
     id: String,
     node: String,
-    source: String,
+    sources: BTreeSet<String>,
     source_app: Option<String>,
     saved_id: Option<String>,
     data_class: String,
@@ -111,7 +111,7 @@ impl Route {
         Self {
             id: key(&[node, adapter, slot]),
             node: node.to_owned(),
-            source: key(&[node, source]),
+            sources: BTreeSet::from([key(&[node, source])]),
             source_app: None,
             saved_id: None,
             data_class: class.into(),
@@ -127,8 +127,10 @@ impl Route {
         }
     }
 
-    fn binding(&self) -> String {
-        key(&[&self.source, &self.data_class, &self.destination])
+    fn bindings(&self) -> impl Iterator<Item = String> + '_ {
+        self.sources
+            .iter()
+            .map(|source| key(&[source, &self.data_class, &self.destination]))
     }
 }
 
@@ -236,12 +238,41 @@ fn inventory(config: &AirwavesConfig) -> Vec<Route> {
         }
     }
     let ultra = recorded_app_env(config, "ultrafeeder");
+    // A Beast relay can mix its own radio with one or more remote inputs.
+    // Compare each contributing receiver, independent of connector order.
+    let mut relayed = BTreeSet::new();
     let mut occurrences = BTreeMap::new();
     for record in value(&ultra, "ULTRAFEEDER_CONFIG").split(';') {
         let fields: Vec<_> = record.split(',').map(str::trim).collect();
         let ["adsb", host, port, format, ..] = fields.as_slice() else {
             continue;
         };
+        if *format == "beast_in" {
+            let Ok(port) = port.parse::<u16>() else {
+                continue;
+            };
+            let host = normalize(host);
+            let upstream = local(&host);
+            let radio = upstream
+                .map(&source)
+                .unwrap_or_else(|| key(&[&host, &port.to_string()]));
+            relayed.insert(key(&[&node, &radio]));
+            let input = key(&["beast_in", &host, &port.to_string()]);
+            let occurrence = occurrences.entry(input.clone()).or_insert(0usize);
+            *occurrence += 1;
+            let mut row = Route::new(
+                &node,
+                "native",
+                &key(&[&input, &occurrence.to_string()]),
+                &radio,
+                "adsb",
+                "ultrafeeder".into(),
+            );
+            row.source_app = upstream.map(str::to_owned);
+            row.edge = upstream.map(|app| (app.to_owned(), "ultrafeeder".into()));
+            rows.push(row);
+            continue;
+        }
         if !matches!(
             *format,
             "beast_out" | "beast_reduce_out" | "beast_reduce_plus_out"
@@ -260,6 +291,16 @@ fn inventory(config: &AirwavesConfig) -> Vec<Route> {
         row.source_app = Some("ultrafeeder".into());
         row.edge = local(&host).map(|to| ("ultrafeeder".into(), to.into()));
         rows.push(row);
+    }
+    if !relayed.is_empty() {
+        if let Some(own) = sources.get("ultrafeeder") {
+            relayed.insert(key(&[&node, own]));
+        }
+        for row in &mut rows {
+            if row.source_app.as_deref() == Some("ultrafeeder") && row.data_class == "adsb" {
+                row.sources = relayed.clone();
+            }
+        }
     }
     if let Some(account) = crate::xng::shared_station_id(&xng) {
         for (radio, mode) in sharing {
@@ -287,17 +328,22 @@ fn conflicts(rows: &mut [Route]) -> Conflicts {
     let mut graph: HashMap<String, Vec<String>> = HashMap::new();
     let mut counts = BTreeMap::new();
     for r in rows.iter().filter(|r| r.enabled) {
-        *counts.entry(r.binding()).or_insert(0usize) += 1;
+        for binding in r.bindings() {
+            *counts.entry(binding).or_insert(0usize) += 1;
+        }
         if let Some((from, to)) = &r.edge {
             graph.entry(from.clone()).or_default().push(to.clone());
         }
     }
     let mut found = BTreeSet::new();
     for r in rows.iter_mut().filter(|r| r.enabled) {
-        let binding = r.binding();
-        if counts[&binding] > 1 {
-            r.issues.insert("duplicate");
+        let mut duplicate = false;
+        for binding in r.bindings().filter(|b| counts[b] > 1) {
             found.insert((r.id.clone(), binding, "duplicate"));
+            duplicate = true;
+        }
+        if duplicate {
+            r.issues.insert("duplicate");
         }
         if let Some((from, to)) = &r.edge {
             let mut pending = vec![to];
@@ -376,6 +422,26 @@ mod tests {
     fn feed(id: &str, app: &str, host: &str) -> serde_json::Value {
         json!({"id":id,"name":"Test","app_id":app,"feed_type":"raw_stream","protocol":"TCP",
             "host":host,"port":30004,"enabled":true,"api_key":"test-private-key"})
+    }
+
+    #[test]
+    fn relayed_receivers_match_direct_feeders_even_in_a_mixed_stream() {
+        let mut c = station();
+        c.apps = json!([
+            {"id":"readsb","env":{"READSB_RTLSDR_DEVICE":"A"}},
+            {"id":"ultrafeeder","env":{"ULTRAFEEDER_CONFIG":"adsb,feed.airplanes.live,30004,beast_out;adsb,AIRWAVES-READSB.,30005,beast_in"}},
+            {"id":"airplanes-live","env":{"BEASTHOST":"airwaves-readsb"}}
+        ]);
+        assert!(validate(None, &c).is_err());
+        c.apps[1]["env"]["READSB_RTLSDR_DEVICE"] = "B".into();
+        assert!(validate(None, &c).is_err());
+        c.apps[1]["env"]["ULTRAFEEDER_CONFIG"] = "adsb,feed.airplanes.live,30004,beast_out".into();
+        assert!(validate(None, &c).is_ok());
+        c.apps[1]["env"]["ULTRAFEEDER_CONFIG"] =
+            "adsb,airwaves-readsb,30005,beast_in;adsb,airwaves-readsb,31000,beast_out".into();
+        assert!(conflicts(&mut inventory(&c))
+            .iter()
+            .any(|(_, _, issue)| *issue == "cycle"));
     }
 
     #[test]

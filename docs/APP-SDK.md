@@ -310,7 +310,8 @@ English, no PR numbers. Keep the entries of earlier versions when you bump.
 `GET /api/v1/feed-routes` projects recorded settings without starting or changing
 senders. Use `id` as an opaque key. A saved record retains its storage key in
 `saved_id`. Native slots and dedicated clients retain their existing configuration
-and feeder UUIDs. The node and source fields are opaque identifiers. Where
+and feeder UUIDs. The `node` and each entry in `sources` are opaque identifiers.
+Ultrafeeder outputs include each recorded Beast input and any assigned SDR. Where
 there is no unambiguous SDR assignment the source falls back to an app or
 network input. No hardware presence or successful delivery is implied.
 
@@ -318,7 +319,7 @@ network input. No hardware presence or successful delivery is implied.
 |---|---|
 | saved | Typed legacy feed records, including disabled rows. These have no manager sender. |
 | dedicated | Plane.Watch and Airplanes.live Beast inputs |
-| native | Explicit XNG Airframes mode selections, acarsdec output server and Ultrafeeder outbound Beast connectors |
+| native | Explicit XNG Airframes mode selections, acarsdec output server and Ultrafeeder inbound and outbound Beast connectors |
 
 A null account, secret reference or consent revision means the metadata is
 unknown or absent. Legacy settings do not establish consent to new destinations.
