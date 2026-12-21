@@ -40,6 +40,11 @@ jobs:
       - name: Test
         run: cargo test --locked
 
+      - name: Test local invitations and hosted enrollment
+        run: |
+          cargo build --locked
+          PATH="$PWD/target/debug:$PATH" bash tests/invitations.sh
+
   docker:
     runs-on: ubuntu-latest
     steps:

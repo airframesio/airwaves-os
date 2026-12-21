@@ -40,6 +40,9 @@ pub fn local(msg: &DecodedMessage) {
 fn active(f: &ForwardingConfig) -> bool {
     f.enabled && f.target_ip == TARGET && f.mode != ForwardingMode::Disabled
 }
+pub fn stop() {
+    *OUTBOX.lock().unwrap_or_else(|e| e.into_inner()) = Outbox::default();
+}
 pub fn configure(f: &ForwardingConfig) {
     let mut q = OUTBOX.lock().unwrap_or_else(|e| e.into_inner());
     q.enabled = active(f);
@@ -115,6 +118,9 @@ async fn pull(
         }
         bytes.extend_from_slice(&chunk);
     }
+    if fleet_vpn::paused() {
+        return None;
+    }
     let mut batch: Batch = serde_json::from_slice(&bytes).ok()?;
     let last = batch.messages.last()?.id.clone();
     let node = paired(state)
@@ -124,9 +130,7 @@ async fn pull(
     for m in &mut batch.messages {
         m.source_node = node.id.clone()
     }
-    let _ = forwarding::ingest_messages(State(state.clone()), Json(batch.messages))
-        .await
-        .ok()?;
+    let _ = forwarding::receive(state, batch.messages).ok()?;
     Some(last)
 }
 

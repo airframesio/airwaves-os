@@ -5,9 +5,17 @@
     {
       "version": "1.0.80",
       "released": "2026-12-21",
-      "title": "Preview app updates and tune in to amateur radio",
-      "summary": "Read what will change before updating your apps and listen for FT8, FT4 and WSPR signals with XNG.",
+      "title": "Pair remote stations securely and preview app updates",
+      "summary": "Pair remote receivers over an optional Fleet VPN, preview app updates and listen for FT8, FT4 and WSPR signals with XNG.",
       "changes": [
+        {
+          "area": "control",
+          "text": "Fleet now supports Tailscale and self-hosted Headscale. Choose Pair a device for setup and invitation instructions. Existing LAN fleets stay unchanged until you enroll."
+        },
+        {
+          "area": "manager",
+          "text": "A VPN secondary trusts one primary. Share health and optionally forward selected decoders without signing into Airframes. Pause sharing at any time."
+        },
         {
           "area": "control",
           "text": "New XNG setups listen locally by default. You can choose what to share, with separate options for maritime STD-C and drone reports. The Feeds page distinguishes local reception from network activity."

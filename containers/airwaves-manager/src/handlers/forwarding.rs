@@ -12,6 +12,13 @@ pub async fn ingest_messages(
     State(state): State<AppState>,
     Json(messages): Json<Vec<DecodedMessage>>,
 ) -> Result<Json<serde_json::Value>, AppError> {
+    if crate::fleet_vpn::policy().is_some() {
+        return Err(AppError::BadRequest("VPN fleets only accept messages from paired devices.".into()));
+    }
+    receive(&state, messages)
+}
+
+pub(crate) fn receive(state: &AppState, messages: Vec<DecodedMessage>) -> Result<Json<serde_json::Value>, AppError> {
     let count = messages.len();
 
     // Update stats
@@ -92,10 +99,10 @@ pub async fn get_forwarding_config(
             mode: ForwardingMode::Disabled,
             decoders: vec![],
         });
-    let mut fwd=fwd;
-    if crate::fleet_vpn::policy().is_some() && fwd.target_ip!=crate::fleet_feed::TARGET {
-        fwd.enabled=false;
-        fwd.mode=ForwardingMode::Disabled;
+    let mut fwd = fwd;
+    if crate::fleet_vpn::policy().is_some() != (fwd.target_ip == crate::fleet_feed::TARGET) {
+        fwd.enabled = false;
+        fwd.mode = ForwardingMode::Disabled;
     }
     Ok(Json(fwd))
 }
@@ -105,8 +112,10 @@ pub async fn set_forwarding_config(
     State(state): State<AppState>,
     Json(fwd): Json<ForwardingConfig>,
 ) -> Result<Json<serde_json::Value>, AppError> {
-    if fwd.enabled && (crate::fleet_vpn::policy().is_some() || fwd.target_ip==crate::fleet_feed::TARGET)
-        && !(matches!(crate::fleet_vpn::policy(),Some(p) if !p.is_empty() && p!="self") && fwd.target_ip==crate::fleet_feed::TARGET) {
+    let policy = crate::fleet_vpn::policy();
+    let via_vpn = fwd.target_ip == crate::fleet_feed::TARGET;
+    let secondary = matches!(&policy, Some(p) if !p.is_empty() && p != "self");
+    if fwd.enabled && (policy.is_some() || via_vpn) && !(via_vpn && secondary) {
         return Err(AppError::BadRequest("Only a VPN secondary can forward to its trusted primary.".into()));
     }
     let mut config = state.config.edit_config().await?;

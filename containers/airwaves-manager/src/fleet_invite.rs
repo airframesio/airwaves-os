@@ -116,6 +116,9 @@ pub async fn accept(state: &AppState, n: &fleet_vpn::Network, client: &reqwest::
     };
     for entry in files.flatten() {
         let path = entry.path();
+        if path.extension().is_some() {
+            continue;
+        }
         let Ok(s) = fs::read_to_string(&path) else {
             continue;
         };

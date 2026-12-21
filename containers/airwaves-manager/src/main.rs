@@ -157,6 +157,8 @@ fn api_router(state: AppState) -> Router {
         // Fleet management (multi-node)
         .route("/api/v1/fleet", axum::routing::get(handlers::fleet::get_fleet))
         .route("/api/v1/fleet/discover", axum::routing::get(handlers::fleet::discover_nodes))
+        .route("/api/v1/fleet/vpn/pause", axum::routing::post(fleet_vpn::pause))
+        .route("/api/v1/fleet/vpn/resume", axum::routing::post(fleet_vpn::resume))
         .route("/api/v1/fleet/pair", axum::routing::post(handlers::fleet::pair_node))
         .route("/api/v1/fleet/{id}", axum::routing::delete(handlers::fleet::unpair_node))
         // Feed management endpoints

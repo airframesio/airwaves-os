@@ -21,6 +21,7 @@ pub struct Network {
     pub node_id: String,
     pub primary: String,
     pub ready: bool,
+    pub paused: bool,
     #[serde(skip)]
     pub peers: Vec<Peer>,
 }
@@ -44,6 +45,32 @@ pub fn policy() -> Option<String> {
     )
 }
 
+fn pause_file() -> std::path::PathBuf {
+    crate::backup::config_dir().join("fleet-vpn/paused")
+}
+pub fn paused() -> bool {
+    pause_file().try_exists().unwrap_or(true)
+}
+
+// The owner's existing Airframes relay can restrict a linked device, even if
+// only the primary is linked. Increasing access always requires local action.
+pub async fn pause() -> Result<axum::Json<Value>, crate::AppError> {
+    if policy().is_none() {
+        return Err(crate::AppError::BadRequest(
+            "Fleet VPN is not configured".into(),
+        ));
+    }
+    std::fs::write(pause_file(), b"paused\n")?;
+    crate::fleet_feed::stop();
+    Ok(axum::Json(serde_json::json!({"paused":true})))
+}
+pub async fn resume() -> Result<axum::Json<Value>, crate::AppError> {
+    if paused() {
+        std::fs::remove_file(pause_file())?;
+    }
+    Ok(axum::Json(serde_json::json!({"paused":false})))
+}
+
 async fn status() -> Value {
     let mut cmd = tokio::process::Command::new("tailscale");
     cmd.args(["status", "--json"]).kill_on_drop(true);
@@ -57,7 +84,10 @@ async fn status() -> Value {
 
 pub async fn network() -> Option<Network> {
     let primary = policy()?;
-    Some(parse(primary, &status().await))
+    let mut n = parse(primary, &status().await);
+    n.paused = paused();
+    n.ready &= !n.paused;
+    Some(n)
 }
 
 fn parse(primary: String, s: &Value) -> Network {
@@ -96,6 +126,7 @@ fn parse(primary: String, s: &Value) -> Network {
         node_id,
         primary,
         ready,
+        paused: false,
         peers,
     }
 }
@@ -181,6 +212,15 @@ pub fn serve(state: AppState) {
             )
             .route("/claim", axum::routing::get(crate::fleet_invite::claim))
             .route("/feed", axum::routing::get(crate::fleet_feed::read))
+            .route("/disconnect", axum::routing::post(pause))
+            .layer(axum::middleware::from_fn(
+                |req: axum::extract::Request, next: axum::middleware::Next| async move {
+                    if paused() {
+                        return Err(axum::http::StatusCode::FORBIDDEN);
+                    }
+                    Ok(next.run(req).await)
+                },
+            ))
             .with_state(state);
         let Ok(listener) = TcpListener::bind("127.0.0.1:10556").await else {
             tracing::error!("Fleet VPN listener unavailable");

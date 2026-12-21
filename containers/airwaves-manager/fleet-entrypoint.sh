@@ -6,7 +6,7 @@ if [ -d "$dir" ]; then
   (
     umask 077
     chmod 700 "$dir"
-    mkdir -p /run/tailscale
+    mkdir -p "${RUNTIME_DIRECTORY:-/run/tailscale}"
     while :; do
       tailscaled --tun=userspace-networking --state="$dir/state" \
         --outbound-http-proxy-listen=127.0.0.1:10555 --no-logs-no-support &
@@ -21,6 +21,7 @@ if [ -d "$dir" ]; then
         if [ -s "$dir/server" ]; then
           server=$(cat "$dir/server")
           case "$server" in
+            "") ;; # Hosted Tailscale, including a newline-only server file.
             https://*) set -- "$@" --login-server="$server" ;;
             *) echo 'Fleet VPN requires an HTTPS coordinator' >&2; exit 1 ;;
           esac

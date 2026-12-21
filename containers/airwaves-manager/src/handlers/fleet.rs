@@ -204,6 +204,10 @@ pub async fn unpair_node(
         .and_then(|v| serde_json::from_value(v.clone()).ok())
         .unwrap_or_default();
 
+    let pinned = peers
+        .iter()
+        .find(|p| p.id == id || p.ip == id)
+        .and_then(|p| p.vpn_id.clone());
     peers.retain(|p| p.id != id && p.ip != id);
 
     if let Some(obj) = config.apps.as_object_mut() {
@@ -212,7 +216,24 @@ pub async fn unpair_node(
 
     config.save().await?;
 
-    Ok(Json(serde_json::json!({"status": "unpaired", "id": id})))
+    let mut disconnected = None;
+    if let Some(pin) = pinned {
+        disconnected = Some(false);
+        if let (Some(n), Ok(client)) = (fleet_vpn::network().await, fleet_vpn::client()) {
+            if let Some(peer) = n.target(&pin) {
+                disconnected = Some(
+                    client
+                        .post(format!("http://{}:9443/disconnect", peer.ip))
+                        .send()
+                        .await
+                        .is_ok_and(|r| r.status().is_success()),
+                );
+            }
+        }
+    }
+    Ok(Json(
+        serde_json::json!({"status": "unpaired", "id": id, "secondary_paused":disconnected}),
+    ))
 }
 
 /// A device found by a network scan.

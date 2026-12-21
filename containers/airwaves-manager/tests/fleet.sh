@@ -96,6 +96,17 @@ key | docker exec -i "$a" fleet-enroll invite | docker exec -i "$b" fleet-enroll
 docker restart "$b"
 retry ready "$b"
 retry paired
+echo "Paired with a one-time invitation"
+api "$a" fleet/vpn/pause -X POST | jq -e .paused
+api "$a" fleet | jq -e '.vpn.paused and (.peers[0].status=="offline")'
+api "$a" fleet/vpn/resume -X POST | jq -e '.paused==false'
+retry paired
+if api "$a" messages/ingest -H 'Content-Type: application/json' -d '[]'; then
+  echo 'Unexpected plaintext ingest' >&2; exit 1
+fi
+if api "$b" fleet/pair -H 'Content-Type: application/json' -d '{"ip":"127.0.0.1"}'; then
+  echo 'Secondary was allowed to pair' >&2; exit 1
+fi
 docker restart "$a" "$b"
 retry paired
 api "$b" forwarding/config -X PUT -H 'Content-Type: application/json' \
@@ -109,6 +120,7 @@ PY
   api "$a" messages | jq -e --arg id "$b" 'any(.[]; .source_node==$id and .metadata.text=="vpn-test")' >/dev/null
 }
 retry received
-api "$a" "fleet/$b" -X DELETE
+api "$a" "fleet/$b" -X DELETE | jq -e '.secondary_paused==true'
+api "$b" fleet | jq -e '.vpn.paused==true'
 sleep 5
 api "$a" fleet | jq -e '.peers==[]'
