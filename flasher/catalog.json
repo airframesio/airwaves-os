@@ -1,7 +1,7 @@
 {
   "schema": 1,
   "name": "Airwaves OS",
-  "updated": "2026-12-21T10:29:14Z",
+  "updated": "2026-12-21T10:40:05Z",
   "channels": [
     "stable",
     "beta",
@@ -267,7 +267,7 @@
       "compression": "xz",
       "downloadSize": 1949173384,
       "downloadSha256": "ad27c11e025f17314612881ca79dded63a6332f3d8f04ffbd921226fd94bf63d",
-      "minStorageBytes": 15032385536,
+      "minStorageBytes": 1949173384,
       "latest": true
     },
     {
@@ -315,7 +315,7 @@
       "compression": "xz",
       "downloadSize": 1949351724,
       "downloadSha256": "4dd7c1b65fa3f2b70272c7174f68d244894eb2c3b2c286f64935872f58dc8392",
-      "minStorageBytes": 15032385536,
+      "minStorageBytes": 1949351724,
       "latest": false
     },
     {
@@ -363,7 +363,7 @@
       "compression": "xz",
       "downloadSize": 1951624788,
       "downloadSha256": "d0540db487c648f70c2f2885256674a43be29ab300aba7d64cccfd667c65a398",
-      "minStorageBytes": 15032385536,
+      "minStorageBytes": 1951624788,
       "latest": false
     },
     {
@@ -411,7 +411,7 @@
       "compression": "xz",
       "downloadSize": 1950481876,
       "downloadSha256": "c4afbdf4da3bfe58517c7f1569e5ec522ff8d68ed64252ca4e8df31b9d5d181a",
-      "minStorageBytes": 15032385536,
+      "minStorageBytes": 1950481876,
       "latest": false
     },
     {
@@ -459,7 +459,7 @@
       "compression": "xz",
       "downloadSize": 1946447840,
       "downloadSha256": "021e4d33cb7d8d54040e863d642ca39528c8fc7e5a0276442f69cef06b7f1a47",
-      "minStorageBytes": 15032385536,
+      "minStorageBytes": 1946447840,
       "latest": false
     },
     {
@@ -507,7 +507,7 @@
       "compression": "xz",
       "downloadSize": 1946335568,
       "downloadSha256": "a9baf489cf1d5a1387b74eba11d2dec5b74a205de65f121125bf7e7746af768f",
-      "minStorageBytes": 15032385536,
+      "minStorageBytes": 1946335568,
       "latest": false
     },
     {
@@ -555,7 +555,7 @@
       "compression": "xz",
       "downloadSize": 1946436648,
       "downloadSha256": "b595cdd6cf47629bd7c6f83018442699b8a9ce112214043a25ab73b7b6c030e8",
-      "minStorageBytes": 15032385536,
+      "minStorageBytes": 1946436648,
       "latest": false
     },
     {
@@ -603,7 +603,7 @@
       "compression": "xz",
       "downloadSize": 1946300644,
       "downloadSha256": "dbf57b0a010faa78d578d7c957dcf3cdc6849657b90ac0de575ee48ffb70a55e",
-      "minStorageBytes": 15032385536,
+      "minStorageBytes": 1946300644,
       "latest": false
     },
     {
@@ -651,7 +651,7 @@
       "compression": "xz",
       "downloadSize": 1945023656,
       "downloadSha256": "d705ecd0897b5274101155c20e780375dad3404fdd972dd50bbe6da964e75b6e",
-      "minStorageBytes": 15032385536,
+      "minStorageBytes": 1945023656,
       "latest": false
     },
     {
@@ -699,7 +699,7 @@
       "compression": "xz",
       "downloadSize": 1945201548,
       "downloadSha256": "6b886bd20c8277a8e0bcfa841583d93c0cf70a44c515cb4550366c6830563b58",
-      "minStorageBytes": 15032385536,
+      "minStorageBytes": 1945201548,
       "latest": false
     },
     {
@@ -747,7 +747,7 @@
       "compression": "xz",
       "downloadSize": 1945087128,
       "downloadSha256": "8a92dd6811f97f477fe053fae464f1bf2cc1dae56d5fc6b9420245e14357eb68",
-      "minStorageBytes": 15032385536,
+      "minStorageBytes": 1945087128,
       "latest": false
     },
     {
@@ -795,7 +795,7 @@
       "compression": "xz",
       "downloadSize": 1945281004,
       "downloadSha256": "67bcb8be4c679b45970a02f1f69f8eb318febe7491b14c66c5d7f1d05688dcd0",
-      "minStorageBytes": 15032385536,
+      "minStorageBytes": 1945281004,
       "latest": false
     },
     {
@@ -843,7 +843,7 @@
       "compression": "xz",
       "downloadSize": 1945115140,
       "downloadSha256": "71e140f2230559721ac77084a52ae13a62b79f94dd896b7d7a450938594e2d2e",
-      "minStorageBytes": 15032385536,
+      "minStorageBytes": 1945115140,
       "latest": false
     },
     {
@@ -891,7 +891,7 @@
       "compression": "xz",
       "downloadSize": 1945071188,
       "downloadSha256": "c91b6bb88866d4d47ea65db1455536a0a7e3453841c8b89996c93578021bdec3",
-      "minStorageBytes": 15032385536,
+      "minStorageBytes": 1945071188,
       "latest": false
     },
     {
@@ -939,7 +939,7 @@
       "compression": "xz",
       "downloadSize": 1944964596,
       "downloadSha256": "45580e6fa751c62b332203108614ec18754aa163e856755f20847923c7b3dfe4",
-      "minStorageBytes": 15032385536,
+      "minStorageBytes": 1944964596,
       "latest": false
     },
     {
@@ -987,7 +987,7 @@
       "compression": "xz",
       "downloadSize": 1944973468,
       "downloadSha256": "f456d8df7f673e863867d201326aa30f317900539f81dfa2f3b5dbe8cf1d2925",
-      "minStorageBytes": 15032385536,
+      "minStorageBytes": 1944973468,
       "latest": false
     },
     {
@@ -1035,7 +1035,7 @@
       "compression": "xz",
       "downloadSize": 1936638832,
       "downloadSha256": "bf56ce68f5fe8d68cd38cf63143c16210f86a7f0ccffbcbc4164ebf70c86a57e",
-      "minStorageBytes": 15032385536,
+      "minStorageBytes": 1936638832,
       "latest": false
     },
     {
@@ -1083,7 +1083,7 @@
       "compression": "xz",
       "downloadSize": 1936611380,
       "downloadSha256": "8b48c47941b8c837bb2efda6965de59c8d3fe25074539f2b6ecab48e5d632615",
-      "minStorageBytes": 15032385536,
+      "minStorageBytes": 1936611380,
       "latest": false
     },
     {
@@ -1131,7 +1131,7 @@
       "compression": "xz",
       "downloadSize": 1933657856,
       "downloadSha256": "af4e8b66b583b2d2072d95adab99297866a077b7db6cb875b902d9338256d895",
-      "minStorageBytes": 15032385536,
+      "minStorageBytes": 1933657856,
       "latest": false
     },
     {
@@ -1179,7 +1179,7 @@
       "compression": "xz",
       "downloadSize": 1933749124,
       "downloadSha256": "5bdc7c900aae762fe6efedde7a87890c781c7c79a3d8e8b06195b9ed5b72279f",
-      "minStorageBytes": 15032385536,
+      "minStorageBytes": 1933749124,
       "latest": false
     },
     {
@@ -1227,7 +1227,7 @@
       "compression": "xz",
       "downloadSize": 1931905440,
       "downloadSha256": "1d449ceed727b111e138e13e0f5e4ee2c0678c6f7cfa0ca711aaade57f619b1a",
-      "minStorageBytes": 15032385536,
+      "minStorageBytes": 1931905440,
       "latest": false
     },
     {
@@ -1275,7 +1275,7 @@
       "compression": "xz",
       "downloadSize": 1931909460,
       "downloadSha256": "743eaf0515b54353c8b872e7696e4ef1a9dd8f09d5f7b99cff060cd810c09f9e",
-      "minStorageBytes": 15032385536,
+      "minStorageBytes": 1931909460,
       "latest": false
     },
     {
@@ -1323,7 +1323,7 @@
       "compression": "xz",
       "downloadSize": 1931661188,
       "downloadSha256": "ced55633c7643efcc32a087d3ca3b2580849a5f43a12113ae381dd5997d5e159",
-      "minStorageBytes": 15032385536,
+      "minStorageBytes": 1931661188,
       "latest": false
     },
     {
@@ -1371,7 +1371,7 @@
       "compression": "xz",
       "downloadSize": 1931781464,
       "downloadSha256": "6bef71a91d2d6fc1e62db649664c8b51ddd3d4c5e3a3184fc5a0a2b908364c7c",
-      "minStorageBytes": 15032385536,
+      "minStorageBytes": 1931781464,
       "latest": false
     },
     {
@@ -1419,7 +1419,7 @@
       "compression": "xz",
       "downloadSize": 1931824968,
       "downloadSha256": "d0332c0c5ce26736bfc8638eeadc4f5414530aa9046610b563cbdc994295f382",
-      "minStorageBytes": 15032385536,
+      "minStorageBytes": 1931824968,
       "latest": false
     },
     {
@@ -1467,7 +1467,7 @@
       "compression": "xz",
       "downloadSize": 1931528452,
       "downloadSha256": "1d65ca3f1de21a3d419368e1cc625688ab55ba58c50c47b354f45096c0eecff3",
-      "minStorageBytes": 15032385536,
+      "minStorageBytes": 1931528452,
       "latest": false
     },
     {
@@ -1515,7 +1515,7 @@
       "compression": "xz",
       "downloadSize": 1931066528,
       "downloadSha256": "26683f71c8655c6ef4ac47dc038f7b4e4d21ebc8cec783047149ca65134870ac",
-      "minStorageBytes": 15032385536,
+      "minStorageBytes": 1931066528,
       "latest": false
     },
     {
@@ -1563,7 +1563,7 @@
       "compression": "xz",
       "downloadSize": 1931300176,
       "downloadSha256": "b8e506d2a3ae80f2c9557e7729e59b7a54f2ce681228f3ea29dcedc902ee4d76",
-      "minStorageBytes": 15032385536,
+      "minStorageBytes": 1931300176,
       "latest": false
     },
     {
@@ -1611,7 +1611,7 @@
       "compression": "xz",
       "downloadSize": 1930929976,
       "downloadSha256": "0f9f1eef0901a64b89aedd747823fc04d2bec903b6b64b1c7985ab5f9a72b074",
-      "minStorageBytes": 15032385536,
+      "minStorageBytes": 1930929976,
       "latest": false
     },
     {
@@ -1659,7 +1659,7 @@
       "compression": "xz",
       "downloadSize": 1930850816,
       "downloadSha256": "d4872feeb97bebcd9ea7a6d590000cbd2a760b4bcf28c2755323b9c2afe7bcda",
-      "minStorageBytes": 15032385536,
+      "minStorageBytes": 1930850816,
       "latest": false
     },
     {
@@ -1707,7 +1707,7 @@
       "compression": "xz",
       "downloadSize": 1929528648,
       "downloadSha256": "399e16d3e8e01afe69f14a7187f33e181b8b90ea4d17f865b798f80d9a66d6aa",
-      "minStorageBytes": 15032385536,
+      "minStorageBytes": 1929528648,
       "latest": false
     },
     {
@@ -1755,7 +1755,7 @@
       "compression": "xz",
       "downloadSize": 1929474480,
       "downloadSha256": "edc1db036218e7e6c2f3d403062ab88acf9b4bc36da3f8a2a4203fa7b9929745",
-      "minStorageBytes": 15032385536,
+      "minStorageBytes": 1929474480,
       "latest": false
     },
     {
@@ -1803,7 +1803,7 @@
       "compression": "xz",
       "downloadSize": 1929631016,
       "downloadSha256": "959f01af5f7f804e9bb23874228682d01ece95169c971755c50c0b3f0f5f34a8",
-      "minStorageBytes": 15032385536,
+      "minStorageBytes": 1929631016,
       "latest": false
     },
     {
@@ -1851,7 +1851,7 @@
       "compression": "xz",
       "downloadSize": 1929431044,
       "downloadSha256": "b22b335090dff28078d31c0c5de058460b5619abc931ba04bcff265be84066ce",
-      "minStorageBytes": 15032385536,
+      "minStorageBytes": 1929431044,
       "latest": false
     },
     {
@@ -1899,7 +1899,7 @@
       "compression": "xz",
       "downloadSize": 1929075888,
       "downloadSha256": "105ba66dfd4f01e67ace56652d2211f053137b5184b94234b85e41a8f58ea33b",
-      "minStorageBytes": 15032385536,
+      "minStorageBytes": 1929075888,
       "latest": false
     },
     {
@@ -1947,7 +1947,7 @@
       "compression": "xz",
       "downloadSize": 1929153072,
       "downloadSha256": "66c7898a8a991bddf5a7e973a9b77c678fce92a6d93e774e96defd39a5ac9327",
-      "minStorageBytes": 15032385536,
+      "minStorageBytes": 1929153072,
       "latest": false
     },
     {
@@ -1995,7 +1995,7 @@
       "compression": "xz",
       "downloadSize": 1929188888,
       "downloadSha256": "f221eb490e8a0788b252a63163a7ca886124b90fa59cab83f7cd292533188fd4",
-      "minStorageBytes": 15032385536,
+      "minStorageBytes": 1929188888,
       "latest": false
     },
     {
@@ -2043,7 +2043,7 @@
       "compression": "xz",
       "downloadSize": 1929212408,
       "downloadSha256": "c441c6671cbc175560e95c81c5c534e2489561061f14e59d84147f7815b6aeb5",
-      "minStorageBytes": 15032385536,
+      "minStorageBytes": 1929212408,
       "latest": false
     },
     {

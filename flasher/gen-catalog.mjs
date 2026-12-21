@@ -120,8 +120,8 @@ for (const rel of releases) {
       compression: 'xz',
       downloadSize: a.size,
       downloadSha256: digest[1],
-      // Leave room for the difference between advertised and usable 16 GB.
-      minStorageBytes: 14 * 1024 ** 3,
+      // Live media only needs to fit the expanded image, checked before erasing.
+      minStorageBytes: live ? a.size : 14 * 1024 ** 3,
     });
   }
 }
