@@ -21,7 +21,7 @@ use axum::extract::{Path, State};
 use axum::Json;
 use serde::Serialize;
 
-use crate::domain::{AirwavesConfig, AppRequirement, CatalogApp};
+use crate::domain::{AirwavesConfig, AppProvides, AppRequirement, CatalogApp};
 use crate::error::AppError;
 use crate::ports::{ConfigPort, DockerPort};
 use crate::xng::AdsbState;
@@ -82,39 +82,90 @@ pub struct Facts {
     pub installed: Vec<String>,
     /// Container state by app id ("running", "exited", ...).
     pub states: HashMap<String, String>,
+    /// Actual container images, including any pinned versions.
+    pub images: HashMap<String, String>,
     /// xng's ADS-B radios and Beast output.
     pub xng: AdsbState,
 }
 
-/// Apps that can serve `req`, in the order the entry lists them, then any
-/// other catalog app that `provides` the kind. The app itself is left out.
+fn compatible(req: &AppRequirement, output: &AppProvides) -> bool {
+    if req.kind.is_empty() || output.kind != req.kind || output.port == 0 {
+        return false;
+    }
+    match (&req.capability, &output.capability) {
+        (None, None) => true, // Pre-v1 catalog.
+        (Some(input), Some(source)) => {
+            input.version == 1
+                && input == source
+                && ["tcp", "udp", "http"].contains(&input.transport.as_str())
+                && [&input.mode, &input.radio, &input.origin]
+                    .iter()
+                    .all(|s| !s.trim().is_empty())
+        }
+        _ => false,
+    }
+}
+
+fn supports_image(output: &AppProvides, image: &str) -> bool {
+    let Some(range) = &output.image_versions else {
+        return true;
+    };
+    // A digest alone carries no version. Keep an explicit tag before @.
+    let name = image.split('@').next().unwrap_or_default();
+    let Some((_, tag)) = name.rsplit_once(':') else {
+        return false;
+    };
+    let Ok(version) = semver::Version::parse(tag.strip_prefix('v').unwrap_or(tag)) else {
+        return false;
+    };
+    semver::VersionReq::parse(range).is_ok_and(|req| req.matches(&version))
+}
+
+/// Resolve one output per app. Keep ports stable across manager and decoder upgrades.
 fn providers<'a>(
     req: &AppRequirement,
     catalog: &'a [CatalogApp],
     for_app: &str,
-) -> Vec<(&'a CatalogApp, u16)> {
-    let port_of = |a: &CatalogApp| {
-        a.provides
-            .iter()
-            .find(|p| p.kind == req.kind)
-            .map(|p| p.port)
-    };
-    let mut out: Vec<(&CatalogApp, u16)> = Vec::new();
-    for id in &req.providers {
-        if let Some(a) = catalog.iter().find(|a| &a.id == id) {
-            if let Some(port) = port_of(a) {
-                out.push((a, port));
-            }
-        }
-    }
+    facts: &Facts,
+) -> Vec<(&'a CatalogApp, &'a AppProvides, bool)> {
+    let mut out = Vec::new();
     for a in catalog {
-        if let Some(port) = port_of(a) {
-            if !out.iter().any(|(b, _)| b.id == a.id) {
-                out.push((a, port));
+        if a.id == for_app || a.category == "visualization" {
+            continue;
+        }
+        // Earlier managers select the first same-kind port. An image update
+        // does not rewrite dependent feeders. Never offer a variable port.
+        let mut ports = a.provides.iter().filter(|p| p.kind == req.kind).map(|p| p.port);
+        if let Some(first) = ports.next() {
+            if ports.any(|port| port != first) {
+                continue;
+            }
+        }
+        let installed = facts.installed.contains(&a.id);
+        let image = if installed {
+            facts
+                .images
+                .get(&a.id)
+                .map(String::as_str)
+                .unwrap_or_default()
+        } else {
+            &a.image
+        };
+        let mut matches = a.provides.iter().filter(|p| compatible(req, p));
+        if let Some(output) = matches.clone().find(|p| supports_image(p, image)) {
+            out.push((a, output, true));
+        } else if installed {
+            if let Some(output) = matches.next() {
+                out.push((a, output, false));
             }
         }
     }
-    out.retain(|(a, _)| a.id != for_app);
+    out.sort_by_key(|(a, _, _)| {
+        req.providers
+            .iter()
+            .position(|id| id == &a.id)
+            .unwrap_or(usize::MAX)
+    });
     out
 }
 
@@ -124,20 +175,20 @@ pub fn candidates(
     for_app: &str,
     facts: &Facts,
 ) -> Vec<Candidate> {
-    providers(req, catalog, for_app)
+    providers(req, catalog, for_app, facts)
         .into_iter()
         .enumerate()
-        .map(|(i, (a, port))| {
+        .map(|(i, (a, output, supported))| {
             let installed = facts.installed.iter().any(|id| id == &a.id);
             let running = facts.states.get(&a.id).is_some_and(|s| s == "running");
             let mut c = Candidate {
                 app_id: a.id.clone(),
                 name: a.name.clone(),
                 host: format!("{PREFIX}{}", a.id),
-                port,
+                port: output.port,
                 installed,
                 running,
-                ready: installed && running,
+                ready: installed && running && supported,
                 recommended: i == 0,
                 note: None,
                 action: None,
@@ -146,6 +197,13 @@ pub fn candidates(
             if !installed {
                 c.note = Some(format!("{} isn't installed yet.", a.name));
                 c.action = Some("install");
+            } else if !supported {
+                c.note = Some(format!(
+                    "Check the installed version of {}. This output requires {}.",
+                    a.name, output.image_versions.as_deref().unwrap_or_default()
+                ));
+                c.action = Some("configure");
+                c.action_path = Some("/apps");
             } else if !running {
                 c.note = Some(format!(
                     "{} is installed but not running. Start it in My Apps first.",
@@ -180,8 +238,22 @@ fn env_value<'a>(env: &'a HashMap<String, String>, key: &str) -> &'a str {
     env.get(key).map(|v| v.trim()).unwrap_or("")
 }
 
+fn normalized_host(host: &str) -> String {
+    host.trim().trim_end_matches('.').to_ascii_lowercase()
+}
+
 pub fn xng_host(host: &str) -> bool {
-    host.trim().trim_end_matches('.').eq_ignore_ascii_case("airwaves-xng")
+    normalized_host(host) == "airwaves-xng"
+}
+
+fn current_source(host: &str, port: Option<String>, candidates: &[Candidate]) -> Current {
+    let normalized = normalized_host(host);
+    let matched = candidates.iter().find(|c| c.host == normalized);
+    Current {
+        app_id: matched.map(|c| c.app_id.clone()),
+        host: matched.map_or_else(|| host.to_owned(), |c| c.host.clone()),
+        port,
+    }
 }
 
 fn valid_host(h: &str) -> bool {
@@ -199,11 +271,21 @@ pub fn check(
     catalog: &[CatalogApp],
     facts: &Facts,
 ) -> Result<Vec<String>, AppError> {
+    // Maintenance can continue with the recorded endpoint on error.
+    // Commit host and port normalization only after every input passes.
+    let mut env = app.env.clone();
     let mut reapply = Vec::new();
     for req in app.requires.clone() {
         let host = env_value(&app.env, &req.host_key).to_string();
-        let host = if req.kind == "beast" && xng_host(&host) {
-            app.env.insert(req.host_key.clone(), "airwaves-xng".into());
+        let normalized = normalized_host(&host);
+        let host = if normalized
+            .strip_prefix(PREFIX)
+            .is_some_and(|id| catalog.iter().any(|a| a.id == id))
+        {
+            env.insert(req.host_key.clone(), normalized.clone());
+            normalized
+        } else if req.kind == "beast" && xng_host(&host) {
+            env.insert(req.host_key.clone(), "airwaves-xng".into());
             "airwaves-xng".to_string()
         } else {
             host
@@ -245,7 +327,7 @@ pub fn check(
                 )));
             }
             if let Some(pk) = &req.port_key {
-                app.env.insert(pk.clone(), c.port.to_string());
+                env.insert(pk.clone(), c.port.to_string());
             }
             if c.app_id == crate::xng::APP_ID && req.kind == "beast" && !facts.xng.beast {
                 reapply.push(c.app_id.clone());
@@ -272,11 +354,13 @@ pub fn check(
             }
         }
     }
+    app.env = env;
     Ok(reapply)
 }
 
 /// The installed app ids and container states the checks need.
 pub async fn facts(state: &AppState, config: &AirwavesConfig) -> Facts {
+    let mut images = HashMap::new();
     let states: HashMap<String, String> = state
         .docker
         .list_containers()
@@ -285,8 +369,9 @@ pub async fn facts(state: &AppState, config: &AirwavesConfig) -> Facts {
         .into_iter()
         .filter_map(|c| {
             let name = c.name.trim_start_matches('/');
-            name.strip_prefix(PREFIX)
-                .map(|id| (id.to_string(), c.state.clone()))
+            let id = name.strip_prefix(PREFIX)?;
+            images.insert(id.to_string(), c.image);
+            Some((id.to_string(), c.state))
         })
         .collect();
     let mut xng = crate::xng::adsb_state();
@@ -304,6 +389,7 @@ pub async fn facts(state: &AppState, config: &AirwavesConfig) -> Facts {
     Facts {
         installed: crate::handlers::apps::recorded_app_ids(config),
         states,
+        images,
         xng,
     }
 }
@@ -328,18 +414,13 @@ pub async fn get_sources(
             .map(|req| {
                 let candidates = candidates(req, &catalog, &app.id, &facts);
                 let current = installed.then(|| {
-                    let host = env_value(&env, &req.host_key).to_string();
-                    Current {
-                        app_id: host
-                            .strip_prefix(PREFIX)
-                            .filter(|id| candidates.iter().any(|c| &c.app_id == id))
-                            .map(str::to_string),
-                        port: req
-                            .port_key
+                    current_source(
+                        env_value(&env, &req.host_key),
+                        req.port_key
                             .as_ref()
                             .map(|k| env_value(&env, k).to_string()),
-                        host,
-                    }
+                        &candidates,
+                    )
                 });
                 RequirementView {
                     requirement: req.clone(),
@@ -354,7 +435,6 @@ pub async fn get_sources(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::domain::AppProvides;
 
     fn app(id: &str, provides: Option<u16>) -> CatalogApp {
         CatalogApp {
@@ -365,6 +445,7 @@ mod tests {
                     vec![AppProvides {
                         kind: "beast".into(),
                         port,
+                        ..Default::default()
                     }]
                 })
                 .unwrap_or_default(),
@@ -395,6 +476,130 @@ mod tests {
             app("xng", Some(30005)),
             app("acarsdec", None),
         ]
+    }
+
+    fn baked() -> Vec<CatalogApp> {
+        serde_json::from_str(include_str!(
+            "../../../armbian/userpatches/extensions/airwaves-os/config/catalog.json"
+        ))
+        .unwrap()
+    }
+
+    #[test]
+    fn picker_and_config_agree_on_local_dns_names() {
+        let mut app = feeder("AIRWAVES-ReadSB.", "");
+        let mut facts = Facts::default();
+        facts.installed.push("readsb".into());
+        facts.states.insert("readsb".into(), "running".into());
+        let options = candidates(&app.requires[0], &catalog(), &app.id, &facts);
+        let view = current_source(&app.env["BEASTHOST"], None, &options);
+        assert_eq!(view.app_id.as_deref(), Some("readsb"));
+        check(&mut app, &catalog(), &facts).unwrap();
+        assert_eq!(view.host, app.env["BEASTHOST"]);
+        let custom = current_source("Receiver.LAN.", None, &options);
+        assert_eq!(custom.host, "Receiver.LAN.");
+        assert!(custom.app_id.is_none());
+    }
+
+    #[test]
+    fn baked_beast_matches_real_image_and_keeps_readiness_checks() {
+        let apps = baked();
+        for id in ["plane-watch", "airplanes-live"] {
+            let mut app = apps.iter().find(|a| a.id == id).unwrap().clone();
+            let req = app.requires[0].clone();
+            let mut facts = Facts::default();
+            let choices = candidates(&req, &apps, id, &facts);
+            assert_eq!(
+                choices
+                    .iter()
+                    .map(|c| c.app_id.as_str())
+                    .collect::<Vec<_>>(),
+                ["xng", "readsb", "ultrafeeder"]
+            );
+            assert_eq!(choices[0].action, Some("install"));
+            app.env.insert(req.host_key.clone(), "airwaves-xng".into());
+            facts.installed.push("xng".into());
+            facts.states.insert("xng".into(), "running".into());
+            facts.xng.adsb = true;
+            facts.xng.beast = true;
+            for tag in ["0.14.0", "latest", "0.15.0-beta.1", "latest@sha256:abc"] {
+                facts
+                    .images
+                    .insert("xng".into(), format!("registry:5000/xng:{tag}"));
+                assert_eq!(
+                    candidates(&req, &apps, id, &facts)[0].action,
+                    Some("configure")
+                );
+                assert!(check(&mut app, &apps, &facts).is_err());
+            }
+            facts
+                .images
+                .insert("xng".into(), "registry:5000/xng:v0.15.0@sha256:abc".into());
+            assert!(check(&mut app, &apps, &facts).is_ok());
+            facts.xng.unsafe_source = true;
+            assert!(check(&mut app, &apps, &facts).is_err());
+        }
+    }
+
+    #[test]
+    fn versioned_inputs_reject_partial_or_incompatible_streams() {
+        let apps = baked();
+        let req = &apps
+            .iter()
+            .find(|a| a.id == "plane-watch")
+            .unwrap()
+            .requires[0];
+        let mut source = app("display", Some(30005));
+        let matches = |a: &CatalogApp| {
+            !candidates(req, std::slice::from_ref(a), "feeder", &Facts::default()).is_empty()
+        };
+        assert!(!matches(&source));
+        source.provides[0].capability = req.capability.clone();
+        assert!(matches(&source));
+        source.category = "visualization".into();
+        assert!(!matches(&source));
+        source.category = "decoder".into();
+        for (field, value) in [
+            ("transport", "udp"),
+            ("origin", "replay"),
+            ("mode", "uat"),
+            ("radio", "978mhz"),
+        ] {
+            let mut data = serde_json::to_value(&source).unwrap();
+            data["provides"][0]["capability"][field] = value.into();
+            assert!(!matches(&serde_json::from_value(data).unwrap()));
+        }
+        source.provides[0].capability.as_mut().unwrap().version = 2;
+        assert!(!matches(&source));
+    }
+
+    #[test]
+    fn different_versions_must_keep_a_stable_port() {
+        let f = feeder("airwaves-readsb", "");
+        let mut a = app("readsb", Some(30005));
+        a.provides[0].image_versions = Some("<2".into());
+        let mut second = a.provides[0].clone();
+        second.image_versions = Some(">=2".into());
+        second.port = 30006;
+        a.provides.push(second);
+        let mut facts = Facts::default();
+        facts.installed.push(a.id.clone());
+        facts.states.insert(a.id.clone(), "running".into());
+        facts.images.insert(a.id.clone(), "example:2.0.0".into());
+        assert!(candidates(&f.requires[0], std::slice::from_ref(&a), "feeder", &facts).is_empty());
+        a.provides[1].port = 30005;
+        let c = candidates(&f.requires[0], &[a], "feeder", &facts);
+        assert_eq!(c.len(), 1);
+        assert!(c[0].ready);
+        assert_eq!(c[0].port, 30005);
+    }
+
+    #[test]
+    fn rejected_source_preserves_recorded_host_and_port() {
+        let mut app = feeder("AIRWAVES-ReadSB.", "30123");
+        let saved = app.env.clone();
+        assert!(check(&mut app, &catalog(), &Facts::default()).is_err());
+        assert_eq!(app.env, saved);
     }
 
     #[test]

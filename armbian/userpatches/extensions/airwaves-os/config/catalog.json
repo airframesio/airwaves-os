@@ -374,6 +374,14 @@
     "provides": [
       {
         "kind": "beast",
+        "capability": {
+          "version": 1,
+          "transport": "tcp",
+          "radio": "1090mhz",
+          "mode": "adsb",
+          "origin": "decoder"
+        },
+        "image_versions": ">=0.15.0",
         "port": 30005
       }
     ],
@@ -698,6 +706,13 @@
     "provides": [
       {
         "kind": "beast",
+        "capability": {
+          "version": 1,
+          "transport": "tcp",
+          "radio": "1090mhz",
+          "mode": "adsb",
+          "origin": "decoder"
+        },
         "port": 30005
       }
     ]
@@ -879,6 +894,13 @@
     "provides": [
       {
         "kind": "beast",
+        "capability": {
+          "version": 1,
+          "transport": "tcp",
+          "radio": "1090mhz",
+          "mode": "adsb",
+          "origin": "decoder"
+        },
         "port": 30005
       }
     ]
@@ -2989,6 +3011,13 @@
     "requires": [
       {
         "kind": "beast",
+        "capability": {
+          "version": 1,
+          "transport": "tcp",
+          "radio": "1090mhz",
+          "mode": "adsb",
+          "origin": "decoder"
+        },
         "label": "ADS-B source",
         "description": "Plane.Watch forwards aircraft decoded by another app. xng is recommended; readsb, Ultrafeeder or a receiver elsewhere on your network work too.",
         "host_key": "BEASTHOST",
@@ -3157,6 +3186,13 @@
     "requires": [
       {
         "kind": "beast",
+        "capability": {
+          "version": 1,
+          "transport": "tcp",
+          "radio": "1090mhz",
+          "mode": "adsb",
+          "origin": "decoder"
+        },
         "label": "ADS-B source",
         "description": "Airplanes.live forwards aircraft decoded by another app. xng is recommended; readsb, Ultrafeeder or a receiver elsewhere on your network work too.",
         "host_key": "BEASTHOST",
