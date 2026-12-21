@@ -1684,7 +1684,10 @@ pub async fn prepare(
 
     // Reject a change before touching station.toml if it would strand a
     // configured feeder. The user can switch that feeder to another source.
-    if !planned_beast(&sessions) {
+    // A restored mixed plan must still decode locally. Its new station
+    // file omits Beast, so it cannot continue forwarding synthesized frames.
+    let prior = crate::handlers::apps::recorded_app_env(config, APP_ID);
+    if !planned_beast(&sessions) && prior.get(MODES_KEY) != env.get(MODES_KEY) {
         for id in [crate::planewatch::APP_ID, crate::airplaneslive::APP_ID] {
             let settings = crate::handlers::apps::recorded_app_env(config, id);
             if settings.get("BEASTHOST").is_some_and(|host| crate::app_sources::xng_host(host)) {
