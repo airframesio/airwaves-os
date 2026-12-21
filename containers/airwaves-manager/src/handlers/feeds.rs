@@ -101,7 +101,9 @@ pub async fn upsert_feed(
     State(state): State<AppState>,
     Json(feed): Json<FeedConfig>,
 ) -> Result<Json<serde_json::Value>, AppError> {
+    let _route_edit = crate::routes::EDIT.lock().await;
     let mut config = state.config.edit_config().await?;
+    let before = config.clone();
     let mut feed_value = serde_json::to_value(&feed)?;
     merge_key(&mut feed_value, config.aggregators.get(&feed.id))?;
 
@@ -114,6 +116,7 @@ pub async fn upsert_feed(
         config.aggregators = serde_json::Value::Object(obj);
     }
 
+    crate::routes::validate(Some(&before), &config)?;
     config.save().await?;
     Ok(Json(serde_json::json!({"status": "saved", "id": feed.id})))
 }
@@ -123,6 +126,7 @@ pub async fn delete_feed(
     State(state): State<AppState>,
     Path(id): Path<String>,
 ) -> Result<Json<serde_json::Value>, AppError> {
+    let _route_edit = crate::routes::EDIT.lock().await;
     let mut config = state.config.edit_config().await?;
 
     if let Some(obj) = config.aggregators.as_object_mut() {

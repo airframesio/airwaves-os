@@ -28,6 +28,7 @@ mod military;
 mod netinstall;
 mod planewatch;
 mod remote;
+mod routes;
 mod same_origin;
 mod ports;
 mod profiling;
@@ -191,6 +192,7 @@ fn api_router(state: AppState) -> Router {
         .route("/api/v1/profiling/preview", axum::routing::get(profiling::get_preview))
         .route("/api/v1/profiling/send", axum::routing::post(profiling::send_now))
         .route("/api/v1/profiling/forget", axum::routing::post(profiling::forget))
+        .route("/api/v1/feed-routes", axum::routing::get(routes::list))
         .route("/api/v1/feeds", axum::routing::get(handlers::feeds::list_feeds))
         .route("/api/v1/feeds", axum::routing::post(handlers::feeds::upsert_feed))
         .route("/api/v1/feeds/{id}", axum::routing::delete(handlers::feeds::delete_feed))

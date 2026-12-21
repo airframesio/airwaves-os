@@ -20,10 +20,12 @@ pub async fn update_config(
     State(state): State<AppState>,
     Json(config): Json<AirwavesConfig>,
 ) -> Result<Json<serde_json::Value>, AppError> {
+    let _route_edit = crate::routes::EDIT.lock().await;
     state.config.replace_config(config, |next, current| {
         restore_redacted(&mut next.apps, current.map(|c| &c.apps).unwrap_or(&Value::Null));
         let old = current.map(|c| &c.aggregators).unwrap_or(&Value::Null);
-        super::feeds::merge_keys(&mut next.aggregators, old, false)
+        super::feeds::merge_keys(&mut next.aggregators, old, false)?;
+        crate::routes::validate(current, next)
     }).await?;
     Ok(Json(serde_json::json!({"status": "updated"})))
 }
@@ -220,6 +222,7 @@ pub async fn import_backup(
 ) -> Result<Json<serde_json::Value>, AppError> {
     // Merge redacted secrets back from the current config, then validate
     // against the typed config structure before persisting anything.
+    let _route_edit = crate::routes::EDIT.lock().await;
     let mut current = state.config.edit_config().await?;
     let current_value = serde_json::to_value(&*current)?;
 
@@ -237,6 +240,7 @@ pub async fn import_backup(
     let config: AirwavesConfig = serde_json::from_value(uploaded)
         .map_err(|e| AppError::BadRequest(format!("Invalid config in backup: {}", e)))?;
 
+    crate::routes::validate(Some(&current), &config)?;
     // Restore config
     *current = config;
     let saved = current.save().await?;

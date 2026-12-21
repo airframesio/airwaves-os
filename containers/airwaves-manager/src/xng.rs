@@ -1499,10 +1499,7 @@ fn render_station_full(
             .iter()
             .map(|s| SessionFile {
                 // Explicit exclusions survive gateway capability changes and fallback.
-                feed: feed_airframes && (matches!(s.mode.as_str(),
-                    "acars" | "vdl2" | "hfdl" | "aero" | "ais" | "sonde" | "iridium")
-                    || (s.mode == "std-c" && extra.stdc)
-                    || (drones && is_drone_mode(&s.mode))),
+                feed: feed_airframes && share_mode(&s.mode, drones, extra.stdc),
                 sdr: &s.sdr,
                 mode: &s.mode,
                 gain: s.gain,
@@ -1617,6 +1614,29 @@ fn opted_in(env: &HashMap<String, String>, key: &str) -> bool {
     env.get(key).is_some_and(|v| {
         matches!(v.trim().to_ascii_lowercase().as_str(), "true" | "1" | "yes" | "on")
     })
+}
+
+fn share_mode(mode: &str, drones: bool, stdc: bool) -> bool {
+    matches!(mode, "acars" | "vdl2" | "hfdl" | "aero" | "ais" | "sonde" | "iridium")
+        || (mode == "std-c" && stdc)
+        || (drones && is_drone_mode(mode))
+}
+
+/// Explicit saved choices only. No claim that a radio is present or sending.
+pub(crate) fn sharing_records(env: &HashMap<String, String>) -> Vec<(String, String)> {
+    let mut rows = Vec::new();
+    let drones = opted_in(env, DRONES_KEY);
+    let stdc = opted_in(env, STDC_KEY);
+    if let Some(Ok(records)) = env.get(MODES_KEY).map(|s| parse_overrides(s)) {
+        for (radio, settings) in records {
+            for mode in settings.modes {
+                if share_mode(&mode, drones, stdc) {
+                    rows.push((radio.clone(), mode));
+                }
+            }
+        }
+    }
+    rows
 }
 
 /// A private station may have a saved ID. Never register it on sign-in.
