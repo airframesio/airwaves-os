@@ -231,10 +231,22 @@ fn env_value<'a>(env: &'a HashMap<String, String>, key: &str) -> &'a str {
     env.get(key).map(|v| v.trim()).unwrap_or("")
 }
 
+fn normalized_host(host: &str) -> String {
+    host.trim().trim_end_matches('.').to_ascii_lowercase()
+}
+
 pub fn xng_host(host: &str) -> bool {
-    host.trim()
-        .trim_end_matches('.')
-        .eq_ignore_ascii_case("airwaves-xng")
+    normalized_host(host) == "airwaves-xng"
+}
+
+fn current_source(host: &str, port: Option<String>, candidates: &[Candidate]) -> Current {
+    let normalized = normalized_host(host);
+    let matched = candidates.iter().find(|c| c.host == normalized);
+    Current {
+        app_id: matched.map(|c| c.app_id.clone()),
+        host: matched.map_or_else(|| host.to_owned(), |c| c.host.clone()),
+        port,
+    }
 }
 
 fn valid_host(h: &str) -> bool {
@@ -255,7 +267,7 @@ pub fn check(
     let mut reapply = Vec::new();
     for req in app.requires.clone() {
         let host = env_value(&app.env, &req.host_key).to_string();
-        let normalized = host.trim_end_matches('.').to_ascii_lowercase();
+        let normalized = normalized_host(&host);
         let host = if normalized
             .strip_prefix(PREFIX)
             .is_some_and(|id| catalog.iter().any(|a| a.id == id))
@@ -391,18 +403,13 @@ pub async fn get_sources(
             .map(|req| {
                 let candidates = candidates(req, &catalog, &app.id, &facts);
                 let current = installed.then(|| {
-                    let host = env_value(&env, &req.host_key).to_string();
-                    Current {
-                        app_id: host
-                            .strip_prefix(PREFIX)
-                            .filter(|id| candidates.iter().any(|c| &c.app_id == id))
-                            .map(str::to_string),
-                        port: req
-                            .port_key
+                    current_source(
+                        env_value(&env, &req.host_key),
+                        req.port_key
                             .as_ref()
                             .map(|k| env_value(&env, k).to_string()),
-                        host,
-                    }
+                        &candidates,
+                    )
                 });
                 RequirementView {
                     requirement: req.clone(),
@@ -465,6 +472,22 @@ mod tests {
             "../../../armbian/userpatches/extensions/airwaves-os/config/catalog.json"
         ))
         .unwrap()
+    }
+
+    #[test]
+    fn picker_and_config_agree_on_local_dns_names() {
+        let mut app = feeder("AIRWAVES-ReadSB.", "");
+        let mut facts = Facts::default();
+        facts.installed.push("readsb".into());
+        facts.states.insert("readsb".into(), "running".into());
+        let options = candidates(&app.requires[0], &catalog(), &app.id, &facts);
+        let view = current_source(&app.env["BEASTHOST"], None, &options);
+        assert_eq!(view.app_id.as_deref(), Some("readsb"));
+        check(&mut app, &catalog(), &facts).unwrap();
+        assert_eq!(view.host, app.env["BEASTHOST"]);
+        let custom = current_source("Receiver.LAN.", None, &options);
+        assert_eq!(custom.host, "Receiver.LAN.");
+        assert!(custom.app_id.is_none());
     }
 
     #[test]
