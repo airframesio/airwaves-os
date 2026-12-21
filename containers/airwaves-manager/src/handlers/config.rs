@@ -89,8 +89,8 @@ impl LogFilter {
                 || self.0.iter().any(|secret| {
                     // Short APRS codes can be a single digit. Do not erase
                     // unrelated telemetry just because it contains that digit.
-                    if secret.len() < 6 {
-                        line.trim() == secret || (line.contains(secret)
+                    if secret.len() < 6 && secret.bytes().all(|b| b.is_ascii_digit()) {
+                        line.split(|c: char| !c.is_ascii_digit()).any(|digits| digits == secret) || (line.contains(secret)
                             && [" pass ", "pass=", "auth ", "login ", "key="].iter().any(|key| lower.contains(key)))
                     } else {
                         line.contains(secret)
@@ -247,6 +247,10 @@ mod tests {
         let filter = LogFilter(vec!["marked-key".into(), "1".into()]);
         assert_eq!(filter.filter("received 11 frames at 12:01"), "received 11 frames at 12:01");
         assert_eq!(filter.filter("user TEST pass 1 vers Client"), REDACTED);
+        assert_eq!(filter.filter("client rejected (1)"), REDACTED);
+        let codes = LogFilter(vec!["12345".into(), "xyz".into()]);
+        assert_eq!(codes.filter("reply:12345!"), REDACTED);
+        assert_eq!(codes.filter("client=abcxyz"), REDACTED);
         let out = filter.filter("connected\nmarked-key\nAuthorization: Basic abc\nhttps://a:b@host/\nAPI_KEY=key");
         assert_eq!(out, "connected\n__REDACTED__\n__REDACTED__\n__REDACTED__\n__REDACTED__");
     }
