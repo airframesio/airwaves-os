@@ -238,6 +238,8 @@ fn station_body(station: &Station) -> serde_json::Value {
 
 /// Writes the station's location and name into the device settings.
 async fn apply_station_settings(state: &AppState, station: &Station) -> Result<(), AppError> {
+    // First boot runs alongside the HTTP server and can change receiver coordinates.
+    let _route_edit = crate::routes::EDIT.lock().await;
     let mut config = state.config.edit_config().await?;
     if let (Some(lat), Some(lon)) = (station.latitude, station.longitude) {
         if lat.abs() <= 90.0 && lon.abs() <= 180.0 {
