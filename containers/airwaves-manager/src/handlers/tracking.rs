@@ -295,7 +295,8 @@ pub(crate) async fn collect_vehicles() -> (Vec<Vehicle>, Vec<TrackingSource>) {
 
     // The xng app's aircraft and vessels (kept fresh by the xng follower).
     match crate::xng_live::vehicles() {
-        Some(list) => {
+        Some(mut list) => {
+            list.retain(current_position);
             sources.push(TrackingSource {
                 name: "xng".to_string(),
                 source_type: "multi".to_string(),
@@ -303,8 +304,7 @@ pub(crate) async fn collect_vehicles() -> (Vec<Vehicle>, Vec<TrackingSource>) {
                 available: true,
                 status: None,
             });
-            // readsb or AIS-catcher may hear the same aircraft or ship: keep
-            // their record, with what only xng knows added to it.
+            // Prefer readsb for aircraft and the most recent report for ships.
             let mut known: std::collections::HashMap<(String, String), usize> = vehicles
                 .iter()
                 .enumerate()
@@ -345,8 +345,25 @@ pub(crate) async fn collect_vehicles() -> (Vec<Vehicle>, Vec<TrackingSource>) {
     (vehicles, sources)
 }
 
+const MAX_VESSEL_AGE_S: u64 = 600;
+
+fn current_position(v: &Vehicle) -> bool {
+    v.vehicle_type != "ship"
+        || v.seen
+            .is_some_and(|age| (0.0..=MAX_VESSEL_AGE_S as f64).contains(&age))
+}
+
 /// Fills what `kept` lacks from another decoder's record of the same vehicle.
-fn merge_metadata(kept: &mut Vehicle, other: Vehicle) {
+fn merge_metadata(kept: &mut Vehicle, mut other: Vehicle) {
+    if kept.vehicle_type == "ship"
+        && current_position(&other)
+        && (kept.seen.is_none() || other.seen < kept.seen)
+    {
+        std::mem::swap(kept, &mut other);
+    }
+    if kept.vehicle_type == "ship" && kept.callsign == kept.id && !other.callsign.is_empty() {
+        kept.callsign = other.callsign;
+    }
     kept.military |= other.military;
     kept.country = kept.country.take().or(other.country);
     kept.ship_type = kept.ship_type.or(other.ship_type);
@@ -507,7 +524,7 @@ fn ships_from_json(data: &serde_json::Value) -> Result<(Vec<Vehicle>, &'static s
             .get("last_signal")
             .map(|v| v.as_u64().ok_or("invalid_schema"))
             .transpose()?;
-        if seen.is_some_and(|age| age > 600) {
+        if seen.is_some_and(|age| age > MAX_VESSEL_AGE_S) {
             stale = true;
             continue;
         }
@@ -589,6 +606,24 @@ mod ship_tests {
             },
         );
         assert_eq!(ship.ship_type, Some(70));
+    }
+
+    #[test]
+    fn matching_vessels_prefer_the_latest_known_report() {
+        let ship = |age, lat| Vehicle {
+            vehicle_type: "ship".into(),
+            seen: age,
+            lat,
+            ..Default::default()
+        };
+        assert!(!current_position(&ship(Some(601.0), 1.0)));
+        assert!(!current_position(&ship(None, 1.0)));
+        let mut kept = ship(Some(32.0), 2.0);
+        merge_metadata(&mut kept, ship(Some(48.0), 3.0));
+        assert_eq!(kept.lat, 2.0);
+        merge_metadata(&mut kept, ship(Some(2.0), 4.0));
+        assert_eq!(kept.lat, 4.0);
+        assert_eq!(kept.seen, Some(2.0));
     }
 
     #[tokio::test]
