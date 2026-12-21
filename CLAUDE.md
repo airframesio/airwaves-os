@@ -1,6 +1,22 @@
+@AGENTS.md
+
 # Airwaves OS
 
 Radio-focused operating system based on Armbian. Tagline: "Radio software that just works."
+
+## Switching between Claude and Grok
+
+The chat does not follow you to the other agent. In-progress work lives
+in `.agent-handoff/CURRENT.md` on this branch. When that file exists,
+read it before editing code and continue from its Next section. Do not
+redo Done. Delete `.agent-handoff/CURRENT.md` in the commit that finishes
+the handed-off task so future sessions do not resume stale work.
+
+Before Claude usage runs out, or when you should stop so the other agent
+can take over, follow [docs/AGENT-HANDOFF.md](docs/AGENT-HANDOFF.md).
+In Claude Code, `/aw-handoff` writes the handoff. Commit it on the current
+`feature/`, `fix/`, `chore/`, or `docs/` branch, never `claude/`.
+Grok Build reads the same file and writes it back the same way.
 
 ## Architecture
 
