@@ -33,6 +33,7 @@ pub(super) fn supported(p: &Plan) -> bool {
 pub(super) struct Sender {
     id: String,
     generation: String,
+    status: String,
     running: bool,
 }
 
@@ -74,11 +75,12 @@ fn identify(
     let status = state.status.ok_or_else(invalid)?.to_string();
     let running = match status.as_str() {
         "running" => true,
-        "exited" => false,
+        "created" | "exited" => false,
         _ => return Err(invalid()),
     };
     Ok(Sender {
         id: info.id.filter(|s| !s.is_empty()).ok_or_else(invalid)?,
+        status,
         generation: format!("{:?}/{:?}", state.started_at, state.finished_at),
         running,
     })
@@ -129,7 +131,7 @@ pub(super) async fn prepare(
         return Err(invalid());
     }
     let sender = read(docker, app, &env, resume).await?;
-    p.current.container_state = Some(if sender.running { "running" } else { "exited" }.into());
+    p.current.container_state = Some(sender.status.clone());
     if sender.running == resume {
         p.effect = "unchanged";
         return Ok(sender);
@@ -240,6 +242,26 @@ mod tests {
         c.apps = json!([{"id":"readsb"},{"id":"plane-watch","env":{"BEASTHOST":"airwaves-readsb","API_KEY":"secret"}}]);
         let id = inventory(&c)[0].id.clone();
         (c, id)
+    }
+
+    #[tokio::test]
+    async fn staged_location_update_is_still_stopped() {
+        let (c, _) = fixture();
+        let mut info = Fake::default()
+            .inspect("airwaves-plane-watch")
+            .await
+            .unwrap();
+        info.state.as_mut().unwrap().status =
+            Some(bollard::models::ContainerStateStatusEnum::CREATED);
+        let sender = identify(
+            info,
+            "plane-watch",
+            &expected(&c, "plane-watch", true).unwrap(),
+            true,
+        )
+        .unwrap();
+        assert!(!sender.running);
+        assert_eq!(sender.status, "created");
     }
 
     #[tokio::test]

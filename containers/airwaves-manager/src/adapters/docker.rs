@@ -167,7 +167,10 @@ impl DockerAdapter {
         }
     }
 
-    pub(crate) async fn inspect_sender(&self, name: &str) -> Result<bollard::models::ContainerInspectResponse, AppError> {
+    pub(crate) async fn inspect_sender(
+        &self,
+        name: &str,
+    ) -> Result<bollard::models::ContainerInspectResponse, AppError> {
         Ok(self.client.inspect_container(name, None).await?)
     }
 
@@ -544,6 +547,105 @@ impl DockerPort for DockerAdapter {
     }
 
     async fn install_app(&self, app: &CatalogApp) -> Result<ContainerInfo, AppError> {
+        self.replace_app(app, None).await
+    }
+
+    async fn uninstall_app(&self, id: &str) -> Result<(), AppError> {
+        // Stop first
+        let _ = self
+            .client
+            .stop_container(
+                id,
+                Some(StopContainerOptions {
+                    t: Some(5),
+                    ..Default::default()
+                }),
+            )
+            .await;
+
+        // Remove
+        self.client
+            .remove_container(
+                id,
+                Some(RemoveContainerOptions {
+                    force: true,
+                    ..Default::default()
+                }),
+            )
+            .await?;
+
+        Ok(())
+    }
+}
+
+impl DockerAdapter {
+    /// Stage a new container without starting it. Only swap names once
+    /// Docker has accepted the entire replacement configuration.
+    async fn swap_stopped(
+        &self,
+        old: &str,
+        name: &str,
+        body: ContainerCreateBody,
+    ) -> Result<(), AppError> {
+        use bollard::query_parameters::RenameContainerOptions;
+        let suffix = uuid::Uuid::new_v4();
+        let staged = self
+            .client
+            .create_container(
+                Some(CreateContainerOptions {
+                    name: Some(format!("aw-stage-{suffix}")),
+                    ..Default::default()
+                }),
+                body,
+            )
+            .await?
+            .id;
+        let result = async {
+            let info = self.inspect_sender(old).await?;
+            let labels = info.config.and_then(|c| c.labels).unwrap_or_default();
+            if labels.get("managed-by").map(String::as_str) != Some("airwaves")
+                || labels.get("airwaves-app-id").map(String::as_str)
+                    != name.strip_prefix("airwaves-")
+                || info.name.as_deref() != Some(&format!("/{name}"))
+                || info.state.and_then(|s| s.running) != Some(false)
+            {
+                return Err(AppError::BadRequest("Feeder changed during update.".into()));
+            }
+            self.client
+                .rename_container(
+                    old,
+                    RenameContainerOptions {
+                        name: format!("aw-previous-{suffix}"),
+                    },
+                )
+                .await?;
+            if let Err(e) = self
+                .client
+                .rename_container(&staged, RenameContainerOptions { name: name.into() })
+                .await
+            {
+                self.client
+                    .rename_container(old, RenameContainerOptions { name: name.into() })
+                    .await?;
+                return Err(e.into());
+            }
+            if let Err(e) = self.client.remove_container(old, None).await {
+                tracing::warn!("Could not remove previous stopped client: {e}");
+            }
+            Ok(())
+        }
+        .await;
+        if result.is_err() {
+            let _ = self.client.remove_container(&staged, None).await;
+        }
+        result
+    }
+
+    pub(crate) async fn replace_app(
+        &self,
+        app: &CatalogApp,
+        stopped: Option<&str>,
+    ) -> Result<ContainerInfo, AppError> {
         // xng's web interface is published on the host only while its
         // setting is on; every path that creates the container comes here.
         let mut app = app.clone();
@@ -602,18 +704,20 @@ impl DockerPort for DockerAdapter {
             }
         }
 
-        // Make install idempotent: remove any pre-existing container with the
-        // same name (e.g. a stale/failed prior attempt) so retries succeed.
-        let _ = self
-            .client
-            .remove_container(
-                &container_name,
-                Some(RemoveContainerOptions {
-                    force: true,
-                    ..Default::default()
-                }),
-            )
-            .await;
+        if stopped.is_none() {
+            // Make install idempotent: remove any pre-existing container with the
+            // same name (e.g. a stale/failed prior attempt) so retries succeed.
+            let _ = self
+                .client
+                .remove_container(
+                    &container_name,
+                    Some(RemoveContainerOptions {
+                        force: true,
+                        ..Default::default()
+                    }),
+                )
+                .await;
+        }
 
         let mut labels = HashMap::new();
         labels.insert("managed-by".to_string(), "airwaves".to_string());
@@ -760,6 +864,19 @@ impl DockerPort for DockerAdapter {
             ..Default::default()
         };
 
+        if let Some(old) = stopped {
+            self.swap_stopped(old, &container_name, config).await?;
+            return Ok(ContainerInfo {
+                id: container_name.clone(),
+                name: container_name,
+                image: app.image.clone(),
+                status: "Created".into(),
+                state: "created".into(),
+                created: chrono::Utc::now().timestamp(),
+                ports: app.ports.clone(),
+            });
+        }
+
         let opts = CreateContainerOptions {
             name: Some(container_name.clone()),
             ..Default::default()
@@ -800,32 +917,6 @@ impl DockerPort for DockerAdapter {
         })
     }
 
-    async fn uninstall_app(&self, id: &str) -> Result<(), AppError> {
-        // Stop first
-        let _ = self
-            .client
-            .stop_container(
-                id,
-                Some(StopContainerOptions {
-                    t: Some(5),
-                    ..Default::default()
-                }),
-            )
-            .await;
-
-        // Remove
-        self.client
-            .remove_container(
-                id,
-                Some(RemoveContainerOptions {
-                    force: true,
-                    ..Default::default()
-                }),
-            )
-            .await?;
-
-        Ok(())
-    }
 }
 
 impl DockerAdapter {

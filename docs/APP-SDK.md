@@ -365,6 +365,7 @@ evidence. An unverified resume triggers a stop attempt on the original ID.
 After an error, inspect the client before retrying.
 
 Pause relies on Docker's `unless-stopped` policy for the existing container.
-Automatic updates defer stopped clients. Explicit app changes, manual
+Location and image updates stage a stopped replacement (state `created`).
+Explicit reinstallation, manual
 container starts, restoration and recreation of a deleted container can
 start the sender again. No saved credentials are removed.

@@ -392,11 +392,16 @@ async fn reapply_with_reclaim(
         .ok_or_else(|| AppError::NotFound(format!("App '{requested_id}' not found in catalog")))?;
 
     let mut config = state.config.read_config().await?;
-    // Automatic updates and location refreshes must not resurrect a stopped feeder.
-    if matches!(requested_id, "plane-watch" | "airplanes-live") && env.is_empty() {
+    // Preserve a dedicated client's pause across location and image updates.
+    let mut stopped = None;
+    if matches!(requested_id, "plane-watch" | "airplanes-live") {
         let name = format!("airwaves-{requested_id}");
-        if state.docker.list_containers().await?.iter().any(|c| c.name == name && c.state != "running") {
-            return Err(AppError::BadRequest("Resume the feeder before updating it.".into()));
+        if let Some(c) = state.docker.list_containers().await?.into_iter().find(|c| c.name == name) {
+            match c.state.as_str() {
+                "created" | "exited" => stopped = Some(c.id),
+                "running" => {}
+                _ => return Err(AppError::BadRequest("Wait for the feeder to settle before updating it.".into())),
+            }
         }
     }
     if requested_id == crate::xng::APP_ID {
@@ -489,7 +494,7 @@ async fn reapply_with_reclaim(
         None
     };
 
-    let installed = state.docker.install_app(&with_position(&app, &config)).await;
+    let installed = state.docker.replace_app(&with_position(&app, &config), stopped.as_deref()).await;
     if app.id == crate::xng::APP_ID {
         crate::xng::finish_station(installed.is_ok()).await;
     }
