@@ -2,6 +2,7 @@
 //! Identity follows the owning record. Equivalence follows the actual stream.
 pub mod acars;
 pub mod beast;
+pub(crate) mod receiver;
 pub mod lifecycle;
 use crate::domain::{AirwavesConfig, CatalogApp, FeedConfig};
 use crate::handlers::apps::recorded_app_env;

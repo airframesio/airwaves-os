@@ -447,3 +447,18 @@ session enabled, recovery disables it and requests a reload for a running
 client. It retries during reconciliation. Recovery never enables sharing
 or starts a manually stopped client. If Docker starts XNG before the
 manager recovers, forwarding can occur during that interval.
+
+### Guarding ADS-B receiver edits (AW-104)
+
+Plane.Watch and Airplanes.live status responses include an opaque
+`receiver_revision`. Send that value in the JSON body of `POST /api/v1/apps/install`
+for a new receiver or `PUT /api/v1/apps/{id}/config` for an installed receiver.
+When supplied, the manager checks the device, destination, recorded apps,
+station settings and client state under the route edit lock. Installation
+requires both the record and container to be absent. Updates require one
+record and a running, stopped or newly created container.
+
+On a mismatch, refresh status and ask the user to review the new settings.
+Never retry the write without the revision. The field is optional for existing
+callers. A manager restart invalidates outstanding revisions. The revision does
+not establish delivery, replace route apply tokens or lock external Docker edits.

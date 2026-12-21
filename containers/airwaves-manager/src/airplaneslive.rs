@@ -113,6 +113,7 @@ pub fn parse_feed_status(body: &str) -> Option<NetworkStatus> {
 
 #[derive(Debug, Serialize, Clone, Default)]
 pub struct Status {
+    pub receiver_revision: String,
     pub installed: bool,
     /// Container state ("running", "exited", ...), when it has one.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -189,9 +190,7 @@ pub async fn get_status(State(state): State<AppState>) -> Result<Json<Status>, A
         installed,
         ..Default::default()
     };
-    if !installed {
-        return Ok(Json(out));
-    }
+
     out.state = state
         .docker
         .list_containers()
@@ -200,6 +199,10 @@ pub async fn get_status(State(state): State<AppState>) -> Result<Json<Status>, A
         .into_iter()
         .find(|c| c.name.trim_start_matches('/') == format!("airwaves-{APP_ID}"))
         .map(|c| c.state);
+    out.receiver_revision = crate::routes::receiver::revision(&config, APP_ID, out.state.as_deref())?;
+    if !installed {
+        return Ok(Json(out));
+    }
 
     let env = crate::handlers::apps::recorded_app_env(&config, APP_ID);
     let get = |k: &str| env.get(k).map(|v| v.trim().to_string()).unwrap_or_default();

@@ -50,6 +50,8 @@ pub async fn list_catalog() -> Result<Json<Vec<CatalogApp>>, AppError> {
 
 #[derive(Deserialize)]
 pub struct InstallRequest {
+    #[serde(default)]
+    pub receiver_revision: Option<String>,
     pub app_id: String,
     /// Environment overrides from the install wizard, merged on top of the
     /// catalog app's defaults. The frontend composes SDR assignment here too
@@ -70,6 +72,8 @@ pub struct InstallRequest {
 
 #[derive(Deserialize)]
 pub struct UpdateAppConfigRequest {
+    #[serde(default)]
+    pub receiver_revision: Option<String>,
     /// Environment overrides to persist and apply to the installed app.
     #[serde(default)]
     pub env: std::collections::HashMap<String, String>,
@@ -264,6 +268,12 @@ pub async fn install_app(
     }
 
     let mut config = state.config.read_config().await?;
+    if let Some(expected) = req.receiver_revision.as_deref() {
+        let name = format!("airwaves-{}", app.id);
+        let rows = state.docker.list_containers().await?;
+        let client = rows.iter().find(|c| c.name.trim_start_matches('/') == name);
+        crate::routes::receiver::check(&config, &app.id, client.map(|c| c.state.as_str()), expected, true)?;
+    }
     let before = config.clone();
     let released = crate::xng_radios::plan_reclaim(&state, &req.reclaim, &mut config).await?;
     let recorded_ids = recorded_app_ids(&config);
@@ -365,7 +375,7 @@ pub async fn update_app_config(
     if !req.reclaim.is_empty() && requested_id != crate::xng::APP_ID {
         return Err(AppError::BadRequest("Only xng can take radios from other apps.".into()));
     }
-    Ok(Json(reapply_with_reclaim(&state, &requested_id, req.env, req.image_tag, &req.reclaim).await?))
+    Ok(Json(reapply_with_reclaim(&state, &requested_id, req.env, req.image_tag, &req.reclaim, req.receiver_revision.as_deref()).await?))
 }
 
 /// Recreate an installed app from the current catalog entry plus its recorded
@@ -378,7 +388,7 @@ pub async fn reapply_app(
     env: std::collections::HashMap<String, String>,
     image_tag: Option<String>,
 ) -> Result<crate::domain::ContainerInfo, AppError> {
-    reapply_with_reclaim(state, requested_id, env, image_tag, &[]).await
+    reapply_with_reclaim(state, requested_id, env, image_tag, &[], None).await
 }
 
 async fn reapply_with_reclaim(
@@ -387,6 +397,7 @@ async fn reapply_with_reclaim(
     env: std::collections::HashMap<String, String>,
     image_tag: Option<String>,
     reclaim: &[String],
+    receiver_revision: Option<&str>,
 ) -> Result<crate::domain::ContainerInfo, AppError> {
     require_supported_app(requested_id)?;
     let route_edit = crate::routes::EDIT.lock().await;
@@ -399,15 +410,20 @@ async fn reapply_with_reclaim(
     let mut config = state.config.read_config().await?;
     // Preserve a dedicated client's pause across location and image updates.
     let mut stopped = None;
+    let mut receiver_state = None;
     if matches!(requested_id, "plane-watch" | "airplanes-live") {
         let name = format!("airwaves-{requested_id}");
-        if let Some(c) = state.docker.list_containers().await?.into_iter().find(|c| c.name == name) {
+        if let Some(c) = state.docker.list_containers().await?.into_iter().find(|c| c.name.trim_start_matches('/') == name) {
+            receiver_state = Some(c.state.clone());
             match c.state.as_str() {
                 "created" | "exited" => stopped = Some(c.id),
                 "running" => {}
                 _ => return Err(AppError::BadRequest("Wait for the feeder to settle before updating it.".into())),
             }
         }
+    }
+    if let Some(expected) = receiver_revision {
+        crate::routes::receiver::check(&config, requested_id, receiver_state.as_deref(), expected, false)?;
     }
     if requested_id == crate::xng::APP_ID {
         // xng's radio records are rewritten on every apply, so a converter
