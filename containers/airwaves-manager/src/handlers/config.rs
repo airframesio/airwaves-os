@@ -55,6 +55,10 @@ pub(super) fn is_sensitive_key(key: &str) -> bool {
 /// Known credentials for a log request. Never format this list for diagnostics.
 pub(super) struct LogFilter(Vec<String>);
 
+fn short_code(secret: &str) -> bool {
+    secret.len() < 6 && secret.bytes().all(|b| b.is_ascii_digit())
+}
+
 impl LogFilter {
     pub(super) fn new(config: &AirwavesConfig) -> Self {
         let mut values = Vec::new();
@@ -86,21 +90,34 @@ impl LogFilter {
             if ["authorization:", "api_key", "api-key", "apikey", "password", "bearer ",
                 "token=", "aprs_pass", "passcode", "smtp_pass", "/api/v1/feeders/"].iter().any(|s| lower.contains(s))
                 || (line.contains("://") && line.contains(['@', '?']))
-                || self.0.iter().any(|secret| {
-                    // Short APRS codes can be a single digit. Do not erase
-                    // unrelated telemetry just because it contains that digit.
-                    if secret.len() < 6 && secret.bytes().all(|b| b.is_ascii_digit()) {
-                        line.split(|c: char| !c.is_ascii_digit()).any(|digits| digits == secret) || (line.contains(secret)
-                            && [" pass ", "pass=", "auth ", "login ", "key="].iter().any(|key| lower.contains(key)))
-                    } else {
-                        line.contains(secret)
-                    }
-                })
+                || self.0.iter().any(|secret| line.contains(secret) && (
+                    !short_code(secret) || [" pass ", "pass=", "auth ", "login ", "key="]
+                        .iter().any(|key| lower.contains(key))
+                ))
             {
                 output.push_str(REDACTED);
                 if line.ends_with('\n') {
                     output.push('\n');
                 }
+            } else if self.0.iter().any(|s| short_code(s) && line.contains(s)) {
+                // A valid APRS code can be a single digit. Mask just the
+                // matching token, preserving structured telemetry and the
+                // surrounding message even when the value is ambiguous.
+                let mut rest = line;
+                while let Some(start) = rest.find(|c: char| c.is_ascii_digit()) {
+                    output.push_str(&rest[..start]);
+                    rest = &rest[start..];
+                    let bytes = rest.as_bytes();
+                    let mut end = 1;
+                    while end < bytes.len() && (bytes[end].is_ascii_digit()
+                        || (matches!(bytes[end], b'.' | b':') && bytes.get(end + 1).is_some_and(u8::is_ascii_digit))) {
+                        end += 1;
+                    }
+                    let token = &rest[..end];
+                    output.push_str(if self.0.iter().any(|s| short_code(s) && s == token) { REDACTED } else { token });
+                    rest = &rest[end..];
+                }
+                output.push_str(rest);
             } else {
                 output.push_str(line);
             }
@@ -247,9 +264,11 @@ mod tests {
         let filter = LogFilter(vec!["marked-key".into(), "1".into()]);
         assert_eq!(filter.filter("received 11 frames at 12:01"), "received 11 frames at 12:01");
         assert_eq!(filter.filter("user TEST pass 1 vers Client"), REDACTED);
-        assert_eq!(filter.filter("client rejected (1)"), REDACTED);
+        assert_eq!(filter.filter("client rejected (1)"), "client rejected (__REDACTED__)");
+        let telemetry = "1:02:03 radio 1.25 at 10.0.0.1 v1.2.3";
+        assert_eq!(filter.filter(telemetry), telemetry);
         let codes = LogFilter(vec!["12345".into(), "xyz".into()]);
-        assert_eq!(codes.filter("reply:12345!"), REDACTED);
+        assert_eq!(codes.filter("reply:12345!"), "reply:__REDACTED__!");
         assert_eq!(codes.filter("client=abcxyz"), REDACTED);
         let out = filter.filter("connected\nmarked-key\nAuthorization: Basic abc\nhttps://a:b@host/\nAPI_KEY=key");
         assert_eq!(out, "connected\n__REDACTED__\n__REDACTED__\n__REDACTED__\n__REDACTED__");
