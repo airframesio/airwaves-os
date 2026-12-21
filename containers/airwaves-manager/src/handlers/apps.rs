@@ -231,6 +231,7 @@ pub async fn install_app(
     Json(req): Json<InstallRequest>,
 ) -> Result<Json<crate::domain::ContainerInfo>, AppError> {
     require_supported_app(&req.app_id)?;
+    let route_edit = crate::routes::EDIT.lock().await;
     let catalog = load_catalog().await;
     let app = catalog
         .iter()
@@ -292,6 +293,7 @@ pub async fn install_app(
     check_field_formats(&app)?;
     let source_facts = crate::app_sources::facts(&state, &config).await;
     let reapply_sources = crate::app_sources::check(&mut app, &catalog, &source_facts)?;
+    crate::routes::check_apps(&config, &app, &bundled_apps)?;
     if app.id == crate::xng::APP_ID {
         crate::xng::prepare(&mut app, &config, &devices).await?;
     }
@@ -315,7 +317,6 @@ pub async fn install_app(
     if let Err(e) = record_installed_app(&state, &app, pinned).await {
         tracing::warn!("Installed {} but failed to record in config: {}", app.id, e);
     }
-    reapply_source_apps(&state, &app.id, reapply_sources).await;
 
     for bundled_app in bundled_apps {
         let bundled_id = bundled_app.id.clone();
@@ -337,6 +338,8 @@ pub async fn install_app(
         }
     }
 
+    drop(route_edit);
+    reapply_source_apps(&state, &app.id, reapply_sources).await;
     Ok(Json(container))
 }
 
@@ -369,6 +372,7 @@ pub async fn reapply_app(
     image_tag: Option<String>,
 ) -> Result<crate::domain::ContainerInfo, AppError> {
     require_supported_app(requested_id)?;
+    let route_edit = crate::routes::EDIT.lock().await;
     let catalog = load_catalog().await;
     let app = catalog
         .iter()
@@ -448,6 +452,9 @@ pub async fn reapply_app(
         }
         Err(e) => return Err(e),
     };
+    if changed {
+        crate::routes::check_apps(&config, &app, &bundled_apps)?;
+    }
     if app.id == crate::xng::APP_ID {
         crate::xng::prepare(&mut app, &config, &devices).await?;
     }
@@ -469,7 +476,6 @@ pub async fn reapply_app(
     if let Err(e) = record_installed_app(state, &app, pinned).await {
         tracing::warn!("Updated {} but failed to record new config: {}", app.id, e);
     }
-    reapply_source_apps(state, &app.id, reapply_sources).await;
 
     for bundled_app in bundled_apps {
         let bundled_id = bundled_app.id.clone();
@@ -491,6 +497,8 @@ pub async fn reapply_app(
         }
     }
 
+    drop(route_edit);
+    reapply_source_apps(state, &app.id, reapply_sources).await;
     Ok(container)
 }
 
@@ -851,6 +859,7 @@ pub async fn uninstall_app(
     State(state): State<AppState>,
     Path(id): Path<String>,
 ) -> Result<Json<serde_json::Value>, AppError> {
+    let _route_edit = crate::routes::EDIT.lock().await;
     let container_name = format!("airwaves-{}", id);
     state.docker.uninstall_app(&container_name).await?;
     if let Err(e) = forget_installed_app(&state, &id).await {

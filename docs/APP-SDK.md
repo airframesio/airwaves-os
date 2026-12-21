@@ -304,3 +304,31 @@ English, no PR numbers. Keep the entries of earlier versions when you bump.
    control app.
 5. A PR in each repo with a screenshot of the new app page; release the
    control app first, then the catalog.
+
+## Feed route inventory (AW-102)
+
+`GET /api/v1/feed-routes` projects recorded settings without starting or changing
+senders. Use `id` as an opaque key. A saved record retains its storage key in
+`saved_id`. Native slots and dedicated clients retain their existing configuration
+and feeder UUIDs. The node and source fields are opaque identifiers. Where
+there is no unambiguous SDR assignment the source falls back to an app or
+network input. No hardware presence or successful delivery is implied.
+
+| Adapter | Inputs represented |
+|---|---|
+| saved | Typed legacy feed records, including disabled rows. These have no manager sender. |
+| dedicated | Plane.Watch and Airplanes.live Beast inputs |
+| native | Explicit XNG Airframes mode selections, acarsdec output server and Ultrafeeder outbound Beast connectors |
+
+A null account, secret reference or consent revision means the metadata is
+unknown or absent. Legacy settings do not establish consent to new destinations.
+A reference identifies a configuration slot without returning credentials.
+The inventory omits inferred XNG defaults and arbitrary decoder command lines.
+
+New duplicate streams and directed loops between local app names are rejected
+on feed writes, full configuration updates, JSON imports and explicit app
+changes. Repairs can disable or remove a route. Existing conflicts are marked
+in `issues` without rewriting the station. The manager compares known network
+inputs across adapters and otherwise compares normalized host, protocol and
+port. It does not resolve DNS aliases, inspect remote relays or infer an
+account from a secret. An ambiguous saved XNG receiver needs review.
