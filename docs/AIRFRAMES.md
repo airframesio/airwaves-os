@@ -72,11 +72,23 @@ to the newest one is not stored again. The API decides limits by plan and
 prunes the oldest backups after an upload, always keeping the newest backup
 taken before an update.
 
-Restoring stages the archive first and shows what it holds. Applying it
+Restoring stages the archive first and shows what it holds. Confirm that
+the station identity and feeds may resume here. Turn off duplicate senders
+on the old receiver first. Applying the preview
 writes a safety backup of the current settings to
-`/etc/airwaves/backups/before-restore.awb`, copies the settings and host
+`/etc/airwaves/backups/before-restore-v2.awb`, copies the settings and host
 files, reloads NetworkManager, removes apps the backup did not have and
 reinstalls the recorded apps at their recorded image tags.
+
+The manager stops before applying any changes if it cannot save the safety
+copy. Preview the previous settings with `POST /restore/previous` under
+the backups API. Applying a preview requires its token and
+`confirm_station: true`. The undo archive is replaced at the next restore.
+Its local key stays under `backups/` and is excluded from exported archives.
+The old `before-restore.awb` is left untouched. During repair of a missing
+or broken config, the manager preserves a separate `before-repair.awb`
+for manual recovery without replacing a working undo point.
+Keep an independent backup for a failed disk or replacement hardware.
 
 Manager routes, under `/api/v1/backups`:
 
