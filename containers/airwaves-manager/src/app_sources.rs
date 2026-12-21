@@ -154,7 +154,12 @@ pub fn candidates(
                 c.action = Some("configure");
                 c.action_path = Some("/apps");
             } else if a.id == crate::xng::APP_ID && req.kind == "beast" {
-                if !facts.xng.adsb {
+                if facts.xng.unsafe_source {
+                    c.ready = false;
+                    c.note = Some("Use one live 1090 MHz receiver without UAT or HFDL in xng, or choose another ADS-B source. Mixed display frames cannot be forwarded.".into());
+                    c.action = Some("configure");
+                    c.action_path = Some("/airframes");
+                } else if !facts.xng.adsb {
                     c.ready = false;
                     c.note = Some(
                         "None of xng's radios is on ADS-B (1090 MHz). Set one to ADS-B in xng's radio settings first."
@@ -175,6 +180,10 @@ fn env_value<'a>(env: &'a HashMap<String, String>, key: &str) -> &'a str {
     env.get(key).map(|v| v.trim()).unwrap_or("")
 }
 
+pub fn xng_host(host: &str) -> bool {
+    host.trim().trim_end_matches('.').eq_ignore_ascii_case("airwaves-xng")
+}
+
 fn valid_host(h: &str) -> bool {
     !h.is_empty()
         && h.len() <= 253
@@ -193,6 +202,12 @@ pub fn check(
     let mut reapply = Vec::new();
     for req in app.requires.clone() {
         let host = env_value(&app.env, &req.host_key).to_string();
+        let host = if req.kind == "beast" && xng_host(&host) {
+            app.env.insert(req.host_key.clone(), "airwaves-xng".into());
+            "airwaves-xng".to_string()
+        } else {
+            host
+        };
         let cands = candidates(&req, catalog, &app.id, facts);
         if host.is_empty() {
             let names: Vec<&str> = cands.iter().map(|c| c.name.as_str()).collect();
@@ -407,12 +422,16 @@ mod tests {
         facts.xng = AdsbState {
             adsb: true,
             beast: false,
+            unsafe_source: false,
         };
         let c = &candidates(&f.requires[0], &catalog(), "feeder", &facts)[0];
         assert!(c.ready && c.note.is_some());
         facts.xng.beast = true;
         let c = &candidates(&f.requires[0], &catalog(), "feeder", &facts)[0];
         assert!(c.ready && c.note.is_none());
+        facts.xng.unsafe_source = true;
+        let mut mixed = feeder("airwaves-xng", "");
+        assert!(check(&mut mixed, &catalog(), &facts).is_err());
     }
 
     #[test]
@@ -448,6 +467,7 @@ mod tests {
             xng: AdsbState {
                 adsb: true,
                 beast: false,
+                unsafe_source: false,
             },
             ..Default::default()
         };

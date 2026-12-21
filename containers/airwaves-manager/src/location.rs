@@ -234,6 +234,13 @@ pub fn mlat_apps(config: &AirwavesConfig) -> Vec<(String, String)> {
 /// Refuse to install or reconfigure an app with MLAT on that takes the
 /// station location while that location is not precise enough.
 pub fn check_mlat_install(app: &CatalogApp, config: &AirwavesConfig) -> Result<(), AppError> {
+    if mlat_enabled(&app.env) && app.env.get("BEASTHOST").is_some_and(|h| {
+        crate::app_sources::xng_host(h)
+    }) {
+        return Err(AppError::BadRequest(
+            "Turn off MLAT for xng or choose a receiver with a verified sample clock. ADS-B forwarding can run without MLAT.".into(),
+        ));
+    }
     if !(mlat_enabled(&app.env) && uses_station(&app.env)) {
         return Ok(());
     }
@@ -766,6 +773,17 @@ mod tests {
         );
         fill_position(&mut app, &c);
         assert_eq!(app.env["LAT"], "1.5");
+    }
+
+    #[test]
+    fn xng_clock_is_unverified_even_with_manual_coordinates() {
+        let mut app = test_app("plane-watch", "feeder", &[
+            ("BEASTHOST", "Airwaves-XNG."), ("ENABLE_MLAT", "true"),
+            ("LAT", "47.45"), ("LONG", "-122.3"),
+        ]);
+        assert!(check_mlat_install(&app, &test_config()).is_err());
+        app.env.insert("ENABLE_MLAT".into(), "false".into());
+        assert!(check_mlat_install(&app, &test_config()).is_ok());
     }
 
     #[test]
