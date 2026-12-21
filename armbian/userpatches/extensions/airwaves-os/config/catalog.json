@@ -42,6 +42,7 @@
       "XNG_APRS": "false",
       "XNG_APRS_CALLSIGN": "",
       "XNG_WEB_UI": "true",
+      "XNG_AIRFRAMES_STDC": "false",
       "XNG_AIRFRAMES_DRONES": "false"
     },
     "config_fields": [
@@ -92,6 +93,15 @@
         ],
         "required": false,
         "help": "Send decoded messages to Airframes.io."
+      },
+      {
+        "key": "XNG_AIRFRAMES_STDC",
+        "label": "Share Inmarsat STD-C",
+        "kind": "select",
+        "default": "false",
+        "options": ["true", "false"],
+        "required": false,
+        "help": "Include maritime STD-C messages when Airframes sharing is enabled and the gateway supports them."
       },
       {
         "key": "XNG_AIRFRAMES_DRONES",
