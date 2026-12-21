@@ -13,7 +13,8 @@ manifests = {}
 for image in current["images"]:
     previous = remaining.pop(image["id"], None)
     if previous:
-        if any(previous.get(k) != image.get(k) for k in ("url", "downloadSha256", "downloadSize")):
+        # A newer release can change only the previous latest flag.
+        if {**previous, "latest": None} != {**image, "latest": None}:
             raise SystemExit(f"Changed asset {image['id']}")
         continue
     url, name = image["url"].rsplit("/", 1)

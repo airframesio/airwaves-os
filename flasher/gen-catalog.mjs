@@ -13,6 +13,7 @@ import { readFileSync, writeFileSync } from 'node:fs';
 const REPO = 'airframesio/airwaves-os';
 const output = new URL('./catalog.json', import.meta.url);
 const previous = JSON.parse(readFileSync(output, 'utf8'));
+const known = new Set(previous.images.map(i => i.id));
 
 // Curated device metadata (only boards we actually ship images for show up — the
 // flasher prunes imageless devices). icon/arch/vendor drive the picker UI.
@@ -75,6 +76,8 @@ const rows = execFileSync('gh', [
   'api', '--paginate', `repos/${REPO}/releases?per_page=100`,
   '--jq', `.[] | select(.draft == false and .published_at != null) |
     {tag: .tag_name, prerelease, published_at,
+     hasManifest: ([.assets[] | select(.state == "uploaded" and .size > 0) | .name] |
+       (index("SHA256SUMS") != null and index("SHA256SUMS.minisig") != null)),
      assets: [.assets[] | select(.state == "uploaded" and (.name | endswith(".img.xz"))) |
        {name, size, digest, browser_download_url}]} | select(.assets | length > 0)`,
 ], { encoding: 'utf8', maxBuffer: 8 * 1024 * 1024 });
@@ -102,6 +105,12 @@ for (const rel of releases) {
     if (live && major === 1 && minor === 0 && patch < 41) continue;
     if (!Object.hasOwn(DEVICES, device)) continue;
     const id = `${device}-${channel}-${version}`;
+    // A tag may still be uploading, or lack signing credentials. Do not
+    // let it block later signed tags. Recheck existing URLs even on old tags.
+    if (!rel.hasManifest && !known.has(id)) {
+      console.warn(`Waiting for signed checksums: ${id}`);
+      continue;
+    }
     if (ids.has(id)) throw new Error(`Ambiguous board image: ${id}`);
     const digest = /^sha256:([0-9a-f]{64})$/i.exec(a.digest);
     if (!digest || !(a.size > 0) || a.browser_download_url !==
