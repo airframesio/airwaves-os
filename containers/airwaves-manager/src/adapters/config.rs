@@ -86,6 +86,36 @@ impl ConfigAdapter {
 }
 
 impl ConfigEdit<'_> {
+    /// Verify the complete candidate before the atomic commit. A single-file
+    /// bind mount must fail closed here, without truncating the original.
+    pub async fn save_verified_feeds(mut self, feeds: serde_json::Value) -> Result<(), AppError> {
+        use tokio::io::AsyncWriteExt;
+        self.config.aggregators = feeds;
+        let bytes = serde_json::to_vec_pretty(&self.config)?;
+        let path = &self.adapter.path;
+        let tmp = path.with_file_name(format!(".feeds-{}.tmp", uuid::Uuid::new_v4()));
+        let mut opts = fs::OpenOptions::new();
+        opts.write(true).create_new(true);
+        #[cfg(unix)]
+        opts.mode(0o600);
+        let mut file = opts.open(&tmp).await?;
+        let result = async {
+            file.write_all(&bytes).await?;
+            file.sync_all().await?;
+            if fs::read(&tmp).await? != bytes {
+                return Err(AppError::Internal("Feed settings failed verification.".into()));
+            }
+            fs::set_permissions(&tmp, fs::metadata(path).await?.permissions()).await?;
+            fs::rename(&tmp, path).await?;
+            Ok(())
+        }.await;
+        if result.is_err() {
+            let _ = fs::remove_file(tmp).await;
+        }
+        result
+    }
+
+
     /// Write the changed config and release the lock. Returns the config as
     /// saved.
     pub async fn save(self) -> Result<AirwavesConfig, AppError> {
