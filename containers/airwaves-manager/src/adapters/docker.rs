@@ -167,6 +167,10 @@ impl DockerAdapter {
         }
     }
 
+    pub(crate) async fn inspect_sender(&self, name: &str) -> Result<bollard::models::ContainerInspectResponse, AppError> {
+        Ok(self.client.inspect_container(name, None).await?)
+    }
+
     /// Read a single label value from a container's image config (via the
     /// Docker socket). Returns None if the container/label is absent.
     pub async fn container_label(&self, name: &str, label: &str) -> Option<String> {

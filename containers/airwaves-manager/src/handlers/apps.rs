@@ -392,6 +392,13 @@ async fn reapply_with_reclaim(
         .ok_or_else(|| AppError::NotFound(format!("App '{requested_id}' not found in catalog")))?;
 
     let mut config = state.config.read_config().await?;
+    // Automatic updates and location refreshes must not resurrect a stopped feeder.
+    if matches!(requested_id, "plane-watch" | "airplanes-live") && env.is_empty() {
+        let name = format!("airwaves-{requested_id}");
+        if state.docker.list_containers().await?.iter().any(|c| c.name == name && c.state != "running") {
+            return Err(AppError::BadRequest("Resume the feeder before updating it.".into()));
+        }
+    }
     if requested_id == crate::xng::APP_ID {
         // xng's radio records are rewritten on every apply, so a converter
         // offset typed onto one (`offset=120M`) becomes the radio's setting.

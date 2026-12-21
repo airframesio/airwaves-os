@@ -339,12 +339,32 @@ account from a secret. An ambiguous saved XNG receiver needs review.
 Use the opaque route ID returned by the inventory in these paths.
 
 - `GET /api/v1/feed-routes/{id}` returns the route, its owning app, other route IDs with the same owner and the owner's container state. A dedicated feeder owns its route even when another app supplies Beast. Ultrafeeder owns both sides of its connectors. An absent container reports `missing`. A Docker lookup that fails after three bounded attempts reports `unknown`. Container state cannot confirm network delivery.
-- `POST /api/v1/feed-routes/{id}/preview` takes `{"action":"pause"}`, `{"action":"resume"}` or `{"action":"remove"}`. It reads settings only. Container state is null in previews. Show the user the effect and any shared owner before proceeding.
+- `POST /api/v1/feed-routes/{id}/preview` takes `{"action":"pause"}`, `{"action":"resume"}` or `{"action":"remove"}`. Preview makes no changes. Only dedicated client pause and resume previews query Docker. Show the user the effect and any shared owner before proceeding.
 - For `update_saved_record` or `remove_saved_record`, send the same action and the returned `revision` to `POST /api/v1/feed-routes/{id}/apply`. A changed record or manager restart requires another preview. Apply returns the updated route or JSON null after deletion. An already paused or resumed record reports `unchanged` at preview and needs no write. A removed ID returns 404 on subsequent requests.
 
-These operations change saved preferences only. They never create a sender.
+Saved record operations change saved preferences only. They never create a sender.
 Removing a saved record also removes its stored key. Pause retains it.
 The manager verifies a temporary copy before atomic replacement. A station
 that mounts only the config file and prevents replacement will reject the edit.
 For `requires_app_settings`, use the owning app's settings. The route API
-rejects direct changes to native outputs, dedicated clients and relays.
+rejects direct changes to native outputs, relay connectors and client removal.
+
+### Dedicated client pause and resume
+
+For Plane.Watch and Airplanes.live, show the full scope of
+`pause_client_including_mlat` or `resume_client_including_configured_mlat`.
+The entire client changes state, including any configured MLAT. The source
+decoder keeps running. Send the preview revision and action to the same
+apply endpoint. A replacement container or intervening restart invalidates
+the preview. Repeating the current state does nothing.
+
+Apply returns the configured route. Its `enabled` flag reserves the route
+against duplicates even while stopped. Refresh route details and use
+`container_state` for running or exited. Delivery still requires separate
+evidence. An unverified resume triggers a stop attempt on the original ID.
+After an error, inspect the client before retrying.
+
+Pause relies on Docker's `unless-stopped` policy for the existing container.
+Automatic updates defer stopped clients. Explicit app changes, manual
+container starts, restoration and recreation of a deleted container can
+start the sender again. No saved credentials are removed.

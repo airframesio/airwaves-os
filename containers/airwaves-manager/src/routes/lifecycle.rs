@@ -1,5 +1,5 @@
-//! Inspect sender ownership separately from delivery. Only saved records
-//! have a transactional writer here. Never stop a shared decoder as a proxy.
+//! Inspect sender ownership separately from delivery. Never stop a shared decoder.
+mod sender;
 use super::*;
 use crate::ports::DockerPort;
 use axum::extract::Path;
@@ -162,19 +162,29 @@ pub async fn preview(
     Path(id): Path<String>,
     Json(req): Json<Request>,
 ) -> Result<Json<Plan>, AppError> {
-    Ok(Json(
-        plan(&state.config.read_config().await?, &id, req.action)?.0,
-    ))
+    let config = state.config.read_config().await?;
+    let (mut result, _) = plan(&config, &id, req.action)?;
+    if sender::supported(&result) {
+        sender::prepare(state.docker.as_ref(), &config, &mut result).await?;
+    }
+    Ok(Json(result))
 }
 
 async fn commit(
     adapter: &crate::adapters::ConfigAdapter,
+    docker: Option<&crate::adapters::DockerAdapter>,
     id: &str,
     req: Apply,
 ) -> Result<Json<Option<Route>>, AppError> {
     let _edit = EDIT.lock().await;
     let config = adapter.edit_config().await?;
-    let (plan, next) = plan(&config, id, req.action)?;
+    let (mut plan, next) = plan(&config, id, req.action)?;
+    if let Some(docker) = docker.filter(|_| sender::supported(&plan)) {
+        let snapshot = config.clone();
+        drop(config);
+        sender::execute(docker, &snapshot, &mut plan, &req.revision).await?;
+        return Ok(Json(Some(plan.current.route)));
+    }
     if !plan.current.route.saved_only {
         return Err(AppError::BadRequest(
             "Use the owning app to change this route.".into(),
@@ -202,7 +212,9 @@ pub async fn apply(
     Path(id): Path<String>,
     Json(req): Json<Apply>,
 ) -> Result<Json<Option<Route>>, AppError> {
-    commit(&state.config, &id, req).await
+    tokio::spawn(async move { commit(&state.config, Some(&state.docker), &id, req).await })
+        .await
+        .map_err(|_| AppError::Internal("Check the route before retrying.".into()))?
 }
 
 #[cfg(test)]
@@ -262,6 +274,7 @@ mod tests {
         std::fs::write(&path, serde_json::to_vec(&c).unwrap()).unwrap();
         assert!(commit(
             &adapter,
+            None,
             &id,
             Apply {
                 action: Action::Pause,
@@ -275,6 +288,7 @@ mod tests {
             if action == Action::Pause {
                 assert!(commit(
                     &adapter,
+                    None,
                     &id,
                     Apply {
                         action: Action::Remove,
@@ -284,7 +298,7 @@ mod tests {
                 .await
                 .is_err());
             }
-            let Json(result) = commit(&adapter, &id, Apply { action, revision })
+            let Json(result) = commit(&adapter, None, &id, Apply { action, revision })
                 .await
                 .unwrap();
             c = adapter.read_config().await.unwrap();
