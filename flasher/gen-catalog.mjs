@@ -13,10 +13,12 @@ import { readFileSync, writeFileSync } from 'node:fs';
 const REPO = 'airframesio/airwaves-os';
 const output = new URL('./catalog.json', import.meta.url);
 const previous = JSON.parse(readFileSync(output, 'utf8'));
+const known = new Set(previous.images.map(i => i.id));
 
 // Curated device metadata (only boards we actually ship images for show up — the
 // flasher prunes imageless devices). icon/arch/vendor drive the picker UI.
 const DEVICES = {
+  'liveusb-x86': { name: 'Live USB installer (x86 UEFI)', description: 'Boot a PC from USB to try Airwaves OS or run the interactive installer. Installing to an internal disk is a separate step.', icon: 'x86', arch: 'amd64', vendor: 'PC / x86', tags: ['installer'] },
   rpi4b:            { name: 'Raspberry Pi 3 / 4', description: '64-bit Rpi4b image for Pi 3 and 4. Does not support Pi 5, 500 or CM5.', icon: 'rpi',     arch: 'arm64', vendor: 'Raspberry Pi', tags: ['supported', 'popular'] },
   'uefi-x86':       { name: 'PC / Mini-PC (x86 UEFI)', description: 'Any 64-bit UEFI PC or mini-PC.',                 icon: 'x86',     arch: 'amd64', vendor: 'PC / x86',     tags: ['supported', 'popular'] },
   'rock-5b':        { name: 'Radxa ROCK 5B',      description: 'High-performance RK3588 board for demanding multi-band stations.', icon: 'rock', arch: 'arm64', vendor: 'Radxa', tags: ['supported'] },
@@ -58,6 +60,7 @@ const DEVICES = {
   bananapim5:       { name: 'Banana Pi M5',       description: 'Amlogic S905X3 board with GbE and 4x USB3. Cheap, widely-stocked Pi-alternative feeder.', icon: 'sbc', arch: 'arm64', vendor: 'Banana Pi', tags: ['supported'] },
 };
 const SHORT = {
+  'liveusb-x86': 'Live USB installer · x86 UEFI',
   rpi4b: 'Raspberry Pi', 'uefi-x86': 'x86 UEFI', 'rock-5b': 'ROCK 5B', 'rock-5a': 'ROCK 5A', orangepi5: 'Orange Pi 5', 'orangepi5-plus': 'Orange Pi 5 Plus',
   'rock-5c': 'ROCK 5C', 'rock-5b-plus': 'ROCK 5B+', nanopct6: 'NanoPC-T6', 'nanopi-r6s': 'NanoPi R6S', odroidn2: 'Odroid N2', odroidc4: 'Odroid C4',
   orangepizero3: 'Orange Pi Zero 3', 'orangepi3-lts': 'Orange Pi 3 LTS', lepotato: 'Le Potato', 'khadas-vim3': 'Khadas VIM3',
@@ -73,6 +76,8 @@ const rows = execFileSync('gh', [
   'api', '--paginate', `repos/${REPO}/releases?per_page=100`,
   '--jq', `.[] | select(.draft == false and .published_at != null) |
     {tag: .tag_name, prerelease, published_at,
+     hasManifest: ([.assets[] | select(.state == "uploaded" and .size > 0) | .name] |
+       (index("SHA256SUMS") != null and index("SHA256SUMS.minisig") != null)),
      assets: [.assets[] | select(.state == "uploaded" and (.name | endswith(".img.xz"))) |
        {name, size, digest, browser_download_url}]} | select(.assets | length > 0)`,
 ], { encoding: 'utf8', maxBuffer: 8 * 1024 * 1024 });
@@ -91,12 +96,21 @@ for (const rel of releases) {
   if (channel !== 'dev' && major === 1 && minor === 0 && patch < 37) continue;
 
   for (const a of rel.assets) {
-    // Require a matching build version and board, excluding LiveUSB media.
+    // Keep the bootable PC installer distinct from direct-to-disk images.
+    const live = /^Airwaves_OS_LiveUSB_([0-9.]+)(?:-([a-z0-9]+))?_x86_UEFI_[a-z0-9-]+\.img\.xz$/i.exec(a.name);
     const asset = /^Airwaves_OS_([0-9.]+)(?:-[a-z0-9]+)?_([a-z0-9-]+)_.+\.img\.xz$/i.exec(a.name);
-    if (!asset || asset[1] !== version) continue;
-    const device = asset[2].toLowerCase();
+    if ((live ?? asset)?.[1] !== version) continue;
+    if (live && ['dev', 'beta'].includes(live[2]) && live[2] !== channel) continue;
+    const device = live ? 'liveusb-x86' : asset[2].toLowerCase();
+    if (live && major === 1 && minor === 0 && patch < 41) continue;
     if (!Object.hasOwn(DEVICES, device)) continue;
     const id = `${device}-${channel}-${version}`;
+    // A tag may still be uploading, or lack signing credentials. Do not
+    // let it block later signed tags. Recheck existing URLs even on old tags.
+    if (!rel.hasManifest && !known.has(id)) {
+      console.warn(`Waiting for signed checksums: ${id}`);
+      continue;
+    }
     if (ids.has(id)) throw new Error(`Ambiguous board image: ${id}`);
     const digest = /^sha256:([0-9a-f]{64})$/i.exec(a.digest);
     if (!digest || !(a.size > 0) || a.browser_download_url !==
@@ -115,8 +129,8 @@ for (const rel of releases) {
       compression: 'xz',
       downloadSize: a.size,
       downloadSha256: digest[1],
-      // Leave room for the difference between advertised and usable 16 GB.
-      minStorageBytes: 14 * 1024 ** 3,
+      // Live media only needs to fit the expanded image, checked before erasing.
+      minStorageBytes: live ? a.size : 14 * 1024 ** 3,
     });
   }
 }

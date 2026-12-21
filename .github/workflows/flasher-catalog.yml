@@ -1,0 +1,44 @@
+name: Refresh Flasher catalog
+on:
+  workflow_run:
+    workflows: [Release, Attach release images]
+    types: [completed]
+  schedule:
+    - cron: '17 */6 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+concurrency:
+  group: flasher-catalog
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    if: github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      # Only run code from main. Release jobs can finish out of order.
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+      - run: sudo apt-get update -qq && sudo apt-get install -y minisign
+      - name: Publish only verified additions
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          for attempt in 1 2 3; do
+            git fetch origin main
+            git reset --hard origin/main
+            node flasher/gen-catalog.mjs
+            git diff --quiet -- flasher/catalog.json && exit 0
+            python3 flasher/verify-new.py
+            git add -- flasher/catalog.json
+            git commit -m "Refresh verified Airwaves OS images for Flasher" -- flasher/catalog.json
+            if git push origin HEAD:main; then exit 0; fi
+          done
+          exit 1
