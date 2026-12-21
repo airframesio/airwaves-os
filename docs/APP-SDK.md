@@ -62,6 +62,27 @@ Rules the manager tests enforce (`cargo test baked_catalog`):
 Give `protocol` and `port` whenever there is something to connect to. Don't
 list an Airwaves OS screen as an output; that is a bundled feature.
 
+### Live message identity (AW-101)
+
+Treat a decoded message's `id` as opaque. The collecting manager assigns it
+once, before buffering or forwarding. Preserve it on every copy, including
+older IDs from other nodes. WebSocket refresh notifications may cover a
+batch. Read the messages themselves to get individual IDs.
+
+New IDs include an installation-local namespace, decoder, receiver scope, session
+and record in a digest. XNG contributes its SDR ID when present, process
+start time, sequence and timestamp. The auto_rx archive identifies a
+sonde and frame time without exposing which tuner heard the frame. For
+UDP and log lines the manager assigns a fresh ID per observation, scoped
+to the sender and listener or container. The manager keeps its namespace in
+`backups/event-node-id`, excluded from station backups. Configuration
+repair preserves it. If local storage fails, IDs are stable only within
+the manager process and a warning appears in its log.
+
+These IDs correlate copies. They do not prove physical receiver origin,
+deduplicate independent UDP retransmissions or identify identical payloads
+seen by different collectors. Do not use them for MLAT eligibility.
+
 ## 3. Screens and web apps (`bundled_features`)
 
 An app can bring two kinds of user interface. Both are listed in

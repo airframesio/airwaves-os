@@ -121,6 +121,7 @@ fn looks_like_decoded_message(msg_type: &str, line: &str) -> bool {
 fn decoded_message_from_log(
     hostname: &str,
     container_name: &str,
+    container_id: &str,
     msg_type: &str,
     line: &str,
 ) -> Option<DecodedMessage> {
@@ -134,7 +135,7 @@ fn decoded_message_from_log(
         .unwrap_or(serde_json::Value::Null);
 
     Some(DecodedMessage {
-        id: uuid::Uuid::new_v4().to_string(),
+        id: crate::event_id::fresh(container_name, "log", container_id),
         timestamp: chrono::Utc::now().to_rfc3339(),
         source_node: hostname.to_string(),
         decoder: container_name.trim_start_matches("airwaves-").to_string(),
@@ -233,7 +234,7 @@ pub fn spawn_forwarding_service(
                 use crate::ports::DockerPort;
                 if let Ok(logs) = docker.get_logs(&container.name, 10).await {
                     for line in logs.lines() {
-                        let line_key = format!("{}:{}", container.name, line.trim());
+                        let line_key = format!("{}:{}", container.id, line.trim());
                         if !seen_log_set.insert(line_key.clone()) {
                             continue;
                         }
@@ -245,7 +246,7 @@ pub fn spawn_forwarding_service(
                         }
 
                         if let Some(message) =
-                            decoded_message_from_log(&hostname, &container.name, msg_type, line)
+                            decoded_message_from_log(&hostname, &container.name, &container.id, msg_type, line)
                         {
                             messages.push(message);
                         }
@@ -325,10 +326,11 @@ pub fn spawn_message_ingest(
         };
         tracing::info!("Message ingest listening on udp/{MESSAGE_INGEST_PORT}");
         let hostname = device_hostname();
+        let session = uuid::Uuid::new_v4().to_string();
         let mut buf = vec![0u8; 65535];
         loop {
-            let n = match sock.recv_from(&mut buf).await {
-                Ok((n, _)) => n,
+            let (n, sender) = match sock.recv_from(&mut buf).await {
+                Ok(packet) => packet,
                 Err(e) => {
                     tracing::warn!("Message ingest recv error: {e}");
                     tokio::time::sleep(std::time::Duration::from_millis(500)).await;
@@ -339,8 +341,9 @@ pub fn spawn_message_ingest(
                 continue;
             };
             // A datagram may contain one JSON object or several newline-separated.
+            let sender = sender.to_string();
             for line in text.lines() {
-                let Some(msg) = parse_ingested_message(line, &hostname) else {
+                let Some(msg) = parse_ingested_message(line, &hostname, &sender, &session) else {
                     continue;
                 };
                 crate::message_stats::record(&msg.decoder, &msg.message_type, 1);
@@ -370,7 +373,7 @@ pub fn spawn_message_ingest(
 /// Parse one JSON line from the ingest socket into a DecodedMessage. Handles the
 /// acars_router dialects: flat acarsdec ACARS, nested `vdl2`/`hfdl` objects, and
 /// AIS-Catcher AIS. Returns None for anything unrecognized.
-fn parse_ingested_message(line: &str, hostname: &str) -> Option<DecodedMessage> {
+fn parse_ingested_message(line: &str, hostname: &str, sender: &str, session: &str) -> Option<DecodedMessage> {
     let line = line.trim();
     if line.is_empty() {
         return None;
@@ -401,7 +404,7 @@ fn parse_ingested_message(line: &str, hostname: &str) -> Option<DecodedMessage> 
     let raw = ingest_raw_text(&json, msg_type, line);
 
     Some(DecodedMessage {
-        id: uuid::Uuid::new_v4().to_string(),
+        id: crate::event_id::fresh(decoder, sender, session),
         timestamp,
         source_node: hostname.to_string(),
         decoder: decoder.to_string(),
@@ -546,7 +549,8 @@ mod tests {
     #[test]
     fn ingest_parses_acarsdec_json() {
         let line = r#"{"timestamp":1623948123.5,"station_id":"airwaves-acarsdec","freq":131.55,"level":-23.1,"mode":"2","label":"H1","tail":"N123AB","flight":"UA0123","text":"POSRPT KSFO"}"#;
-        let m = parse_ingested_message(line, "airwaves-first").expect("acars parses");
+        let m = parse_ingested_message(line, "airwaves-first", "sender", "session").expect("acars parses");
+        assert_ne!(m.id, parse_ingested_message(line, "airwaves-first", "sender", "session").unwrap().id);
         assert_eq!(m.decoder, "acarsdec");
         assert_eq!(m.message_type, "acars");
         assert_eq!(m.frequency.as_deref(), Some("131.550 MHz"));
@@ -558,7 +562,7 @@ mod tests {
     #[test]
     fn ingest_parses_vdl2_json_with_hz_frequency() {
         let line = r#"{"vdl2":{"freq":136975000,"sig_level":-30.2,"avlc":{"acars":{"msg_text":"CPDLC WILCO"}}}}"#;
-        let m = parse_ingested_message(line, "airwaves-first").expect("vdl2 parses");
+        let m = parse_ingested_message(line, "airwaves-first", "sender", "session").expect("vdl2 parses");
         assert_eq!(m.decoder, "dumpvdl2");
         assert_eq!(m.message_type, "vdl2");
         assert_eq!(m.frequency.as_deref(), Some("136.975 MHz"));
@@ -569,7 +573,7 @@ mod tests {
     #[test]
     fn ingest_parses_hfdl_json_with_hz_frequency() {
         let line = r#"{"hfdl":{"freq":8927000,"sig_level":-18.4,"lpdu":{"hfnpdu":{"acars":{"tail":"N400UA"}}}}}"#;
-        let m = parse_ingested_message(line, "airwaves-first").expect("hfdl parses");
+        let m = parse_ingested_message(line, "airwaves-first", "sender", "session").expect("hfdl parses");
         assert_eq!(m.decoder, "dumphfdl");
         assert_eq!(m.message_type, "hfdl");
         assert_eq!(m.frequency.as_deref(), Some("8.927 MHz"));
@@ -579,7 +583,7 @@ mod tests {
     #[test]
     fn ingest_parses_ais_json() {
         let line = r#"{"class":"AIS","type":1,"mmsi":507319468,"lat":37.5,"lon":-122.4,"speed":20.1}"#;
-        let m = parse_ingested_message(line, "airwaves-first").expect("ais parses");
+        let m = parse_ingested_message(line, "airwaves-first", "sender", "session").expect("ais parses");
         assert_eq!(m.decoder, "ais-catcher");
         assert_eq!(m.message_type, "ais");
         assert!(m.raw.contains("507319468"));
@@ -587,9 +591,9 @@ mod tests {
 
     #[test]
     fn ingest_rejects_garbage_and_non_messages() {
-        assert!(parse_ingested_message("not json", "h").is_none());
-        assert!(parse_ingested_message("", "h").is_none());
-        assert!(parse_ingested_message(r#"{"unrelated":true}"#, "h").is_none());
+        assert!(parse_ingested_message("not json", "h", "sender", "session").is_none());
+        assert!(parse_ingested_message("", "h", "sender", "session").is_none());
+        assert!(parse_ingested_message(r#"{"unrelated":true}"#, "h", "sender", "session").is_none());
     }
 
     #[test]

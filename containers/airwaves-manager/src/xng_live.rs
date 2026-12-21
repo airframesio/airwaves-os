@@ -339,7 +339,12 @@ fn to_decoded(e: &Value, started: u64, hostname: &str) -> Option<DecodedMessage>
         .and_then(Value::as_f64)
         .map(|v| (v * 10.0).round() / 10.0);
     Some(DecodedMessage {
-        id: format!("xng-{started}-{id}"),
+        id: crate::event_id::observation(
+            "xng",
+            e.pointer("/detail/source/sdr/id").and_then(Value::as_str).unwrap_or(""),
+            &started.to_string(),
+            &format!("{id}:{}", e["t"].as_str().unwrap_or_default()),
+        ),
         timestamp: e["t"]
             .as_str()
             .map(str::to_string)
@@ -594,7 +599,15 @@ mod tests {
             "text": "ACARS .N123AB H1 ...", "detail": { "signal": { "rssi_db": -21.5 } }
         });
         let m = to_decoded(&e, 1700, "airwaves-abc").unwrap();
-        assert_eq!(m.id, "xng-1700-7");
+        assert_eq!(m.id, to_decoded(&e, 1700, "renamed").unwrap().id);
+        assert_ne!(m.id, to_decoded(&e, 1701, "airwaves-abc").unwrap().id);
+        let mut other = e.clone();
+        other["detail"]["source"] = json!({"sdr":{"id":"radio-a"}});
+        let a = to_decoded(&other, 1700, "airwaves-abc").unwrap();
+        other["detail"]["source"]["sdr"]["id"] = "radio-b".into();
+        assert_ne!(a.id, to_decoded(&other, 1700, "airwaves-abc").unwrap().id);
+        let forwarded: DecodedMessage = serde_json::from_slice(&serde_json::to_vec(&a).unwrap()).unwrap();
+        assert_eq!(forwarded.id, a.id);
         assert_eq!(m.decoder, "xng");
         assert_eq!(m.message_type, "acars");
         assert_eq!(m.frequency.as_deref(), Some("131.550 MHz"));

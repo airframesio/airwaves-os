@@ -19,6 +19,7 @@ mod autorx;
 mod backup;
 mod device_analytics;
 mod domain;
+mod event_id;
 mod error;
 mod forwarding;
 mod handlers;
@@ -279,7 +280,14 @@ fn spawn_apps_network_join(docker: Arc<adapters::DockerAdapter>) {
     });
 }
 
-// Spawn background event broadcasters
+    event_id::initialize();
+    // Models the user picked for radios USB can't tell apart.
+    if let Ok(config) = ports::ConfigPort::read_config(state.config.as_ref()).await {
+        sdr_models::load_choices(&config);
+        radio_settings::load_offsets(&config);
+    }
+
+    // Spawn background event broadcasters
     spawn_stats_broadcaster(state.system.clone(), state.events_tx.clone());
     spawn_docker_event_watcher(state.docker.clone(), state.events_tx.clone());
     spawn_update_checker(state.updater.clone(), state.events_tx.clone());
@@ -301,12 +309,6 @@ fn spawn_apps_network_join(docker: Arc<adapters::DockerAdapter>) {
     // Several SDRs need more usbfs buffer memory than the kernel default.
     sdr::raise_usbfs_limit();
     spawn_apps_network_join(state.docker.clone());
-
-    // Models the user picked for radios USB can't tell apart.
-    if let Ok(config) = ports::ConfigPort::read_config(state.config.as_ref()).await {
-        sdr_models::load_choices(&config);
-        radio_settings::load_offsets(&config);
-    }
 
     // Spawn message forwarding service
     forwarding::spawn_forwarding_service(
