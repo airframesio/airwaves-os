@@ -17,12 +17,12 @@ pub async fn get_config(
 
 pub async fn update_config(
     State(state): State<AppState>,
-    Json(mut config): Json<AirwavesConfig>,
+    Json(config): Json<AirwavesConfig>,
 ) -> Result<Json<serde_json::Value>, AppError> {
-    let mut current = state.config.edit_config().await?;
-    super::feeds::merge_keys(&mut config.aggregators, &current.aggregators)?;
-    *current = config;
-    current.save().await?;
+    state.config.replace_config(config, |next, current| {
+        let old = current.map(|c| &c.aggregators).unwrap_or(&Value::Null);
+        super::feeds::merge_keys(&mut next.aggregators, old, false)
+    }).await?;
     Ok(Json(serde_json::json!({"status": "updated"})))
 }
 
@@ -140,7 +140,7 @@ pub async fn import_backup(
 
     let mut uploaded = backup.config;
     if let Some(feeds) = uploaded.get_mut("aggregators") {
-        super::feeds::merge_keys(feeds, &current.aggregators)?;
+        super::feeds::merge_keys(feeds, &current.aggregators, true)?;
     }
     restore_redacted(&mut uploaded, &current_value);
 

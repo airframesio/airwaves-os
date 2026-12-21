@@ -53,10 +53,14 @@ fn merge_key(row: &mut Value, old: Option<&Value>) -> Result<(), AppError> {
     Ok(())
 }
 
-pub(super) fn merge_keys(feeds: &mut Value, current: &Value) -> Result<(), AppError> {
+pub(super) fn merge_keys(feeds: &mut Value, current: &Value, backup: bool) -> Result<(), AppError> {
     if let Some(rows) = feeds.as_object_mut() {
         for (id, row) in rows {
-            merge_key(row, current.get(id))?;
+            // Backups are complete snapshots. Only placeholders reference
+            // an existing key. An omitted or null key stays absent.
+            if !backup || row["api_key"] == REDACTED {
+                merge_key(row, current.get(id))?;
+            }
         }
     }
     Ok(())
@@ -127,6 +131,19 @@ mod tests {
     }
 
     #[test]
+    fn keyless_backup_never_inherits_a_key() {
+        let stored = fixture();
+        for mut backup in [json!({"one":{"host":"other"}}), json!({"one":{"api_key":null}})] {
+            merge_keys(&mut backup, &stored, true).unwrap();
+            assert!(backup["one"]["api_key"].is_null());
+        }
+        let mut backup = stored.clone();
+        hide_keys(&mut backup);
+        backup["one"]["port"] = json!(5555);
+        assert!(merge_keys(&mut backup, &stored, true).is_err());
+    }
+
+    #[test]
     fn feed_and_config_reads_hide_keys_without_erasing_them() {
         let stored = fixture();
         let mut view = stored.clone();
@@ -135,7 +152,7 @@ mod tests {
         let record: FeedConfig = serde_json::from_value(view["one"].clone()).unwrap();
         assert_eq!(record.api_key.as_deref(), Some(REDACTED));
         view["one"]["name"] = json!("renamed");
-        merge_keys(&mut view, &stored).unwrap();
+        merge_keys(&mut view, &stored, false).unwrap();
         assert_eq!(view["one"]["api_key"], "marked-private-value");
         assert_eq!(view["one"]["name"], "renamed");
     }
