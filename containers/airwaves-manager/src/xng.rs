@@ -1453,6 +1453,7 @@ pub fn render_station_with(
 /// their own affirmative switch even when the gateway accepts the mode.
 #[derive(Default)]
 struct ExtraSharing {
+    paused: String,
     drones: bool,
     stdc: bool,
 }
@@ -1502,7 +1503,8 @@ fn render_station_full(
             .iter()
             .map(|s| SessionFile {
                 // Explicit exclusions survive gateway capability changes and fallback.
-                feed: feed_airframes && share_mode(&s.mode, drones, extra.stdc),
+                feed: feed_airframes && share_mode(&s.mode, drones, extra.stdc)
+                    && !session_paused(&extra.paused, session_key(s), &s.mode),
                 sdr: &s.sdr,
                 mode: &s.mode,
                 gain: s.gain,
@@ -1617,6 +1619,17 @@ fn opted_in(env: &HashMap<String, String>, key: &str) -> bool {
     env.get(key).is_some_and(|v| {
         matches!(v.trim().to_ascii_lowercase().as_str(), "true" | "1" | "yes" | "on")
     })
+}
+
+pub(crate) const PAUSED: &str = "AIRWAVES_PAUSED_XNG_SESSIONS";
+
+pub(crate) fn session_token(radio: &str, mode: &str) -> String {
+    crate::routes::key(&[&crate::sdr::serial_key(radio), mode])
+}
+
+pub(crate) fn session_paused(mask: &str, radio: &str, mode: &str) -> bool {
+    let token = session_token(radio, mode);
+    mask.split(';').any(|entry| entry.trim() == token)
 }
 
 fn share_mode(mode: &str, drones: bool, stdc: bool) -> bool {
@@ -1910,7 +1923,7 @@ pub async fn prepare(
         &sessions,
         &airband,
         sonde,
-        ExtraSharing { drones, stdc: opted_in(env, STDC_KEY) },
+        ExtraSharing { drones, stdc: opted_in(env, STDC_KEY), paused: env.get(PAUSED).cloned().unwrap_or_default() },
     );
     let dir = apps_dir().join(APP_ID);
     tokio::fs::create_dir_all(&dir)
@@ -2180,13 +2193,13 @@ mod tests {
     fn drone_feeding_goes_in_the_airframes_block() {
         let d = vec![dev("usb-1-2", SdrType::HackRf, Some("2"))];
         let s = sessions(&d, "2=rid-wifi").unwrap();
-        let on = render_station_full("XX", true, None, &s, &Airband::default(), None, ExtraSharing { drones: true, stdc: false });
+        let on = render_station_full("XX", true, None, &s, &Airband::default(), None, ExtraSharing { drones: true, ..Default::default() });
         let v: toml::Value = toml::from_str(&on).unwrap();
         assert_eq!(v["outputs"]["airframes"]["drones"].as_bool(), Some(true));
         // Off, or with feeding off, the key is left out (older xng refuse it).
-        let off = render_station_full("XX", true, None, &s, &Airband::default(), None, ExtraSharing { drones: false, stdc: false });
+        let off = render_station_full("XX", true, None, &s, &Airband::default(), None, ExtraSharing::default());
         assert!(!off.contains("drones"));
-        let no_feed = render_station_full("XX", false, None, &s, &Airband::default(), None, ExtraSharing { drones: true, stdc: false });
+        let no_feed = render_station_full("XX", false, None, &s, &Airband::default(), None, ExtraSharing { drones: true, ..Default::default() });
         assert!(!no_feed.contains("drones"));
         assert!(is_drone_mode("rid-wifi") && is_drone_mode("fpv"));
         assert!(!is_drone_mode("ble") && !is_drone_mode("acars"));
@@ -2327,11 +2340,23 @@ mod tests {
     }
 
     #[test]
+    fn reconfigure_keeps_the_selected_radio_and_mode_local() {
+        let sessions = [("AIRSPY SN:ABC", "acars"), ("AIRSPY SN:ABC", "vdl2"), ("DEF", "acars")]
+            .map(|(radio, mode)| Session { key: radio.into(), mode: mode.into(), ..Default::default() });
+        let extra = ExtraSharing { paused: format!("other;  {} ; ", session_token("abc", "acars")), ..Default::default() };
+        let raw = render_station_full("XX", true, None, &sessions, &Airband::default(), None, extra);
+        let v: toml::Value = toml::from_str(&raw).unwrap();
+        for (idx, expected) in [false, true, true].into_iter().enumerate() {
+            assert_eq!(v["session"][idx]["feed"].as_bool(), Some(expected));
+        }
+    }
+
+    #[test]
     fn session_sharing_is_explicit_even_for_secondary_modes() {
         let sessions: Vec<_> = ["acars", "adsb", "rid-wifi", "airband", "future", "std-c"]
             .iter().map(|m| Session { mode: m.to_string(), ..Default::default() }).collect();
         for (feed, drones, stdc) in [(false, true, true), (true, false, false), (true, true, false), (true, false, true)] {
-            let out = render_station_full("XX", feed, None, &sessions, &Airband::default(), None, ExtraSharing { drones, stdc });
+            let out = render_station_full("XX", feed, None, &sessions, &Airband::default(), None, ExtraSharing { drones, stdc, ..Default::default() });
             let v: toml::Value = toml::from_str(&out).unwrap();
             for (i, allowed) in [feed, false, feed && drones, false, false, feed && stdc].iter().enumerate() {
                 assert_eq!(v["session"][i]["feed"].as_bool(), Some(*allowed));

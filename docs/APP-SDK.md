@@ -417,3 +417,33 @@ Remove clears the destination and local forwarding preference. Removing
 an already paused output has effect `remove_paused_output` and requires no
 restart. As with Ultrafeeder, apply checks Docker settings and attempts
 rollback if verification or saving fails. Use separate delivery evidence.
+
+### XNG Airframes sessions
+
+Use `pause` or `resume` for a recorded XNG Airframes route with a unique
+serial and mode in the managed station file. Preview reports
+`restart_xng_keep_other_sessions`. Explain that the restart briefly
+interrupts **all** XNG receivers. Only the selected session's Airframes
+feed flag changes. Local decoding continues after restart. Other outputs,
+including independent sonde uploads and ATC audio, have separate settings.
+
+Apply requires a running managed XNG container with a numeric release tag
+of 0.43.2 or later and the station directory mounted at `/etc/xng`.
+Changes to the station file, app settings or container invalidate the
+preview. The manager checks the restart and file contents before saving,
+and attempts to restore the previous file and restart on failure.
+These checks do not confirm network delivery.
+
+Paused sessions remain visible with `enabled` false. Retain
+`AIRWAVES_PAUSED_XNG_SESSIONS` in saved app settings for regeneration.
+Earlier managers that ignore it can reactivate forwarding on reconfigure.
+Use XNG settings to remove a decoder or change global sharing. Route
+removal, inferred defaults and ambiguous or serial-less sessions are
+outside these controls.
+
+On startup the manager checks the generated station file against saved
+pauses before recreating XNG. If an interrupted resume left a paused
+session enabled, recovery disables it and requests a reload for a running
+client. It retries during reconciliation. Recovery never enables sharing
+or starts a manually stopped client. If Docker starts XNG before the
+manager recovers, forwarding can occur during that interval.

@@ -21,6 +21,9 @@ pub struct DockerAdapter {
 
 fn runtime_env_for_app(app: &CatalogApp) -> HashMap<String, String> {
     let mut env = app.env.clone();
+    if app.id == crate::xng::APP_ID {
+        env.remove(crate::xng::PAUSED);
+    }
 
     // The sdr-enthusiasts acarsdec image supports native RTL-SDR selection via
     // RTL_SERIAL. With KerberosSDR-style multi-tuner devices, SoapySDR can open
