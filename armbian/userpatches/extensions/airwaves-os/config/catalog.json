@@ -1013,10 +1013,11 @@
         "id": "airframes-acarsdec",
         "name": "Airframes.io ACARS",
         "feed_type": "raw_stream",
-        "protocol": "tcp",
+        "protocol": "udp",
         "host": "feed.airframes.io",
         "port": 5550,
-        "description": "Optional ACARS forwarding destination."
+        "enabled": false,
+        "description": "ACARS flat JSON. Reference only. Saving this record does not start forwarding."
       },
       {
         "id": "custom-acarsdec",
@@ -1118,10 +1119,11 @@
         "id": "airframes-dumpvdl2",
         "name": "Airframes.io VDL2",
         "feed_type": "raw_stream",
-        "protocol": "tcp",
+        "protocol": "udp",
         "host": "feed.airframes.io",
-        "port": 5555,
-        "description": "Optional VDL2 forwarding destination."
+        "port": 5552,
+        "enabled": false,
+        "description": "VDL2 decoded JSON. Reference only. Saving this record does not start forwarding."
       },
       {
         "id": "custom-dumpvdl2",
@@ -1209,7 +1211,8 @@
         "protocol": "tcp",
         "host": "feed.airframes.io",
         "port": 5556,
-        "description": "Optional HFDL forwarding destination."
+        "enabled": false,
+        "description": "HFDL decoded JSON, one object per line. Reference only. Saving this record does not start forwarding."
       },
       {
         "id": "custom-dumphfdl",
@@ -1299,10 +1302,11 @@
         "id": "airframes-acars-router",
         "name": "Airframes.io Datalink",
         "feed_type": "raw_stream",
-        "protocol": "tcp",
+        "protocol": "udp",
         "host": "feed.airframes.io",
         "port": 5550,
-        "description": "Optional datalink forwarding destination."
+        "enabled": false,
+        "description": "ACARS flat JSON only. Reference only. Saving this record does not start forwarding."
       },
       {
         "id": "acarshub-router",
@@ -1388,15 +1392,6 @@
       }
     ],
     "suggested_feeds": [
-      {
-        "id": "marinetraffic-ais-catcher",
-        "name": "MarineTraffic AIS",
-        "feed_type": "raw_stream",
-        "protocol": "udp",
-        "host": "5.9.207.224",
-        "port": 5321,
-        "description": "Optional AIS feed destination."
-      },
       {
         "id": "custom-ais-catcher",
         "name": "Custom AIS Output",
@@ -2844,15 +2839,6 @@
       }
     ],
     "suggested_feeds": [
-      {
-        "id": "marinetraffic-shipfeeder",
-        "name": "MarineTraffic AIS",
-        "feed_type": "dedicated_app",
-        "protocol": "udp",
-        "host": "5.9.207.224",
-        "port": 5321,
-        "description": "Track the MarineTraffic AIS feed configured through Ship Feeder."
-      },
       {
         "id": "custom-shipfeeder",
         "name": "Custom AIS Feed",
