@@ -33,9 +33,10 @@ fn normalize(s: &str) -> String {
         .unwrap_or(s)
 }
 
-fn local(host: &str) -> Option<&str> {
+fn local<'a>(host: &'a str, installed: &[String]) -> Option<&'a str> {
     host.strip_prefix("airwaves-").filter(|id| {
-        !id.is_empty()
+        installed.iter().any(|app| app == *id)
+            && !id.is_empty()
             && id
                 .bytes()
                 .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
@@ -142,9 +143,10 @@ fn inventory(config: &AirwavesConfig) -> Vec<Route> {
     let node = key(&[&config.device.id]);
     let mut rows = Vec::new();
     let mut sources = HashMap::new();
-    for app in crate::handlers::apps::recorded_app_ids(config) {
-        if let Some(radio) = physical(&recorded_app_env(config, &app)) {
-            sources.insert(app, radio);
+    let installed = crate::handlers::apps::recorded_app_ids(config);
+    for app in &installed {
+        if let Some(radio) = physical(&recorded_app_env(config, app)) {
+            sources.insert(app.clone(), radio);
         }
     }
     let xng = recorded_app_env(config, "xng");
@@ -181,7 +183,7 @@ fn inventory(config: &AirwavesConfig) -> Vec<Route> {
         }
         let mut row = Route::new(&node, "saved", id, &radio, class, dest);
         row.saved_id = Some(id.clone());
-        row.source_app = feed.app_id;
+        row.source_app = feed.app_id.map(|_| app.clone());
         row.enabled = feed.enabled;
         if ambiguous
             || app.is_empty()
@@ -194,7 +196,7 @@ fn inventory(config: &AirwavesConfig) -> Vec<Route> {
         if feed.api_key.is_some_and(|s| !s.is_empty()) {
             row.secret_ref = Some(format!("feed:{}:api_key", row.id));
         }
-        row.edge = local(&host).map(|target| (app, target.to_owned()));
+        row.edge = local(&host, &installed).map(|target| (app, target.to_owned()));
         rows.push(row);
     }
     for id in ["plane-watch", "airplanes-live"] {
@@ -203,7 +205,7 @@ fn inventory(config: &AirwavesConfig) -> Vec<Route> {
         if host.is_empty() {
             continue;
         }
-        let upstream = local(&host);
+        let upstream = local(&host, &installed);
         let radio = upstream
             .map(&source)
             .unwrap_or_else(|| key(&[&host, value(&env, "BEASTPORT")]));
@@ -233,7 +235,7 @@ fn inventory(config: &AirwavesConfig) -> Vec<Route> {
                 dest,
             );
             row.source_app = Some("acarsdec".into());
-            row.edge = local(&host).map(|to| ("acarsdec".into(), to.into()));
+            row.edge = local(&host, &installed).map(|to| ("acarsdec".into(), to.into()));
             rows.push(row);
         }
     }
@@ -252,7 +254,7 @@ fn inventory(config: &AirwavesConfig) -> Vec<Route> {
                 continue;
             };
             let host = normalize(host);
-            let upstream = local(&host);
+            let upstream = local(&host, &installed);
             let radio = upstream
                 .map(&source)
                 .unwrap_or_else(|| key(&[&host, &port.to_string()]));
@@ -289,7 +291,7 @@ fn inventory(config: &AirwavesConfig) -> Vec<Route> {
         let slot = key(&["ultrafeeder", &dest, &occurrence.to_string()]);
         let mut row = Route::new(&node, "native", &slot, &source("ultrafeeder"), "adsb", dest);
         row.source_app = Some("ultrafeeder".into());
-        row.edge = local(&host).map(|to| ("ultrafeeder".into(), to.into()));
+        row.edge = local(&host, &installed).map(|to| ("ultrafeeder".into(), to.into()));
         rows.push(row);
     }
     if !relayed.is_empty() {
@@ -425,6 +427,18 @@ mod tests {
     }
 
     #[test]
+    fn external_beast_receivers_with_airwaves_prefix_remain_distinct_by_port() {
+        let mut c = station();
+        c.apps = json!([
+            {"id":"ultrafeeder","env":{"ULTRAFEEDER_CONFIG":"adsb,airwaves-pi,30005,beast_in;adsb,feed.airplanes.live,30004,beast_out"}},
+            {"id":"airplanes-live","env":{"BEASTHOST":"airwaves-pi","BEASTPORT":"30006"}}
+        ]);
+        assert!(validate(None, &c).is_ok());
+        c.apps[1]["env"]["BEASTPORT"] = "30005".into();
+        assert!(validate(None, &c).is_err());
+    }
+
+    #[test]
     fn relayed_receivers_match_direct_feeders_even_in_a_mixed_stream() {
         let mut c = station();
         c.apps = json!([
@@ -435,6 +449,10 @@ mod tests {
         assert!(validate(None, &c).is_err());
         c.apps[1]["env"]["READSB_RTLSDR_DEVICE"] = "B".into();
         assert!(validate(None, &c).is_err());
+        c.apps[1]["env"]["ULTRAFEEDER_CONFIG"] = "adsb,airwaves-readsb,30005,beast_in".into();
+        c.aggregators = json!({"a":feed("a"," UltraFeeder ","feed.airplanes.live")});
+        assert!(validate(None, &c).is_err());
+        c.aggregators = json!({});
         c.apps[1]["env"]["ULTRAFEEDER_CONFIG"] = "adsb,feed.airplanes.live,30004,beast_out".into();
         assert!(validate(None, &c).is_ok());
         c.apps[1]["env"]["ULTRAFEEDER_CONFIG"] =
@@ -500,6 +518,7 @@ mod tests {
     #[test]
     fn cycles_are_directed_and_disabled_edges_break_them() {
         let mut c = station();
+        c.apps = json!([{"id":"one"},{"id":"two"},{"id":"three"}]);
         c.aggregators =
             json!({"a":feed("a","one","airwaves-two"),"b":feed("b","two","airwaves-three")});
         assert!(validate(None, &c).is_ok());
@@ -510,6 +529,22 @@ mod tests {
         assert!(validate(None, &c).is_ok());
         c.aggregators["c"] = feed("c", "three", "airwaves-three");
         assert!(validate(None, &c).is_err());
+    }
+
+    #[test]
+    fn staged_release_cannot_grandfather_a_new_duplicate() {
+        let mut before = station();
+        before.apps = json!([
+            {"id":"readsb","env":{"READSB_RTLSDR_DEVICE":"A","SECOND_RTLSDR_DEVICE":"B"}},
+            {"id":"ultrafeeder","env":{"READSB_RTLSDR_DEVICE":"A"}},
+            {"id":"airplanes-live","env":{"BEASTHOST":"airwaves-readsb"}}
+        ]);
+        before.aggregators = json!({"a":feed("a","ultrafeeder","feed.airplanes.live")});
+        assert!(validate(None, &before).is_ok());
+        let mut staged = before.clone();
+        staged.apps[0]["env"]["SECOND_RTLSDR_DEVICE"] = "".into();
+        assert!(validate(Some(&before), &staged).is_err());
+        assert_eq!(before.apps[0]["env"]["SECOND_RTLSDR_DEVICE"], "B");
     }
 
     #[test]

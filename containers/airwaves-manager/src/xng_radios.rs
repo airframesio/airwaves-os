@@ -357,7 +357,12 @@ pub async fn list(state: &AppState) -> Result<RadiosResponse, AppError> {
     let image = crate::handlers::apps::recorded_app_image(&config, crate::xng::APP_ID)
         .filter(|(_, pinned)| *pinned)
         .map(|(image, _)| image)
-        .or_else(|| catalog.iter().find(|app| app.id == crate::xng::APP_ID).map(|app| app.image.clone()));
+        .or_else(|| {
+            catalog
+                .iter()
+                .find(|app| app.id == crate::xng::APP_ID)
+                .map(|app| app.image.clone())
+        });
     let missing_hf = image.as_deref().is_some_and(crate::xng::missing_hf_driver);
     let mut rtl_index = 0;
     let radios = devices
@@ -370,8 +375,7 @@ pub async fn list(state: &AppState) -> Result<RadiosResponse, AppError> {
                 usage.state = "unsupported";
                 usage.reason = Some("missing_airspyhf_driver");
             }
-            let suggested =
-                (!modes.is_empty()).then(|| crate::xng::default_mode_for(d, rtl_index));
+            let suggested = (!modes.is_empty()).then(|| crate::xng::default_mode_for(d, rtl_index));
             if matches!(d.device_type, SdrType::RtlSdr) {
                 rtl_index += 1;
             }
@@ -450,9 +454,12 @@ fn release_from_env(
     taken
 }
 
-/// Hand the radios in `device_ids` to xng. Each must be `reclaimable`.
-/// Returns the apps that gave up a radio.
-pub async fn reclaim(state: &AppState, device_ids: &[String]) -> Result<Vec<String>, AppError> {
+/// Stage releases on a private config until all route checks pass.
+pub async fn plan_reclaim(
+    state: &AppState,
+    device_ids: &[String],
+    config: &mut AirwavesConfig,
+) -> Result<Vec<String>, AppError> {
     if device_ids.is_empty() {
         return Ok(Vec::new());
     }
@@ -478,23 +485,9 @@ pub async fn reclaim(state: &AppState, device_ids: &[String]) -> Result<Vec<Stri
         }
     }
 
-    let config = state.config.read_config().await?;
-    let devices = devices(state, &config).await?;
+    let devices = devices(state, config).await?;
     let mut released = Vec::new();
     for (app_id, ids) in &by_app {
-        let cname = format!("airwaves-{app_id}");
-        let running = state
-            .docker
-            .list_containers()
-            .await
-            .unwrap_or_default()
-            .iter()
-            .any(|c| c.name == cname && c.state == "running");
-        if running {
-            state.docker.stop_container(&cname).await?;
-            tracing::info!("xng: stopped {app_id} to take its radio");
-        }
-        let mut config = state.config.edit_config().await?;
         if let serde_json::Value::Array(apps) = &mut config.apps {
             if let Some(rec) = apps
                 .iter_mut()
@@ -512,7 +505,9 @@ pub async fn reclaim(state: &AppState, device_ids: &[String]) -> Result<Vec<Stri
                     .unwrap_or_default();
                 for id in ids {
                     let Some(device) = devices.iter().find(|d| &d.id == id) else {
-                        continue;
+                        return Err(AppError::BadRequest(format!(
+                            "Radio {id} is no longer connected."
+                        )));
                     };
                     let fields = release_from_env(&mut env, device);
                     notes.push(serde_json::json!({
@@ -525,12 +520,47 @@ pub async fn reclaim(state: &AppState, device_ids: &[String]) -> Result<Vec<Stri
                 }
                 rec["env"] = serde_json::to_value(&env).unwrap_or_default();
                 rec["sdr_released"] = serde_json::Value::Array(notes);
+                released.push(app_id.clone());
             }
         }
-        config.save().await?;
-        released.push(app_id.clone());
+    }
+    if released.len() != by_app.len() {
+        return Err(AppError::BadRequest(
+            "Radio assignments changed. Review the radios and try again.".into(),
+        ));
     }
     Ok(released)
+}
+
+pub async fn commit_reclaim(
+    state: &AppState,
+    before: &AirwavesConfig,
+    planned: &AirwavesConfig,
+    released: &[String],
+) -> Result<(), AppError> {
+    if released.is_empty() {
+        return Ok(());
+    }
+    let mut config = state.config.edit_config().await?;
+    if config.apps != before.apps || config.aggregators != before.aggregators {
+        return Err(AppError::BadRequest(
+            "Station settings changed. Review the radios and try again.".into(),
+        ));
+    }
+    let containers = state.docker.list_containers().await?;
+    for app_id in released {
+        let cname = format!("airwaves-{app_id}");
+        let running = containers
+            .iter()
+            .any(|c| c.name == cname && c.state == "running");
+        if running {
+            state.docker.stop_container(&cname).await?;
+            tracing::info!("xng: stopped {app_id} to take its radio");
+        }
+    }
+    config.apps = planned.apps.clone();
+    config.save().await?;
+    Ok(())
 }
 
 /// Why an app may not start: it gave its radio to xng and has no other.

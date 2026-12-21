@@ -254,12 +254,13 @@ pub async fn install_app(
     apply_app_overrides(&mut app, overrides, req.image_tag);
     if app.id == crate::xng::APP_ID {
         crate::xng::clear_session_records(&mut app.env);
-        crate::xng_radios::reclaim(&state, &req.reclaim).await?;
     } else if !req.reclaim.is_empty() {
         return Err(AppError::BadRequest("Only xng can take radios from other apps.".into()));
     }
 
-    let config = state.config.read_config().await?;
+    let mut config = state.config.read_config().await?;
+    let before = config.clone();
+    let released = crate::xng_radios::plan_reclaim(&state, &req.reclaim, &mut config).await?;
     let recorded_ids = recorded_app_ids(&config);
     let acarshub_installed = recorded_ids.iter().any(|id| id == "acarshub");
     configure_acarsdec_output_policy(&mut app, acarshub_installed)?;
@@ -293,7 +294,11 @@ pub async fn install_app(
     check_field_formats(&app)?;
     let source_facts = crate::app_sources::facts(&state, &config).await;
     let reapply_sources = crate::app_sources::check(&mut app, &catalog, &source_facts)?;
+    if !released.is_empty() {
+        crate::routes::validate(Some(&before), &config)?;
+    }
     crate::routes::check_apps(&config, &app, &bundled_apps)?;
+    crate::xng_radios::commit_reclaim(&state, &before, &config, &released).await?;
     if app.id == crate::xng::APP_ID {
         crate::xng::prepare(&mut app, &config, &devices).await?;
     }
@@ -352,13 +357,10 @@ pub async fn update_app_config(
         .strip_prefix("airwaves-")
         .map(str::to_string)
         .unwrap_or(id);
-    if !req.reclaim.is_empty() {
-        if requested_id != crate::xng::APP_ID {
-            return Err(AppError::BadRequest("Only xng can take radios from other apps.".into()));
-        }
-        crate::xng_radios::reclaim(&state, &req.reclaim).await?;
+    if !req.reclaim.is_empty() && requested_id != crate::xng::APP_ID {
+        return Err(AppError::BadRequest("Only xng can take radios from other apps.".into()));
     }
-    Ok(Json(reapply_app(&state, &requested_id, req.env, req.image_tag).await?))
+    Ok(Json(reapply_with_reclaim(&state, &requested_id, req.env, req.image_tag, &req.reclaim).await?))
 }
 
 /// Recreate an installed app from the current catalog entry plus its recorded
@@ -370,6 +372,16 @@ pub async fn reapply_app(
     requested_id: &str,
     env: std::collections::HashMap<String, String>,
     image_tag: Option<String>,
+) -> Result<crate::domain::ContainerInfo, AppError> {
+    reapply_with_reclaim(state, requested_id, env, image_tag, &[]).await
+}
+
+async fn reapply_with_reclaim(
+    state: &AppState,
+    requested_id: &str,
+    env: std::collections::HashMap<String, String>,
+    image_tag: Option<String>,
+    reclaim: &[String],
 ) -> Result<crate::domain::ContainerInfo, AppError> {
     require_supported_app(requested_id)?;
     let route_edit = crate::routes::EDIT.lock().await;
@@ -391,6 +403,8 @@ pub async fn reapply_app(
             config = crate::handlers::hardware::save_radio_offsets(state, &typed).await?;
         }
     }
+    let before = config.clone();
+    let released = crate::xng_radios::plan_reclaim(state, reclaim, &mut config).await?;
     let mut app = app.clone();
     crate::xng::local_defaults(&mut app);
     for (k, v) in recorded_app_env(&config, requested_id) {
@@ -452,9 +466,13 @@ pub async fn reapply_app(
         }
         Err(e) => return Err(e),
     };
-    if changed {
+    if !released.is_empty() {
+        crate::routes::validate(Some(&before), &config)?;
+    }
+    if changed || !released.is_empty() {
         crate::routes::check_apps(&config, &app, &bundled_apps)?;
     }
+    crate::xng_radios::commit_reclaim(state, &before, &config, &released).await?;
     if app.id == crate::xng::APP_ID {
         crate::xng::prepare(&mut app, &config, &devices).await?;
     }

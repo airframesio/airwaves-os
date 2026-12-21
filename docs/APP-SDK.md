@@ -326,7 +326,7 @@ unknown or absent. Legacy settings do not establish consent to new destinations.
 A reference identifies a configuration slot without returning credentials.
 The inventory omits inferred XNG defaults and arbitrary decoder command lines.
 
-New duplicate streams and directed loops between local app names are rejected
+New duplicate streams and directed loops between recorded local apps are rejected
 on feed writes, full configuration updates, JSON imports and explicit app
 changes. Repairs can disable or remove a route. Existing conflicts are marked
 in `issues` without rewriting the station. The manager compares known network
