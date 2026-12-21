@@ -3,6 +3,18 @@
   "_comment": "Plain-language notes for each Airwaves OS release, shown on the control panel's Updates page. Add an entry before pinning a release (scripts/pin-manifest.py checks). Areas: manager (System manager), control (Control panel), catalog (App catalog: app versions), system (host OS files and scripts).",
   "releases": [
     {
+      "version": "1.0.77",
+      "released": "2026-12-20",
+      "title": "Iridium station activity",
+      "summary": "Airframes can now count Iridium channel activity between ACARS messages.",
+      "changes": [
+        {
+          "area": "catalog",
+          "text": "XNG 0.43.0 reports satellite, beam and timing data through the Airframes gateway. The direct TCP feed still carries ACARS only."
+        }
+      ]
+    },
+    {
       "version": "1.0.76",
       "released": "2026-12-19",
       "title": "More radiosonde data",
