@@ -1,4 +1,4 @@
-mod beast;
+mod output;
 use bollard::container::LogOutput;
 use bollard::models::{ContainerCreateBody, NetworkConnectRequest, NetworkCreateRequest};
 use bollard::query_parameters::{
@@ -46,7 +46,10 @@ fn runtime_env_for_app(app: &CatalogApp) -> HashMap<String, String> {
         }
     }
 
-    if app.id=="ultrafeeder" {
+    if app.id == crate::routes::acars::APP {
+        crate::routes::acars::filter_runtime(&mut env);
+    }
+    if app.id == "ultrafeeder" {
         crate::routes::beast::filter_runtime(&mut env);
     }
 
