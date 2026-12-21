@@ -8,15 +8,18 @@ branch is that missing piece.
 Whichever agent is about to stop writes it. Whichever agent starts next
 reads it before editing code.
 
-## When Claude usage runs out
+## Before Claude usage runs out
 
-In Claude Code, from the repo:
+Run this in Claude Code while you still have usage available. If you have
+already reached the limit, use the branch and commit steps below manually.
+Fill in the template from your notes, mark unknown details explicitly and
+commit only the handoff file after committing the task edits separately.
 
 ```text
-/fork
+/aw-handoff
 ```
 
-`/fork` commits task work still in the tree, writes
+`/aw-handoff` commits task work still in the tree, writes
 `.agent-handoff/CURRENT.md`, commits that file, and prints a short note
 to paste into Grok Build.
 
@@ -35,8 +38,10 @@ In Claude Code, check out that branch and say: "read
 
 `feature/`, `fix/`, `chore/`, or `docs/`. Never `claude/`.
 
-Stay on the branch the work is already on. Do not open a second branch
-just to switch agents.
+Keep an allowed branch. Otherwise create `feature/<short-topic>` at HEAD
+before committing. Commit only this task’s changes, leaving unrelated
+staged and unstaged work alone. For another checkout, transfer the branch
+through the usual authorized Git workflow before switching.
 
 ## What CURRENT.md must contain
 

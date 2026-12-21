@@ -6,10 +6,9 @@ Hand this branch to the other coding agent. Claude Code and Grok Build do
 not share a chat. The handoff file is how the work survives the switch.
 Follow `docs/AGENT-HANDOFF.md`. Do the steps below before any other work.
 
-1. Inspect `git status`, `git diff`, and `git log -5`. Stay on the current
-   branch. If the branch is `main`, `master`, or starts with `claude/`,
-   create `feature/<short-topic>` from it first. Never use a `claude/`
-   branch name.
+1. Inspect `git status`, `git diff`, and `git log -5`. Stay on a branch
+   starting with `feature/`, `fix/`, `chore/` or `docs/`. Otherwise create
+   `feature/<short-topic>` at HEAD before committing.
 
 2. If uncommitted changes belong to this task, commit them with a normal
    message. Add a `Claude-Session:` trailer when you know the session URL.

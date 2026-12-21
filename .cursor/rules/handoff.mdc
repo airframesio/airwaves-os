@@ -11,10 +11,12 @@ Decisions and Do not.
 
 When the user says to hand back, fork, or switch to Claude:
 
+- Keep a branch starting with `feature/`, `fix/`, `chore/` or `docs/`.
+  Otherwise create `feature/<short-topic>` at HEAD.
+- Inspect the working tree and commit only task edits before writing
+  the handoff. Leave unrelated staged and unstaged work alone.
 - Rewrite `.agent-handoff/CURRENT.md` in the format from
   `docs/AGENT-HANDOFF.md`, with `Written by: grok`.
-- Stay on the current branch. Branch names start with `feature/`, `fix/`,
-  `chore/`, or `docs/`, never `claude/`.
 - Commit the file with the message
   `docs: hand off in-progress work for the other agent`.
 - Tell the user the repo and branch so they can resume in Claude Code
