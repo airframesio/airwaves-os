@@ -102,14 +102,29 @@ async fn read(
     Err(invalid())
 }
 
+fn expected(config: &AirwavesConfig, app: &str, resume: bool) -> Result<Env, AppError> {
+    let mut client = CatalogApp {
+        id: app.to_owned(),
+        name: app.to_owned(),
+        category: "feeder".into(),
+        env: recorded_app_env(config, app),
+        ..Default::default()
+    };
+    if resume {
+        crate::location::check_mlat_install(&client, config)?;
+    }
+    crate::location::fill_position(&mut client, config);
+    Ok(client.env)
+}
+
 pub(super) async fn prepare(
     docker: &impl Runtime,
     config: &AirwavesConfig,
     p: &mut Plan,
 ) -> Result<Sender, AppError> {
     let app = &p.current.route.destination;
-    let env = recorded_app_env(config, app);
     let resume = p.action == Action::Resume;
+    let env = expected(config, app, resume)?;
     if resume && !p.current.route.issues.is_empty() {
         return Err(invalid());
     }
@@ -132,6 +147,7 @@ pub(super) async fn prepare(
         p.effect,
         &serde_json::to_string(&p.current.route)?,
         &serde_json::to_string(&config.apps)?,
+        &serde_json::to_string(&config.station)?,
     ]));
     Ok(sender)
 }
@@ -162,7 +178,7 @@ pub(super) async fn execute(
     };
     let _ = timeout(Duration::from_secs(14), command).await;
     let app = &p.current.route.destination;
-    let env = recorded_app_env(config, app);
+    let env = expected(config, app, resume)?;
     if read(docker, app, &env, resume)
         .await
         .is_ok_and(|now| now.id == prior.id && now.running == resume)
@@ -224,6 +240,35 @@ mod tests {
         c.apps = json!([{"id":"readsb"},{"id":"plane-watch","env":{"BEASTHOST":"airwaves-readsb","API_KEY":"secret"}}]);
         let id = inventory(&c)[0].id.clone();
         (c, id)
+    }
+
+    #[tokio::test]
+    async fn inherited_position_matches_installation_and_respects_privacy() {
+        let (mut c, _) = fixture();
+        c.station.latitude = 47.4502;
+        c.station.longitude = -122.3088;
+        c.station.altitude_m = 130;
+        let mut info = Fake::default()
+            .inspect("airwaves-plane-watch")
+            .await
+            .unwrap();
+        info.config.as_mut().unwrap().env.as_mut().unwrap().extend([
+            "LAT=47.450200".into(),
+            "LONG=-122.308800".into(),
+            "ALT=130m".into(),
+        ]);
+        for k in ["LAT", "LONG", "ALT"] {
+            c.apps[1]["env"][k] = "".into();
+        }
+        let env = expected(&c, "plane-watch", true).unwrap();
+        assert!(identify(info.clone(), "plane-watch", &env, true).is_ok());
+        c.station.sharing.feeders = crate::domain::ShareLevel::Approximate;
+        let approx = expected(&c, "plane-watch", true).unwrap();
+        assert_eq!(approx["ALT"], "");
+        assert!(identify(info, "plane-watch", &approx, true).is_err());
+        c.apps[1]["env"]["ENABLE_MLAT"] = "true".into();
+        assert!(expected(&c, "plane-watch", true).is_err());
+        assert!(expected(&c, "plane-watch", false).is_ok());
     }
 
     #[tokio::test]
