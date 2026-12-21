@@ -89,8 +89,12 @@ impl ConfigEdit<'_> {
     /// Verify the complete candidate before the atomic commit. A single-file
     /// bind mount must fail closed here, without truncating the original.
     pub async fn save_verified_feeds(mut self, feeds: serde_json::Value) -> Result<(), AppError> {
-        use tokio::io::AsyncWriteExt;
         self.config.aggregators = feeds;
+        self.save_verified().await
+    }
+
+    pub async fn save_verified(self) -> Result<(), AppError> {
+        use tokio::io::AsyncWriteExt;
         let bytes = serde_json::to_vec_pretty(&self.config)?;
         let path = &self.adapter.path;
         let tmp = path.with_file_name(format!(".feeds-{}.tmp", uuid::Uuid::new_v4()));

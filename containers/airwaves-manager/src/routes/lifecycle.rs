@@ -1,4 +1,4 @@
-//! Inspect sender ownership separately from delivery. Never stop a shared decoder.
+//! Inspect sender ownership separately from delivery.
 mod sender;
 use super::*;
 use crate::ports::DockerPort;
@@ -115,6 +115,28 @@ fn plan(
         effect: "requires_app_settings",
         revision: None,
     };
+    if beast::owns(&plan.current.route) {
+        if action != Action::Remove && plan.current.route.enabled == (action == Action::Resume) {
+            plan.effect = "unchanged";
+            return Ok((plan, None));
+        }
+        let next = beast::edit(config, &plan.current.route, action)?;
+        plan.effect = if beast::render(config) == beast::render(&next) {
+            "remove_paused_output"
+        } else {
+            "restart_ultrafeeder_keep_mlat_settings"
+        };
+        static SALT: LazyLock<String> = LazyLock::new(|| uuid::Uuid::new_v4().to_string());
+        plan.revision = Some(key(&[
+            &SALT,
+            id,
+            plan.effect,
+            &serde_json::to_string(&action)?,
+            &serde_json::to_string(&config.apps)?,
+            &serde_json::to_string(&plan.current.route)?,
+        ]));
+        return Ok((plan, Some(next)));
+    }
     let Some(slot) = &plan.current.route.saved_id else {
         return Ok((plan, None));
     };
@@ -157,6 +179,20 @@ fn plan(
     Ok((plan, Some(next)))
 }
 
+async fn bind_client(
+    docker: &crate::adapters::DockerAdapter,
+    config: &AirwavesConfig,
+    p: &mut Plan,
+) -> Result<Option<String>, AppError> {
+    if p.effect != "restart_ultrafeeder_keep_mlat_settings" {
+        return Ok(None);
+    }
+    let client = docker.beast_snapshot(&beast::render(config)).await?;
+    p.current.container_state = Some("running".into());
+    p.revision = p.revision.as_ref().map(|rev| key(&[rev, &client]));
+    Ok(Some(client))
+}
+
 pub async fn preview(
     State(state): State<AppState>,
     Path(id): Path<String>,
@@ -167,6 +203,7 @@ pub async fn preview(
     if sender::supported(&result) {
         sender::prepare(state.docker.as_ref(), &config, &mut result).await?;
     }
+    bind_client(&state.docker, &config, &mut result).await?;
     Ok(Json(result))
 }
 
@@ -177,7 +214,7 @@ async fn commit(
     req: Apply,
 ) -> Result<Json<Option<Route>>, AppError> {
     let _edit = EDIT.lock().await;
-    let config = adapter.edit_config().await?;
+    let mut config = adapter.edit_config().await?;
     let (mut plan, next) = plan(&config, id, req.action)?;
     if let Some(docker) = docker.filter(|_| sender::supported(&plan)) {
         let snapshot = config.clone();
@@ -185,13 +222,19 @@ async fn commit(
         sender::execute(docker, &snapshot, &mut plan, &req.revision).await?;
         return Ok(Json(Some(plan.current.route)));
     }
-    if !plan.current.route.saved_only {
+    let output = beast::owns(&plan.current.route);
+    if !plan.current.route.saved_only && !output {
         return Err(AppError::BadRequest(
             "Use the owning app to change this route.".into(),
         ));
     }
     let Some(next) = next else {
         return Ok(Json(Some(plan.current.route)));
+    };
+    let client = if let Some(d) = docker {
+        bind_client(d, &config, &mut plan).await?
+    } else {
+        None
     };
     if plan.revision.as_deref() != Some(req.revision.as_str()) {
         return Err(AppError::BadRequest(
@@ -203,7 +246,23 @@ async fn commit(
     } else {
         Some(detail(&next, id)?.route)
     };
-    config.save_verified_feeds(next.aggregators).await?;
+    if output {
+        let current = beast::render(&config);
+        let target = beast::render(&next);
+        config.apps = next.apps;
+        if current == target {
+            config.save_verified().await?;
+        } else if let (Some(d), Some(old)) = (docker, client) {
+            d.change_beast(&old, &current, &target, config.save_verified())
+                .await?;
+        } else {
+            return Err(AppError::BadRequest(
+                "Check Ultrafeeder before applying.".into(),
+            ));
+        }
+    } else {
+        config.save_verified_feeds(next.aggregators).await?;
+    }
     Ok(Json(result))
 }
 
@@ -233,7 +292,7 @@ mod tests {
         ]);
         for row in inventory(&c) {
             let (p, next) = plan(&c, &row.id, Action::Pause).unwrap();
-            assert!(next.is_none() && p.revision.is_none());
+            assert_eq!(next.is_some() && p.revision.is_some(), beast::owns(&row));
             let dedicated = row.adapter == "dedicated";
             assert_eq!(
                 p.current.owner_app.as_deref(),

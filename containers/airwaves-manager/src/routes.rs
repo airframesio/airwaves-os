@@ -1,5 +1,6 @@
 //! AW-102. A read-only projection of station settings, never a second sender.
 //! Identity follows the owning record. Equivalence follows the actual stream.
+pub mod beast;
 pub mod lifecycle;
 use crate::domain::{AirwavesConfig, CatalogApp, FeedConfig};
 use crate::handlers::apps::recorded_app_env;
@@ -276,21 +277,15 @@ fn inventory(config: &AirwavesConfig) -> Vec<Route> {
             rows.push(row);
             continue;
         }
-        if !matches!(
-            *format,
-            "beast_out" | "beast_reduce_out" | "beast_reduce_plus_out"
-        ) {
-            continue;
-        }
-        let Ok(port) = port.parse::<u16>() else {
+        let Some((host, dest)) = beast::output(record) else {
             continue;
         };
-        let host = normalize(host);
-        let (dest, _) = endpoint(&host, port, "tcp");
         let occurrence = occurrences.entry(dest.clone()).or_insert(0usize);
         *occurrence += 1;
+        let enabled = !beast::paused(&ultra, &dest);
         let slot = key(&["ultrafeeder", &dest, &occurrence.to_string()]);
         let mut row = Route::new(&node, "native", &slot, &source("ultrafeeder"), "adsb", dest);
+        row.enabled = enabled;
         row.source_app = Some("ultrafeeder".into());
         row.edge = local(&host, &installed).map(|to| ("ultrafeeder".into(), to.into()));
         rows.push(row);
