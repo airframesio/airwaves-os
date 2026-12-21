@@ -47,6 +47,7 @@ pub(super) fn edit(
     }
     let mut mask = value(&env, xng::PAUSED)
         .split(';')
+        .map(str::trim)
         .filter(|s| !s.is_empty())
         .map(String::from)
         .collect::<BTreeSet<_>>();
@@ -113,6 +114,10 @@ fn patch(raw: &str, row: &Route) -> Result<String, AppError> {
     if !found {
         return Err(stale());
     }
+    encode(raw, &doc)
+}
+
+fn encode(raw: &str, doc: &toml::Table) -> Result<String, AppError> {
     let header = raw
         .lines()
         .take_while(|s| s.starts_with('#'))
@@ -120,8 +125,75 @@ fn patch(raw: &str, row: &Route) -> Result<String, AppError> {
         .join("\n");
     Ok(format!(
         "{header}\n{}",
-        toml::to_string(&doc).map_err(|_| stale())?
+        toml::to_string(doc).map_err(|_| stale())?
     ))
+}
+
+// Recovery only turns sharing off. Never infer permission to start feeding.
+fn enforce_pauses(raw: &str, mask: &str) -> Result<Option<String>, AppError> {
+    if !raw.starts_with("# Written by airwaves-manager from the xng app settings;") {
+        return Err(stale());
+    }
+    let mut doc: toml::Table = toml::from_str(raw).map_err(|_| stale())?;
+    let mut changed = false;
+    for session in doc
+        .get_mut("session")
+        .and_then(|v| v.as_array_mut())
+        .ok_or_else(stale)?
+    {
+        let Some(serial) = session
+            .get("sdr")
+            .and_then(|v| v.as_str())
+            .and_then(crate::sdr::serial_from_sdr_value)
+        else {
+            continue;
+        };
+        let mode = session
+            .get("mode")
+            .and_then(|v| v.as_str())
+            .ok_or_else(stale)?;
+        if xng::session_paused(mask, &serial, mode)
+            && session.get("feed").and_then(|v| v.as_bool()) != Some(false)
+        {
+            session["feed"] = false.into();
+            changed = true;
+        }
+    }
+    changed.then(|| encode(raw, &doc)).transpose()
+}
+
+pub(crate) async fn recover(state: &AppState) -> Result<(), AppError> {
+    let _guard = EDIT.lock().await;
+    let config = state.config.read_config().await?;
+    let env = recorded_app_env(&config, xng::APP_ID);
+    let mask = value(&env, xng::PAUSED);
+    if mask.is_empty() {
+        return Ok(());
+    }
+    let path = path();
+    let raw = fs::read_to_string(&path).await?;
+    let pending = path.with_extension("pause-pending");
+    if let Some(next) = enforce_pauses(&raw, mask)? {
+        fs::write(&pending, b"restart").await?;
+        replace(&path, &raw, &next).await?;
+    }
+    if fs::try_exists(&pending).await? {
+        let clients = timeout(Duration::from_secs(4), state.docker.list_containers())
+            .await
+            .map_err(|_| stale())??;
+        if let Some(c) = clients.iter().find(|c| c.name == "airwaves-xng") {
+            if c.state == "running" {
+                let (id, _) = inspect(&state.docker).await?;
+                timeout(Duration::from_secs(20), state.docker.restart_container(&id))
+                    .await
+                    .map_err(|_| stale())??;
+            } else if !matches!(c.state.as_str(), "created" | "exited") {
+                return Err(stale());
+            }
+        }
+        fs::remove_file(pending).await?;
+    }
+    Ok(())
 }
 
 fn path() -> PathBuf {
@@ -309,6 +381,22 @@ mod tests {
         assert!(patch(&raw.replace("TEST", "OTHER"), &preview.current.route).is_err());
         assert!(patch(&raw.replace("serial=A", "serial=C"), &preview.current.route).is_err());
         assert!(plan(&c, &id, Action::Remove).unwrap().0.revision.is_none());
+    }
+
+    #[test]
+    fn interrupted_resume_is_repaired_without_reactivating_other_sessions() {
+        let (c, id, raw) = fixture();
+        let paused = plan(&c, &id, Action::Pause).unwrap().1.unwrap();
+        let mask = format!(" other ; {} ; ", xng::session_token("a", "acars"));
+        let repaired = enforce_pauses(&raw, &mask).unwrap().unwrap();
+        let target = detail(&c, &id).unwrap().route;
+        assert_eq!(repaired, patch(&raw, &target).unwrap());
+        assert!(enforce_pauses(&repaired, &mask).unwrap().is_none());
+        assert!(enforce_pauses(&repaired, "other").unwrap().is_none());
+        let mut spaced = paused;
+        spaced.apps[0]["env"][xng::PAUSED] = mask.into();
+        let restored = plan(&spaced, &id, Action::Resume).unwrap().1.unwrap();
+        assert_eq!(restored.apps[0]["env"][xng::PAUSED], "other");
     }
 
     #[test]

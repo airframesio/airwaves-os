@@ -440,3 +440,10 @@ Earlier managers that ignore it can reactivate forwarding on reconfigure.
 Use XNG settings to remove a decoder or change global sharing. Route
 removal, inferred defaults and ambiguous or serial-less sessions are
 outside these controls.
+
+On startup the manager checks the generated station file against saved
+pauses before recreating XNG. If an interrupted resume left a paused
+session enabled, recovery disables it and requests a reload for a running
+client. It retries during reconciliation. Recovery never enables sharing
+or starts a manually stopped client. If Docker starts XNG before the
+manager recovers, forwarding can occur during that interval.

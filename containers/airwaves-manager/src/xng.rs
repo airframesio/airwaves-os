@@ -1629,7 +1629,7 @@ pub(crate) fn session_token(radio: &str, mode: &str) -> String {
 
 pub(crate) fn session_paused(mask: &str, radio: &str, mode: &str) -> bool {
     let token = session_token(radio, mode);
-    mask.split(';').any(|entry| entry == token)
+    mask.split(';').any(|entry| entry.trim() == token)
 }
 
 fn share_mode(mode: &str, drones: bool, stdc: bool) -> bool {
@@ -2343,7 +2343,7 @@ mod tests {
     fn reconfigure_keeps_the_selected_radio_and_mode_local() {
         let sessions = [("AIRSPY SN:ABC", "acars"), ("AIRSPY SN:ABC", "vdl2"), ("DEF", "acars")]
             .map(|(radio, mode)| Session { key: radio.into(), mode: mode.into(), ..Default::default() });
-        let extra = ExtraSharing { paused: session_token("abc", "acars"), ..Default::default() };
+        let extra = ExtraSharing { paused: format!("other;  {} ; ", session_token("abc", "acars")), ..Default::default() };
         let raw = render_station_full("XX", true, None, &sessions, &Airband::default(), None, extra);
         let v: toml::Value = toml::from_str(&raw).unwrap();
         for (idx, expected) in [false, true, true].into_iter().enumerate() {

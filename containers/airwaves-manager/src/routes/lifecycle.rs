@@ -1,6 +1,6 @@
 //! Inspect sender ownership separately from delivery.
 mod sender;
-mod station;
+pub(crate) mod station;
 use super::*;
 use crate::ports::DockerPort;
 use axum::extract::Path;

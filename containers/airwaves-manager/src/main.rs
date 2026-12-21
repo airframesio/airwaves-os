@@ -293,6 +293,9 @@ fn spawn_apps_network_join(docker: Arc<adapters::DockerAdapter>) {
     }
 
     // Spawn background event broadcasters
+    if let Err(e) = routes::lifecycle::station::recover(&state).await {
+        tracing::warn!("XNG pause recovery failed, will retry during reconciliation: {e}");
+    }
     spawn_stats_broadcaster(state.system.clone(), state.events_tx.clone());
     spawn_docker_event_watcher(state.docker.clone(), state.events_tx.clone());
     spawn_update_checker(state.updater.clone(), state.events_tx.clone());
@@ -397,6 +400,13 @@ fn spawn_app_reconciler(state: AppState) {
         // Give Docker a moment to bring restart-policy containers back first.
         tokio::time::sleep(std::time::Duration::from_secs(20)).await;
 
+        let xng_ready = match routes::lifecycle::station::recover(&state).await {
+            Ok(()) => true,
+            Err(e) => {
+                tracing::warn!("Skipping XNG recreation after pause recovery failure: {e}");
+                false
+            }
+        };
         if let Err(e) = handlers::apps::migrate_acarsdec_output_policy(&state).await {
             tracing::warn!("App reconcile: failed ACARS decoder output migration: {}", e);
         }
@@ -442,6 +452,7 @@ fn spawn_app_reconciler(state: AppState) {
 
         let catalog = handlers::apps::load_catalog().await;
         for id in recorded {
+            if id == xng::APP_ID && !xng_ready { continue; }
             let cname = format!("airwaves-{id}");
             if existing.contains(&cname) {
                 continue;
