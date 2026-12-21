@@ -221,11 +221,7 @@ pub async fn get_device(Query(q): Query<HashMap<String, String>>) -> Result<Json
 pub(crate) fn feeds(config: &crate::domain::AirwavesConfig) -> Vec<Value> {
     let mut out = Vec::new();
     let env = crate::handlers::apps::recorded_app_env(config, crate::xng::APP_ID);
-    if let Ok(ident) = crate::xng::normalize_station_id(
-        env.get(crate::xng::STATION_ID_KEY)
-            .map(String::as_str)
-            .unwrap_or(""),
-    ) {
+    if let Some(ident) = crate::xng::shared_station_id(&env) {
         out.push(json!({ "app": crate::xng::APP_ID, "target": "airframes", "ident": ident }));
     }
     if let Some(obj) = config.aggregators.as_object() {
@@ -275,7 +271,7 @@ mod tests {
                 "adsbfi": { "id": "adsbfi", "name": "adsb.fi", "feed_type": "beast", "protocol": "tcp",
                             "host": "feed.adsb.fi", "port": 30004, "enabled": true, "api_key": "secret" }
             },
-            "apps": [{ "id": "xng", "env": { "XNG_STATION_ID": "xx-ksea" } }],
+            "apps": [{ "id": "xng", "env": { "XNG_FEED_AIRFRAMES": "true", "XNG_STATION_ID": "xx-ksea" } }],
             "hardware": {},
             "preferences": {}
         }))

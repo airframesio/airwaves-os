@@ -201,6 +201,7 @@ pub async fn install_app(
     // (SDR assignment, frequencies, …) and an optional pinned image tag. Without
     // the env merge, the user's selections would be silently dropped at install.
     let mut app = app.clone();
+    crate::xng::local_defaults(&mut app);
     let pinned = is_pinned_tag(&app, req.image_tag.as_deref());
     apply_app_overrides(&mut app, req.env, req.image_tag);
     if app.id == crate::xng::APP_ID {
@@ -339,6 +340,7 @@ pub async fn reapply_app(
         }
     }
     let mut app = app.clone();
+    crate::xng::local_defaults(&mut app);
     for (k, v) in recorded_app_env(&config, requested_id) {
         app.env.insert(k, v);
     }
