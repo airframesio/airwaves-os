@@ -50,8 +50,16 @@ fn local_namespace(dir: &Path) -> std::io::Result<String> {
     })();
     let _ = fs::remove_file(tmp);
     let namespace = result?;
-    fs::File::open(dir)?.sync_all()?;
-    Ok(namespace)
+    Ok(published_namespace(namespace, fs::File::open(dir).and_then(|d| d.sync_all())))
+}
+
+// A failed directory sync leaves durability uncertain, but the visible file
+// is already authoritative for this process and any concurrent readers.
+fn published_namespace(namespace: String, sync: std::io::Result<()>) -> String {
+    if let Err(error) = sync {
+        tracing::warn!("Event namespace published but directory sync failed: {error}");
+    }
+    namespace
 }
 
 pub fn observation(decoder: &str, receiver: &str, session: &str, record: &str) -> String {
@@ -96,6 +104,13 @@ mod tests {
         assert!(!files.iter().any(|(name, _)| name.contains("event-node-id")));
         assert_ne!(before, local_namespace(&root.join("other")).unwrap());
         std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn sync_error_keeps_the_published_namespace() {
+        let id = Uuid::new_v4().to_string();
+        let failure = Err(std::io::Error::other("directory sync failed"));
+        assert_eq!(published_namespace(id.clone(), failure), id);
     }
 
     #[test]
