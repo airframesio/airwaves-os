@@ -108,6 +108,10 @@ fn apply_app_overrides(
     image_tag: Option<String>,
 ) {
     for (k, v) in env {
+        // Reapply already seeded this app with its recorded settings.
+        if super::config::is_sensitive_key(&k) && v == super::config::REDACTED {
+            continue;
+        }
         app.env.insert(k, v);
     }
     if let Some(tag) = image_tag.as_deref() {
