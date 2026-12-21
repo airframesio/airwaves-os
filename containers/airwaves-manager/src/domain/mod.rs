@@ -353,11 +353,24 @@ pub struct CatalogApp {
     pub provides: Vec<AppProvides>,
 }
 
+/// AW-101. The enclosing requires/provides list sets the direction.
+/// The existing kind identifies the wire format.
+#[derive(Debug, Serialize, Deserialize, Clone, PartialEq, Eq)]
+pub struct StreamCapability {
+    pub version: u32,
+    pub transport: String,
+    pub radio: String,
+    pub mode: String,
+    pub origin: String,
+}
+
 /// Something an app needs another app to serve, such as an ADS-B source.
 #[derive(Debug, Serialize, Deserialize, Clone, Default)]
 pub struct AppRequirement {
     /// What is needed: `beast` (Mode S / ADS-B in Beast binary format).
     pub kind: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub capability: Option<StreamCapability>,
     /// Shown in the install flow, e.g. "ADS-B source".
     pub label: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -381,6 +394,11 @@ pub struct AppRequirement {
 pub struct AppProvides {
     /// Same vocabulary as [`AppRequirement::kind`].
     pub kind: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub capability: Option<StreamCapability>,
+    /// SemVer range for the image that actually serves this output.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub image_versions: Option<String>,
     /// Port inside the app network (the container's own port).
     pub port: u16,
 }

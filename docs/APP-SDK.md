@@ -162,6 +162,42 @@ and config changes are refused while the chosen source can't serve the
 data; updates go ahead with the recorded source. Every provider listed must
 `provide` the kind (`cargo test baked_catalog`).
 
+### Versioned streams (AW-101)
+
+`requires` declares an input and `provides` declares an output. The manager
+matches the wire format in `kind` and all fields of `capability`. For example,
+xng advertises this output inside its `provides` array.
+
+```json
+{
+  "kind": "beast",
+  "port": 30005,
+  "capability": {
+    "version": 1,
+    "transport": "tcp",
+    "radio": "1090mhz",
+    "mode": "adsb",
+    "origin": "decoder"
+  },
+  "image_versions": ">=0.15.0"
+}
+```
+
+Copy the same `kind` and `capability` into the consumer requirement.
+Version 1 accepts `tcp`, `udp` and `http`. Use nonempty, identical radio,
+mode and origin identifiers. A decoder origin describes the producing app.
+It cannot establish native frame provenance or clock quality. The xng
+single-radio check still applies. A visualization cannot supply a stream.
+
+`image_versions` is an optional SemVer range on the output. The manager uses
+the running container's tag for an installed app and the catalog tag for an
+install suggestion. A digest without a tag cannot satisfy a version range.
+An installed app with an unknown or incompatible version offers Configure.
+Leave the range off for non-SemVer images. When multiple outputs match,
+the first compatible port wins. Both sides may omit `capability` in legacy
+catalogs. Update both together because mixed declarations do not match.
+Manual network sources remain subject to `allow_custom` and are unverified.
+
 Kinds so far: `beast` (Plane.Watch and Airplanes.live need it; xng, readsb and Ultrafeeder
 serve it) and `sonde_telemetry` (radiosonde_auto_rx's web API on port 5000,
 which the manager reads for the Map; no app requires it yet).
