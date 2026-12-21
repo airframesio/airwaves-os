@@ -2,27 +2,83 @@
 //! copies the DecodedMessage unchanged, including older nodes' opaque IDs.
 //! Distinct receptions of the same payload must never collapse into one.
 use sha2::{Digest, Sha256};
-use std::sync::OnceLock;
+use std::collections::{HashSet, VecDeque};
+use std::sync::{LazyLock, Mutex};
 use uuid::Uuid;
 
-static NODE: OnceLock<String> = OnceLock::new();
+static NODE: LazyLock<Mutex<Namespace>> = LazyLock::new(|| Mutex::new(Namespace::default()));
 
-/// Freeze the device identity before starting collectors. On a damaged or
-/// unprovisioned device, use a process namespace instead of a shared hostname.
-pub fn set_node(device: &str) {
-    if NODE.get().is_none() && !device.trim().is_empty() {
-        let _ = NODE.set(device.to_owned());
+#[derive(Default)]
+struct Namespace {
+    device: Option<String>,
+    fallback: Option<String>,
+    // During config recovery retain at least the 1,000-message buffer per
+    // deterministic collector. Fresh UDP/log observations never evict them.
+    xng: Recent,
+    archive: Recent,
+}
+
+#[derive(Default)]
+struct Recent {
+    ids: HashSet<String>,
+    order: VecDeque<String>,
+}
+
+impl Recent {
+    fn remember(&mut self, id: &str) {
+        if self.ids.insert(id.to_owned()) {
+            self.order.push_back(id.to_owned());
+            if self.order.len() > 1000 {
+                if let Some(old) = self.order.pop_front() {
+                    self.ids.remove(&old);
+                }
+            }
+        }
     }
 }
 
+impl Namespace {
+    fn set(&mut self, device: &str) {
+        if self.device.is_none() && !device.trim().is_empty() {
+            self.device = Some(device.to_owned());
+        }
+    }
+
+    fn id(&mut self, decoder: &str, receiver: &str, session: &str, record: &str) -> String {
+        // Most devices have an identity before the first observation.
+        if self.fallback.is_none() {
+            if let Some(device) = &self.device {
+                return encode(device, decoder, receiver, session, record);
+            }
+        }
+        let fallback = self
+            .fallback
+            .get_or_insert_with(|| Uuid::new_v4().to_string());
+        let old = encode(fallback, decoder, receiver, session, record);
+        let recent = if decoder == "xng" {
+            &mut self.xng
+        } else {
+            &mut self.archive
+        };
+        if let Some(device) = &self.device {
+            if !recent.ids.contains(&old) {
+                return encode(device, decoder, receiver, session, record);
+            }
+        } else {
+            recent.remember(&old);
+        }
+        old
+    }
+}
+
+pub fn set_node(device: &str) {
+    NODE.lock().unwrap_or_else(|e| e.into_inner()).set(device);
+}
+
 pub fn observation(decoder: &str, receiver: &str, session: &str, record: &str) -> String {
-    // The temporary namespace must not fill NODE. Configuration may be
-    // repaired after the first observation.
-    static FALLBACK: OnceLock<String> = OnceLock::new();
-    let node = NODE
-        .get()
-        .unwrap_or_else(|| FALLBACK.get_or_init(|| Uuid::new_v4().to_string()));
-    encode(node, decoder, receiver, session, record)
+    NODE.lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .id(decoder, receiver, session, record)
 }
 
 fn encode(node: &str, decoder: &str, receiver: &str, session: &str, record: &str) -> String {
@@ -39,12 +95,37 @@ fn encode(node: &str, decoder: &str, receiver: &str, session: &str, record: &str
 /// UDP and log records lack an upstream event number. Mint a fresh ID per
 /// observation, even when two messages have identical payloads.
 pub fn fresh(decoder: &str, receiver: &str, session: &str) -> String {
-    observation(decoder, receiver, session, &Uuid::new_v4().to_string())
+    let mut state = NODE.lock().unwrap_or_else(|e| e.into_inner());
+    let Namespace {
+        device, fallback, ..
+    } = &mut *state;
+    let node = device
+        .as_ref()
+        .unwrap_or_else(|| fallback.get_or_insert_with(|| Uuid::new_v4().to_string()));
+    encode(
+        node,
+        decoder,
+        receiver,
+        session,
+        &Uuid::new_v4().to_string(),
+    )
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn recovery_preserves_backfill_and_scopes_new_records_to_the_device() {
+        let mut state = Namespace::default();
+        let before = state.id("xng", "rx", "boot", "1");
+        state.set("node");
+        assert_eq!(before, state.id("xng", "rx", "boot", "1"));
+        assert_eq!(
+            state.id("xng", "rx", "boot", "2"),
+            encode("node", "xng", "rx", "boot", "2")
+        );
+    }
 
     #[test]
     fn every_part_of_the_scope_matters() {

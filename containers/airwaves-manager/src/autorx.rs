@@ -1149,6 +1149,7 @@ struct Sonde {
     /// Altitudes along the path, for the profile.
     path_len: usize,
     last_frame: i64,
+    frame_cycle: u64,
     max_alt: f64,
     burst: Option<predict::Point>,
     first_heard: DateTime<Utc>,
@@ -1181,6 +1182,8 @@ pub struct Frame {
     pub time: String,
     #[serde(skip)]
     has_archive_time: bool,
+    #[serde(skip)]
+    frame_cycle: u64,
     pub lat: f64,
     pub lon: f64,
     pub alt: f64,
@@ -1239,6 +1242,7 @@ fn frame_of(id: &str, t: &Value) -> Option<Frame> {
             .or_else(|| num(&t["frame"]).map(|f| f as i64))
             .unwrap_or(0),
         has_archive_time: archive_time.is_some(),
+        frame_cycle: 0,
         time: archive_time.unwrap_or_else(|| Utc::now().to_rfc3339()),
         lat: num(&t["lat"])?,
         lon: num(&t["lon"])?,
@@ -1279,7 +1283,7 @@ fn frame_message(f: &Frame, hostname: &str) -> DecodedMessage {
     let record = if f.has_archive_time {
         format!("{}:{}", f.frame, f.time)
     } else {
-        f.frame.to_string()
+        format!("{}:{}:{}:{}:{}", f.frame, f.frame_cycle, f.lat, f.lon, f.alt)
     };
     DecodedMessage {
         id: crate::event_id::observation(APP_ID, "archive", &f.id, &record),
@@ -1323,7 +1327,7 @@ fn absorb(sondes: &mut BTreeMap<String, Sonde>, archive: &Value, now: DateTime<U
     };
     for (id, entry) in map {
         let t = &entry["latest_telem"];
-        let Some(frame) = frame_of(id, t) else {
+        let Some(mut frame) = frame_of(id, t) else {
             continue;
         };
         let heard = frame_time(&t["datetime"]).unwrap_or(now).min(now);
@@ -1347,6 +1351,7 @@ fn absorb(sondes: &mut BTreeMap<String, Sonde>, archive: &Value, now: DateTime<U
             points: Vec::new(),
             path_len: 0,
             last_frame: -1,
+            frame_cycle: 0,
             max_alt: f64::MIN,
             burst: None,
             first_heard: heard,
@@ -1395,6 +1400,10 @@ fn absorb(sondes: &mut BTreeMap<String, Sonde>, archive: &Value, now: DateTime<U
             } else {
                 s.frames += 1;
             }
+            if frame.frame < s.last_frame {
+                s.frame_cycle += 1;
+            }
+            frame.frame_cycle = s.frame_cycle;
             s.last_frame = frame.frame;
             s.last_heard = heard;
             new_frames.push(frame);
@@ -2251,6 +2260,19 @@ mod tests {
     }
 
     #[test]
+    fn untimed_repeated_frame_number_starts_a_new_cycle() {
+        let mut sondes = BTreeMap::new();
+        let mut receive = |n: i64| {
+            let archive = json!({"DFM-123":{"latest_telem":{"frame":n,"lat":1.0,"lon":2.0}}});
+            let frames = absorb(&mut sondes, &archive, Utc::now());
+            frame_message(&frames[0], "host").id
+        };
+        let first = receive(27);
+        receive(28);
+        assert_ne!(first, receive(27));
+    }
+
+    #[test]
     fn archive_ids_ignore_synthetic_display_times() {
         let mut f = frame_of("DFM-123", &json!({"frame": 27, "lat": 1, "lon": 2})).unwrap();
         let first = frame_message(&f, "host");
@@ -2372,6 +2394,7 @@ mod tests {
             sonde_type: None,
             frame: 1,
             has_archive_time: true,
+            frame_cycle: 0,
             time: time.into(),
             lat: 0.0,
             lon: 0.0,
