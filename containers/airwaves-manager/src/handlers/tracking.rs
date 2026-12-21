@@ -347,17 +347,18 @@ pub(crate) async fn collect_vehicles() -> (Vec<Vehicle>, Vec<TrackingSource>) {
 
 const MAX_VESSEL_AGE_S: u64 = 600;
 
+/// Older decoders omit age. Keep those positions without asserting freshness.
 fn current_position(v: &Vehicle) -> bool {
     v.vehicle_type != "ship"
         || v.seen
-            .is_some_and(|age| (0.0..=MAX_VESSEL_AGE_S as f64).contains(&age))
+            .is_none_or(|age| (0.0..=MAX_VESSEL_AGE_S as f64).contains(&age))
 }
 
 /// Fills what `kept` lacks from another decoder's record of the same vehicle.
 fn merge_metadata(kept: &mut Vehicle, mut other: Vehicle) {
     if kept.vehicle_type == "ship"
         && current_position(&other)
-        && (kept.seen.is_none() || other.seen < kept.seen)
+        && other.seen.zip(kept.seen).is_some_and(|(new, old)| new < old)
     {
         std::mem::swap(kept, &mut other);
     }
@@ -617,8 +618,13 @@ mod ship_tests {
             ..Default::default()
         };
         assert!(!current_position(&ship(Some(601.0), 1.0)));
-        assert!(!current_position(&ship(None, 1.0)));
+        assert!(current_position(&ship(None, 1.0)));
+        let mut unknown = ship(None, 1.0);
+        merge_metadata(&mut unknown, ship(Some(200.0), 2.0));
+        assert_eq!(unknown.lat, 1.0);
         let mut kept = ship(Some(32.0), 2.0);
+        merge_metadata(&mut kept, ship(None, 9.0));
+        assert_eq!(kept.lat, 2.0);
         merge_metadata(&mut kept, ship(Some(48.0), 3.0));
         assert_eq!(kept.lat, 2.0);
         merge_metadata(&mut kept, ship(Some(2.0), 4.0));
