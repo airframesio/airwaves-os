@@ -212,7 +212,7 @@ pub fn spawn_forwarding_service(
                 })
                 .filter(|c| {
                     // Filter by configured decoders if selective mode
-                    if fwd.mode == ForwardingMode::Selective {
+                    if fwd.mode == ForwardingMode::Selective && fwd.target_ip != crate::fleet_feed::TARGET {
                         let short_name = c.name.trim_start_matches("airwaves-");
                         fwd.decoders.iter().any(|d| d == short_name)
                     } else {
@@ -267,6 +267,7 @@ pub fn spawn_forwarding_service(
                 }
                 let mut buffer = message_buffer.lock().unwrap_or_else(|e| e.into_inner());
                 for msg in &messages {
+                    crate::fleet_feed::local(msg);
                     buffer.push_back(msg.clone());
                     if buffer.len() > 1000 {
                         buffer.pop_front();
@@ -275,7 +276,7 @@ pub fn spawn_forwarding_service(
             }
 
             // Forward to a primary node only when forwarding is enabled.
-            if forwarding_active {
+            if forwarding_active && fwd.target_ip != crate::fleet_feed::TARGET && crate::fleet_vpn::policy().is_none() {
                 let url = format!(
                     "http://{}:{}/api/v1/messages/ingest",
                     fwd.target_ip, fwd.target_port
@@ -360,6 +361,7 @@ pub fn spawn_message_ingest(
                 }
                 {
                     let mut b = buffer.lock().unwrap_or_else(|e| e.into_inner());
+                    crate::fleet_feed::local(&msg);
                     b.push_back(msg);
                     if b.len() > 1000 {
                         b.pop_front();

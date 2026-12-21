@@ -18,6 +18,8 @@ mod auto_update;
 mod autorx;
 mod backup;
 mod fleet_vpn;
+mod fleet_invite;
+mod fleet_feed;
 mod device_analytics;
 mod domain;
 mod event_id;
@@ -227,6 +229,9 @@ fn api_router(state: AppState) -> Router {
 
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
+    if let Some(mode) = std::env::args().nth(1).filter(|s| matches!(s.as_str(), "invite" | "join")) {
+        return fleet_invite::command(&mode).await;
+    }
     tracing_subscriber::registry()
         .with(tracing_subscriber::EnvFilter::try_from_default_env()
             .unwrap_or_else(|_| "airwaves_manager=info,tower_http=info".into()))

@@ -92,6 +92,11 @@ pub async fn get_forwarding_config(
             mode: ForwardingMode::Disabled,
             decoders: vec![],
         });
+    let mut fwd=fwd;
+    if crate::fleet_vpn::policy().is_some() && fwd.target_ip!=crate::fleet_feed::TARGET {
+        fwd.enabled=false;
+        fwd.mode=ForwardingMode::Disabled;
+    }
     Ok(Json(fwd))
 }
 
@@ -100,6 +105,10 @@ pub async fn set_forwarding_config(
     State(state): State<AppState>,
     Json(fwd): Json<ForwardingConfig>,
 ) -> Result<Json<serde_json::Value>, AppError> {
+    if fwd.enabled && (crate::fleet_vpn::policy().is_some() || fwd.target_ip==crate::fleet_feed::TARGET)
+        && !(matches!(crate::fleet_vpn::policy(),Some(p) if !p.is_empty() && p!="self") && fwd.target_ip==crate::fleet_feed::TARGET) {
+        return Err(AppError::BadRequest("Only a VPN secondary can forward to its trusted primary.".into()));
+    }
     let mut config = state.config.edit_config().await?;
 
     let fwd_value = serde_json::to_value(&fwd)?;
@@ -113,6 +122,7 @@ pub async fn set_forwarding_config(
 
     config.save().await?;
 
+    crate::fleet_feed::configure(&fwd);
     // Notify the forwarding service to reconfigure
     let _ = state.events_tx.send(Event::ForwardingConfigChanged);
 

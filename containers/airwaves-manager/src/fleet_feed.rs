@@ -1,0 +1,195 @@
+//! A secondary exports only local decoder events to its designated primary.
+//! Pulling keeps the same one-way network grant as health polling. The
+//! primary acknowledges a batch only after local ingestion.
+use crate::{
+    domain::{DecodedMessage, ForwardingConfig, ForwardingMode},
+    fleet_vpn,
+    handlers::{fleet::FleetNode, forwarding},
+    ports::ConfigPort,
+    AppState,
+};
+use axum::{
+    extract::{Query, State},
+    Json,
+};
+use serde::{Deserialize, Serialize};
+use std::{
+    collections::{HashMap, VecDeque},
+    sync::{LazyLock, Mutex},
+    time::Duration,
+};
+
+pub const TARGET: &str = "fleet-vpn";
+#[derive(Default)]
+struct Outbox {
+    enabled: bool,
+    queue: VecDeque<DecodedMessage>,
+    dropped: u64,
+}
+static OUTBOX: LazyLock<Mutex<Outbox>> = LazyLock::new(Default::default);
+pub fn local(msg: &DecodedMessage) {
+    let mut q = OUTBOX.lock().unwrap_or_else(|e| e.into_inner());
+    if q.enabled {
+        if q.queue.len() >= 1000 {
+            q.queue.pop_front();
+            q.dropped += 1
+        }
+        q.queue.push_back(msg.clone());
+    }
+}
+fn active(f: &ForwardingConfig) -> bool {
+    f.enabled && f.target_ip == TARGET && f.mode != ForwardingMode::Disabled
+}
+pub fn configure(f: &ForwardingConfig) {
+    let mut q = OUTBOX.lock().unwrap_or_else(|e| e.into_inner());
+    q.enabled = active(f);
+    q.queue.clear();
+}
+#[derive(Deserialize)]
+pub struct Ack {
+    after: Option<String>,
+}
+#[derive(Serialize, Deserialize)]
+pub struct Batch {
+    messages: Vec<DecodedMessage>,
+}
+
+impl Outbox {
+    fn batch(&mut self, f: &ForwardingConfig, after: Option<&str>) -> (Batch, u64) {
+        if !active(f) {
+            self.queue.clear();
+            self.enabled = false;
+            return (Batch { messages: vec![] }, 0);
+        }
+        self.enabled = true;
+        self.queue
+            .retain(|m| f.mode == ForwardingMode::All || f.decoders.contains(&m.decoder));
+        let count = after
+            .and_then(|id| self.queue.iter().position(|m| m.id == id))
+            .map_or(0, |i| i + 1);
+        self.queue.drain(..count);
+        let messages = self.queue.iter().take(200).cloned().collect();
+        (Batch { messages }, count as u64)
+    }
+}
+pub async fn read(
+    State(state): State<AppState>,
+    Query(ack): Query<Ack>,
+) -> Result<Json<Batch>, crate::AppError> {
+    let Json(f) = forwarding::get_forwarding_config(State(state.clone())).await?;
+    let mut q = OUTBOX.lock().unwrap_or_else(|e| e.into_inner());
+    let (batch, count) = q.batch(&f, ack.after.as_deref());
+    let mut stats = state
+        .forwarding_stats
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
+    stats.messages_failed += std::mem::take(&mut q.dropped);
+    if count > 0 {
+        stats.messages_forwarded += count;
+        stats.last_forwarded = Some(chrono::Utc::now().to_rfc3339());
+    }
+    Ok(Json(batch))
+}
+async fn paired(state: &AppState) -> Vec<FleetNode> {
+    let Ok(cfg) = state.config.read_config().await else {
+        return vec![];
+    };
+    serde_json::from_value(cfg.apps["fleet_peers"].clone()).unwrap_or_default()
+}
+async fn pull(
+    state: &AppState,
+    client: &reqwest::Client,
+    ip: std::net::Ipv4Addr,
+    id: &str,
+    after: Option<&String>,
+) -> Option<String> {
+    let mut req = client.get(format!("http://{ip}:9443/feed"));
+    if let Some(ack) = after {
+        req = req.query(&[("after", ack)])
+    }
+    let mut res = req.send().await.ok()?.error_for_status().ok()?;
+    let mut bytes = Vec::new();
+    while let Some(chunk) = res.chunk().await.ok()? {
+        if bytes.len() + chunk.len() > 16 * 1024 * 1024 {
+            return None;
+        }
+        bytes.extend_from_slice(&chunk);
+    }
+    let mut batch: Batch = serde_json::from_slice(&bytes).ok()?;
+    let last = batch.messages.last()?.id.clone();
+    let node = paired(state)
+        .await
+        .into_iter()
+        .find(|p| p.vpn_id.as_deref() == Some(id))?;
+    for m in &mut batch.messages {
+        m.source_node = node.id.clone()
+    }
+    let _ = forwarding::ingest_messages(State(state.clone()), Json(batch.messages))
+        .await
+        .ok()?;
+    Some(last)
+}
+
+pub async fn run(state: AppState) {
+    let mut cursors = HashMap::<String, String>::new();
+    loop {
+        tokio::time::sleep(Duration::from_secs(3)).await;
+        let Some(n) = fleet_vpn::network().await else {
+            return;
+        };
+        if !n.ready || n.role != "primary" {
+            continue;
+        }
+        let Ok(client) = fleet_vpn::client() else {
+            continue;
+        };
+        crate::fleet_invite::accept(&state, &n, &client).await;
+        let nodes = paired(&state).await;
+        cursors.retain(|id, _| nodes.iter().any(|p| p.vpn_id.as_ref() == Some(id)));
+        let jobs = nodes.iter().filter_map(|p| {
+            let id = p.vpn_id.as_ref()?;
+            let ip = n.target(id)?.ip;
+            let job = pull(&state, &client, ip, id, cursors.get(id));
+            Some(async move { (id, job.await) })
+        });
+        for (id, last) in futures::future::join_all(jobs).await {
+            if let Some(last) = last {
+                cursors.insert(id.clone(), last);
+            }
+        }
+    }
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn ack_only_after_delivery_and_fail_closed() {
+        let mut q = Outbox::default();
+        let mut f = ForwardingConfig {
+            enabled: true,
+            target_ip: TARGET.into(),
+            target_port: 9443,
+            mode: ForwardingMode::Selective,
+            decoders: vec!["xng".into()],
+        };
+        for id in ["a", "b", "c"] {
+            q.queue.push_back(DecodedMessage {
+                id: id.into(),
+                decoder: if id == "b" { "other" } else { "xng" }.into(),
+                timestamp: String::new(),
+                source_node: String::new(),
+                message_type: String::new(),
+                raw: String::new(),
+                frequency: None,
+                signal_level: None,
+                metadata: serde_json::Value::Null,
+            });
+        }
+        assert_eq!(q.batch(&f, None).0.messages.len(), 2);
+        assert_eq!(q.batch(&f, Some("unknown")).1, 0);
+        assert_eq!(q.batch(&f, Some("a")).0.messages[0].id, "c");
+        f.target_ip = "192.168.1.1".into();
+        assert!(q.batch(&f, None).0.messages.is_empty());
+        assert!(q.queue.is_empty());
+    }
+}

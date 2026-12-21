@@ -15,6 +15,9 @@ if [ -d "$dir" ]; then
       if [ -s "$dir/auth-key" ]; then
         set -- --accept-dns=false --accept-routes=false --timeout=30s \
           --auth-key="file:$dir/auth-key"
+        if [ -s "$dir/hostname" ]; then
+          set -- "$@" --hostname="$(cat "$dir/hostname")"
+        fi
         if [ -s "$dir/server" ]; then
           server=$(cat "$dir/server")
           case "$server" in

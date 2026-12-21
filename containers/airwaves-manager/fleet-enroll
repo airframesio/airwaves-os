@@ -5,6 +5,19 @@ umask 077
 primary=${1:-}
 server=${2:-}
 case "$primary" in
+  invite|join)
+    if [ -t 0 ]; then
+      [ "$primary" = invite ] && printf 'One-use secondary enrollment key: ' >&2 || printf 'Fleet invitation: ' >&2
+      trap 'stty echo' EXIT
+      trap 'exit 1' INT TERM HUP
+      stty -echo
+    fi
+    IFS= read -r value
+    if [ -t 0 ]; then stty echo; printf '\n' >&2; fi
+    printf '%s\n' "$value" | airwaves-manager "$primary"
+    exit ;;
+esac
+case "$primary" in
   ''|*[!a-zA-Z0-9_-]*) echo "Usage: fleet-enroll self|PRIMARY_NODE_ID [https://headscale.example.org]" >&2; exit 2 ;;
 esac
 case "$server" in

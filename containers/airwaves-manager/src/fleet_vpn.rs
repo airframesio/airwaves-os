@@ -31,7 +31,7 @@ pub struct Peer {
     pub ip: Ipv4Addr,
 }
 
-fn policy() -> Option<String> {
+pub fn policy() -> Option<String> {
     let dir = crate::backup::config_dir().join("fleet-vpn");
     if matches!(dir.try_exists(), Ok(false)) {
         return None;
@@ -161,6 +161,10 @@ impl axum::serve::Listener for Restricted {
 }
 
 pub fn serve(state: AppState) {
+    if policy().as_deref() == Some("self") {
+        tokio::spawn(crate::fleet_feed::run(state));
+        return;
+    }
     if !matches!(policy(),Some(p) if !p.is_empty() && p!="self") {
         return;
     }
@@ -175,6 +179,8 @@ pub fn serve(state: AppState) {
                 "/api/v1/messages/stats",
                 axum::routing::get(forwarding::get_message_stats),
             )
+            .route("/claim", axum::routing::get(crate::fleet_invite::claim))
+            .route("/feed", axum::routing::get(crate::fleet_feed::read))
             .with_state(state);
         let Ok(listener) = TcpListener::bind("127.0.0.1:10556").await else {
             tracing::error!("Fleet VPN listener unavailable");
