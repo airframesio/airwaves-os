@@ -3,6 +3,13 @@
 Forward-looking work. Current behavior is documented in the other files under
 `docs/` and in the top-level `CLAUDE.md`.
 
+## Radio support and user experience
+
+The [Airwaves OS radio roadmap](RADIO-ROADMAP.md) covers aircraft, marine
+and space reception, app outputs, sharing networks, statistics and setup.
+It assigns a permanent AW reference to each work item and defines what
+must work before we expand to other radio hobbies.
+
 ## System updates
 
 ### Manifest distribution
