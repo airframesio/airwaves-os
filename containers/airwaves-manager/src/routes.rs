@@ -18,7 +18,7 @@ pub(crate) static EDIT: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new((
 
 type Env = HashMap<String, String>;
 
-fn key(parts: &[&str]) -> String {
+pub(crate) fn key(parts: &[&str]) -> String {
     let mut hash = Sha256::new();
     for p in parts {
         hash.update((p.len() as u64).to_be_bytes());
@@ -304,6 +304,7 @@ fn inventory(config: &AirwavesConfig) -> Vec<Route> {
     }
     if let Some(account) = crate::xng::shared_station_id(&xng) {
         for (radio, mode) in sharing {
+            let enabled = !crate::xng::session_paused(value(&xng, crate::xng::PAUSED), &radio, &mode);
             let radio = format!("serial:{}", crate::sdr::serial_key(&radio));
             let mut row = Route::new(
                 &node,
@@ -313,6 +314,7 @@ fn inventory(config: &AirwavesConfig) -> Vec<Route> {
                 &mode,
                 "airframes".into(),
             );
+            row.enabled = enabled;
             row.source_app = Some("xng".into());
             row.account_ref = Some(key(&["airframes", &account]));
             rows.push(row);

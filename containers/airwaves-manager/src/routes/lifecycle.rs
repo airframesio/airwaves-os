@@ -1,5 +1,6 @@
 //! Inspect sender ownership separately from delivery.
 mod sender;
+mod station;
 use super::*;
 use crate::ports::DockerPort;
 use axum::extract::Path;
@@ -139,18 +140,23 @@ fn plan(
         effect: "requires_app_settings",
         revision: None,
     };
-    if shared(&plan.current.route) {
+    let session = station::owns(&plan.current.route) && action != Action::Remove;
+    if shared(&plan.current.route) || session {
         if action != Action::Remove && plan.current.route.enabled == (action == Action::Resume) {
             plan.effect = "unchanged";
             return Ok((plan, None));
         }
         let row = &plan.current.route;
-        let next = if acars::owns(row) {
+        let next = if session {
+            station::edit(config, row, action)?
+        } else if acars::owns(row) {
             acars::edit(config, action)?
         } else {
             beast::edit(config, row, action)?
         };
-        plan.effect = if output(config, row) == output(&next, row) {
+        plan.effect = if session {
+            "restart_xng_keep_other_sessions"
+        } else if output(config, row) == output(&next, row) {
             "remove_paused_output"
         } else if acars::owns(row) {
             "restart_acarsdec_keep_other_outputs"
@@ -239,6 +245,9 @@ pub async fn preview(
     if sender::supported(&result) {
         sender::prepare(state.docker.as_ref(), &config, &mut result).await?;
     }
+    if result.effect == "restart_xng_keep_other_sessions" {
+        station::prepare(&state.docker, &mut result).await?;
+    }
     bind_client(&state.docker, &config, &mut result).await?;
     Ok(Json(result))
 }
@@ -259,7 +268,8 @@ async fn commit(
         return Ok(Json(Some(plan.current.route)));
     }
     let is_shared = shared(&plan.current.route);
-    if !plan.current.route.saved_only && !is_shared {
+    let session = station::owns(&plan.current.route) && req.action != Action::Remove;
+    if !plan.current.route.saved_only && !is_shared && !session {
         return Err(AppError::BadRequest(
             "Use the owning app to change this route.".into(),
         ));
@@ -267,6 +277,17 @@ async fn commit(
     let Some(next) = next else {
         return Ok(Json(Some(plan.current.route)));
     };
+    if session {
+        let d = docker.ok_or_else(|| AppError::Internal("Docker unavailable.".into()))?;
+        let change = station::prepare(d, &mut plan).await?;
+        if plan.revision.as_deref() != Some(req.revision.as_str()) {
+            return Err(AppError::BadRequest("XNG changed. Preview again.".into()));
+        }
+        let route = detail(&next, id)?.route;
+        config.apps = next.apps;
+        station::apply(d, change, config.save_verified()).await?;
+        return Ok(Json(Some(route)));
+    }
     let client = if let Some(d) = docker {
         bind_client(d, &config, &mut plan).await?
     } else {
