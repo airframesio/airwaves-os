@@ -9,7 +9,8 @@ Radio-focused operating system based on Armbian. Tagline: "Radio software that j
 The chat does not follow you to the other agent. In-progress work lives
 in `.agent-handoff/CURRENT.md` on this branch. When that file exists,
 read it before editing code and continue from its Next section. Do not
-redo Done.
+redo Done. Delete `.agent-handoff/CURRENT.md` in the commit that finishes
+the handed-off task so future sessions do not resume stale work.
 
 Before Claude usage runs out, or when you should stop so the other agent
 can take over, follow [docs/AGENT-HANDOFF.md](docs/AGENT-HANDOFF.md).
