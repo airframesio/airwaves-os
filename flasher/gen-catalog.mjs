@@ -4,29 +4,20 @@
  * (DEFAULT_CATALOG_URL = .../airwaves-os/main/flasher/catalog.json). Schema is
  * defined by airwaves-os-flasher (crates/awflash-core/src/model.rs).
  *
- * Builds the image list from the ACTUAL GitHub release assets (real URLs, sizes,
- * and download sha256), so it always matches what was published. Re-run after a
- * release:  node flasher/gen-catalog.mjs
- *
- * Add a new release by appending to RELEASES below.
+ * Run after image publication: node flasher/gen-catalog.mjs
+ * Requires gh. Reads public release metadata only, never the images themselves.
  */
 import { execFileSync } from 'node:child_process';
-import { mkdtempSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { readFileSync, writeFileSync } from 'node:fs';
 
 const REPO = 'airframesio/airwaves-os';
-
-// Releases to publish, newest first per channel. tag = GitHub release tag.
-const RELEASES = [
-  { tag: '1.0.38-dev', channel: 'dev',    version: '1.0.38', released: '2026-06-18' },
-  { tag: 'v1.0.37',    channel: 'stable', version: '1.0.37', released: '2026-06-16' },
-];
+const output = new URL('./catalog.json', import.meta.url);
+const previous = JSON.parse(readFileSync(output, 'utf8'));
 
 // Curated device metadata (only boards we actually ship images for show up — the
 // flasher prunes imageless devices). icon/arch/vendor drive the picker UI.
 const DEVICES = {
-  rpi4b:            { name: 'Raspberry Pi 3 / 4', description: 'Popular 64-bit feeder board with great SDR support. (Pi 5 not yet supported.)', icon: 'rpi',     arch: 'arm64', vendor: 'Raspberry Pi', tags: ['supported', 'popular'] },
+  rpi4b:            { name: 'Raspberry Pi 3 / 4', description: '64-bit Rpi4b image for Pi 3 and 4. Does not support Pi 5, 500 or CM5.', icon: 'rpi',     arch: 'arm64', vendor: 'Raspberry Pi', tags: ['supported', 'popular'] },
   'uefi-x86':       { name: 'PC / Mini-PC (x86 UEFI)', description: 'Any 64-bit UEFI PC or mini-PC.',                 icon: 'x86',     arch: 'amd64', vendor: 'PC / x86',     tags: ['supported', 'popular'] },
   'rock-5b':        { name: 'Radxa ROCK 5B',      description: 'High-performance RK3588 board for demanding multi-band stations.', icon: 'rock', arch: 'arm64', vendor: 'Radxa', tags: ['supported'] },
   'rock-5a':        { name: 'Radxa ROCK 5A',      description: 'Compact RK3588S board; a strong-value feeder.',       icon: 'rock',    arch: 'arm64', vendor: 'Radxa',        tags: ['supported'] },
@@ -76,77 +67,73 @@ const SHORT = {
   'nanopi-r5s': 'NanoPi R5S', 'nanopi-r2s': 'NanoPi R2S', orangepizero2: 'Orange Pi Zero 2', 'khadas-vim3l': 'Khadas VIM3L', bananapim5: 'Banana Pi M5',
 };
 const CODENAME = 'Sideband';
-// No shell: args passed directly to gh (all inputs are constants anyway).
-const gh = (...args) => execFileSync('gh', args, { encoding: 'utf8' });
-
-// GitHub's release-asset listing is eventually-consistent: a single
-// `gh release view --json assets` can return an incomplete set right after an
-// upload (some assets transiently absent). Assets never legitimately vanish, so
-// read a few times and union by name — converges to the complete list.
-function fetchAssets(tag) {
-  const byName = new Map();
-  let stable = 0, last = -1;
-  for (let i = 0; i < 6 && stable < 2; i++) {
-    const assets = JSON.parse(gh('release', 'view', tag, '--repo', REPO, '--json', 'assets')).assets;
-    for (const a of assets) if (!byName.has(a.name)) byName.set(a.name, a);
-    stable = byName.size === last ? stable + 1 : 0;
-    last = byName.size;
-  }
-  return [...byName.values()];
-}
-
-// board id from an asset name: Airwaves_OS_<verfield>_<Board>_<release>_... .img.xz
-function boardOf(name) {
-  const p = name.split('_');
-  if (p.length < 4 || p[2] === 'LiveUSB') return null;   // skip the x86 Live USB variant
-  return p[3].toLowerCase();
-}
+// Keep the response small even when a release has many other assets. Uploaded
+// image digests are for the compressed .img.xz, not the decompressed disk.
+const rows = execFileSync('gh', [
+  'api', '--paginate', `repos/${REPO}/releases?per_page=100`,
+  '--jq', `.[] | select(.draft == false and .published_at != null) |
+    {tag: .tag_name, prerelease, published_at,
+     assets: [.assets[] | select(.state == "uploaded" and (.name | endswith(".img.xz"))) |
+       {name, size, digest, browser_download_url}]} | select(.assets | length > 0)`,
+], { encoding: 'utf8', maxBuffer: 8 * 1024 * 1024 });
+const releases = rows.trim().split('\n').filter(Boolean).map(line => JSON.parse(line));
 
 const images = [];
+const ids = new Set();
 const usedDevices = new Set();
+for (const rel of releases) {
+  const match = /^v?([0-9]+\.[0-9]+\.[0-9]+)(?:-(dev|beta))?$/.exec(rel.tag);
+  if (!match) continue;
+  const [, version, suffix] = match;
+  const channel = suffix || (rel.prerelease ? 'beta' : 'stable');
+  const [major, minor, patch] = version.split('.').map(Number);
+  if (major < 1 || major >= 20) continue;
+  if (channel !== 'dev' && major === 1 && minor === 0 && patch < 37) continue;
 
-for (const rel of RELEASES) {
-  const assets = fetchAssets(rel.tag);
-  const wantSha = new Set(assets.filter((a) => a.name.endsWith('.img.xz')).map((a) => a.name));
-  // pull the .sha256 sidecars so we can publish download_sha256. The download is
-  // likewise flaky, so retry into the same dir until every image has a hash.
-  const dir = mkdtempSync(join(tmpdir(), 'awcat-'));
-  const shaByFile = {};
-  for (let i = 0; i < 4; i++) {
-    try { gh('release', 'download', rel.tag, '--repo', REPO, '--dir', dir, '--pattern', '*.img.xz.sha256', '--clobber'); } catch {}
-    for (const f of readdirSync(dir)) {
-      const txt = readFileSync(join(dir, f), 'utf8').trim();
-      const [hash, fname] = txt.split(/\s+/);
-      if (hash && fname) shaByFile[fname.replace(/^\*/, '')] = hash;
+  for (const a of rel.assets) {
+    // Require a matching build version and board, excluding LiveUSB media.
+    const asset = /^Airwaves_OS_([0-9.]+)(?:-[a-z0-9]+)?_([a-z0-9-]+)_.+\.img\.xz$/i.exec(a.name);
+    if (!asset || asset[1] !== version) continue;
+    const device = asset[2].toLowerCase();
+    if (!Object.hasOwn(DEVICES, device)) continue;
+    const id = `${device}-${channel}-${version}`;
+    if (ids.has(id)) throw new Error(`Ambiguous board image: ${id}`);
+    const digest = /^sha256:([0-9a-f]{64})$/i.exec(a.digest);
+    if (!digest || !(a.size > 0) || a.browser_download_url !==
+        `https://github.com/${REPO}/releases/download/${rel.tag}/${a.name}`) {
+      throw new Error(`Incomplete release asset metadata for ${a.name}`);
     }
-    if ([...wantSha].every((n) => shaByFile[n])) break;
-  }
-
-  for (const a of assets) {
-    if (!a.name.endsWith('.img.xz')) continue;
-    const device = boardOf(a.name);
-    if (!device || !DEVICES[device]) continue;
+    ids.add(id);
     usedDevices.add(device);
     images.push({
-      id: `${device}-${rel.channel}-${rel.version}`,
-      device,
-      channel: rel.channel,
-      osVersion: rel.version,
+      id, device, channel, osVersion: version,
       codename: CODENAME,
-      name: `Airwaves OS ${rel.version} (${SHORT[device] ?? device})`,
-      released: rel.released,
+      name: `Airwaves OS ${version} (${SHORT[device] ?? device})`,
+      released: rel.published_at.slice(0, 10),
       notesUrl: `https://github.com/${REPO}/releases/tag/${rel.tag}`,
-      url: a.url,
+      url: a.browser_download_url,
       compression: 'xz',
       downloadSize: a.size,
-      downloadSha256: shaByFile[a.name] ?? undefined,
-      minStorageBytes: 4 * 1024 * 1024 * 1024,
+      downloadSha256: digest[1],
+      // Leave room for the difference between advertised and usable 16 GB.
+      minStorageBytes: 14 * 1024 ** 3,
     });
   }
 }
 
+// Never overwrite the catalog on a partial API response or an unexplained
+// replacement. Inspect intended removals or replacements before regenerating.
+for (const old of previous.images) {
+  const found = images.find(i => i.id === old.id);
+  if (!found || found.url !== old.url || (old.downloadSha256 && old.downloadSha256 !== found.downloadSha256)) {
+    throw new Error(`Missing or changed image: ${old.id}`);
+  }
+}
+if (!images.length) throw new Error('No eligible board images');
+
 // mark newest per device+channel
 const cmp = (a, b) => a.split('.').map(Number).reduce((acc, n, i) => acc || n - b.split('.').map(Number)[i], 0);
+images.sort((a, b) => cmp(b.osVersion, a.osVersion) || a.id.localeCompare(b.id));
 for (const img of images) {
   const peers = images.filter((x) => x.device === img.device && x.channel === img.channel);
   img.latest = peers.every((p) => cmp(img.osVersion, p.osVersion) >= 0);
@@ -164,6 +151,8 @@ const catalog = {
   images,
   source: 'remote',
 };
-writeFileSync(new URL('./catalog.json', import.meta.url), JSON.stringify(catalog, null, 2) + '\n');
-console.log(`Wrote flasher/catalog.json: ${devices.length} devices, ${images.length} images`);
-for (const i of images) console.log(`  ${i.channel}  ${i.device}  ${i.osVersion}  ${(i.downloadSize/1e6|0)}MB  sha=${i.downloadSha256 ? 'yes' : 'NO'}`);
+// A no-op refresh should not change the file just to update the timestamp.
+if (JSON.stringify({ ...catalog, updated: previous.updated }) !== JSON.stringify(previous)) {
+  writeFileSync(output, JSON.stringify(catalog, null, 2) + '\n');
+}
+console.log(`flasher/catalog.json: ${devices.length} devices, ${images.length} images`);
