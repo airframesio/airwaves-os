@@ -24,7 +24,7 @@ build-x86: ## Build for x86 UEFI (mini PC / server)
 build-rpi4: ## Build for Raspberry Pi 4B
 	$(MAKE) build-image BOARD=rpi4b RELEASE=noble
 
-build-rpi5: ## Build for Raspberry Pi 5 (same rpi4b image; Armbian's rpi4b target covers Pi 3-5)
+build-rpi5: ## Legacy alias for the Pi 3/4 image (does not support Pi 5)
 	$(MAKE) build-image BOARD=rpi4b RELEASE=noble
 
 build-rock5b: ## Build for Rock 5B

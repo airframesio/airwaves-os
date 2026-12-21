@@ -26,15 +26,15 @@ Airwaves OS is a radio-focused operating system based on [Armbian](https://www.a
 
 | Board | Architecture | Release | Build / image |
 |-------|-------------|---------|---------------|
-| Raspberry Pi 3 / 4 / 5 | arm64 | Ubuntu Noble | `rpi4b` |
+| Raspberry Pi 3 / 4 | arm64 | Ubuntu Noble | `rpi4b` |
 | Rock 5B | arm64 | Debian Bookworm | `rock-5b` |
 | Orange Pi 5 | arm64 | Debian Bookworm | `orangepi5` |
 | x86 UEFI (mini PCs, servers) | amd64 | Debian Trixie | `uefi-x86` |
 
-> **Raspberry Pi 5:** there is no separate Pi 5 image. Armbian's `rpi4b` board
-> target covers all 64-bit Raspberry Pi models (3, 4, and 5), so the same image
-> boots all of them — flash the `rpi4b` image (published as
-> `airwaves-os-raspberrypi-3-4-5-*`). `make build-rpi5` builds it.
+Use [Airwaves Flasher](https://flasher.airwavesos.com/) to prepare install media.
+The `Rpi4b` image supports the 64-bit Raspberry Pi 3 and Pi 4. Its bcm2711
+kernel excludes Pi 5, 500 and CM5. See [supported devices](docs/NETBOOT.md#supported-devices)
+for the separate network boot requirements.
 
 ### SDR Support
 

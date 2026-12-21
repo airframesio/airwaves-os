@@ -622,8 +622,7 @@ jobs:
           for f in netinstall-*.tar; do sha256sum "$f" > "$f.sha256"; done
           ls -lh netinstall-*.tar
 
-      # The rpi4b image boots all 64-bit Raspberry Pi models (3/4/5), so publish
-      # it under a name Pi 5 users will recognize.
+      # Use the supported Pi model numbers in the artifact name.
       - name: Compute artifact name
         id: artname
         if: always()

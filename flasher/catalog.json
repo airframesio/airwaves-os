@@ -1,7 +1,7 @@
 {
   "schema": 1,
   "name": "Airwaves OS",
-  "updated": "2026-12-21T08:08:32Z",
+  "updated": "2026-12-21T08:13:09Z",
   "channels": [
     "stable",
     "beta",
@@ -231,8 +231,8 @@
     },
     {
       "id": "rpi4b",
-      "name": "Raspberry Pi 3 / 4 / 5",
-      "description": "Shared 64-bit Raspberry Pi image (Rpi4b).",
+      "name": "Raspberry Pi 3 / 4",
+      "description": "64-bit Rpi4b image for Pi 3 and 4. Does not support Pi 5, 500 or CM5.",
       "icon": "rpi",
       "arch": "arm64",
       "vendor": "Raspberry Pi",
