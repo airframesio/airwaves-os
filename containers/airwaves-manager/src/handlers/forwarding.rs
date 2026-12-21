@@ -192,7 +192,7 @@ pub async fn simulate_messages(
         };
 
         messages.push(DecodedMessage {
-            id: uuid::Uuid::new_v4().to_string(),
+            id: crate::event_id::fresh(decoder, node, "demo"),
             timestamp: chrono::Utc::now().to_rfc3339(),
             source_node: node.to_string(),
             decoder: decoder.to_string(),

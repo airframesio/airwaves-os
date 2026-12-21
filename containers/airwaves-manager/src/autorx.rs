@@ -1272,7 +1272,7 @@ fn frame_message(f: &Frame, hostname: &str) -> DecodedMessage {
         parts.push(format!("{p:.1} hPa"));
     }
     DecodedMessage {
-        id: format!("autorx-{}-{}", f.id, f.frame),
+        id: crate::event_id::observation(APP_ID, "archive", &f.id, &format!("{}:{}", f.frame, f.time)),
         timestamp: f.time.clone(),
         source_node: hostname.to_string(),
         decoder: APP_ID.to_string(),
@@ -2249,7 +2249,7 @@ mod tests {
         let m = frame_message(&f, "airwaves-test");
         assert_eq!(m.decoder, APP_ID);
         assert_eq!(m.message_type, "sonde");
-        assert_eq!(m.id, "autorx-DFM-12345678-1234");
+        assert_eq!(m.id, frame_message(&f, "renamed").id);
         assert!(m.raw.contains("DFM DFM-12345678"));
         assert!(m.raw.contains("-14.2 m/s"));
         assert_eq!(m.frequency.as_deref(), Some("403.010 MHz"));
