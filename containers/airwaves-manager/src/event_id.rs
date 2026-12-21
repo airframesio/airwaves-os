@@ -10,13 +10,18 @@ static NODE: OnceLock<String> = OnceLock::new();
 /// Freeze the device identity before starting collectors. On a damaged or
 /// unprovisioned device, use a process namespace instead of a shared hostname.
 pub fn set_node(device: &str) {
-    if !device.trim().is_empty() {
+    if NODE.get().is_none() && !device.trim().is_empty() {
         let _ = NODE.set(device.to_owned());
     }
 }
 
 pub fn observation(decoder: &str, receiver: &str, session: &str, record: &str) -> String {
-    let node = NODE.get_or_init(|| Uuid::new_v4().to_string());
+    // The temporary namespace must not fill NODE. Configuration may be
+    // repaired after the first observation.
+    static FALLBACK: OnceLock<String> = OnceLock::new();
+    let node = NODE
+        .get()
+        .unwrap_or_else(|| FALLBACK.get_or_init(|| Uuid::new_v4().to_string()));
     encode(node, decoder, receiver, session, record)
 }
 

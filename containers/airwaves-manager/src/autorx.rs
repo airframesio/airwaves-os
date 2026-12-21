@@ -1179,6 +1179,8 @@ pub struct Frame {
     pub sonde_type: Option<String>,
     pub frame: i64,
     pub time: String,
+    #[serde(skip)]
+    has_archive_time: bool,
     pub lat: f64,
     pub lon: f64,
     pub alt: f64,
@@ -1227,6 +1229,7 @@ fn sensor(v: &Value, invalid: f64) -> Option<f64> {
 }
 
 fn frame_of(id: &str, t: &Value) -> Option<Frame> {
+    let archive_time = text(&t["datetime"]);
     Some(Frame {
         id: id.to_string(),
         serial: serial_of(id),
@@ -1235,7 +1238,8 @@ fn frame_of(id: &str, t: &Value) -> Option<Frame> {
             .as_i64()
             .or_else(|| num(&t["frame"]).map(|f| f as i64))
             .unwrap_or(0),
-        time: text(&t["datetime"]).unwrap_or_else(|| Utc::now().to_rfc3339()),
+        has_archive_time: archive_time.is_some(),
+        time: archive_time.unwrap_or_else(|| Utc::now().to_rfc3339()),
         lat: num(&t["lat"])?,
         lon: num(&t["lon"])?,
         alt: num(&t["alt"]).unwrap_or(0.0),
@@ -1271,8 +1275,14 @@ fn frame_message(f: &Frame, hostname: &str) -> DecodedMessage {
     if let Some(p) = f.pressure {
         parts.push(format!("{p:.1} hPa"));
     }
+    // The display falls back to the poll time. Never key a frame on it.
+    let record = if f.has_archive_time {
+        format!("{}:{}", f.frame, f.time)
+    } else {
+        f.frame.to_string()
+    };
     DecodedMessage {
-        id: crate::event_id::observation(APP_ID, "archive", &f.id, &format!("{}:{}", f.frame, f.time)),
+        id: crate::event_id::observation(APP_ID, "archive", &f.id, &record),
         timestamp: f.time.clone(),
         source_node: hostname.to_string(),
         decoder: APP_ID.to_string(),
@@ -2241,6 +2251,16 @@ mod tests {
     }
 
     #[test]
+    fn archive_ids_ignore_synthetic_display_times() {
+        let mut f = frame_of("DFM-123", &json!({"frame": 27, "lat": 1, "lon": 2})).unwrap();
+        let first = frame_message(&f, "host");
+        f.time = "2026-12-21T08:00:00Z".into();
+        assert_eq!(first.id, frame_message(&f, "host").id);
+        f.frame += 1;
+        assert_ne!(first.id, frame_message(&f, "host").id);
+    }
+
+    #[test]
     fn frame_rows_for_live_messages() {
         let t = json!({ "type": "DFM", "frame": 1234, "datetime": "2026-12-14T06:00:00Z", "lat": 50.1, "lon": 8.6, "alt": 12000.5, "vel_v": -14.2, "temp": -273.0, "humidity": -1.0, "freq": "403.010 MHz", "snr": 18.0 });
         let f = frame_of("DFM-12345678", &t).unwrap();
@@ -2351,6 +2371,7 @@ mod tests {
             serial: id.into(),
             sonde_type: None,
             frame: 1,
+            has_archive_time: true,
             time: time.into(),
             lat: 0.0,
             lon: 0.0,
