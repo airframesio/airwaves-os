@@ -369,7 +369,9 @@ pub async fn reapply_app(
         app.env.insert(k, v);
     }
     let pinned = is_pinned_tag(&app, image_tag.as_deref());
-    let changed = !env.is_empty();
+    // Restore sends the entire recorded map. Treat identical settings
+    // like an automatic reapply, not a new source selection.
+    let changed = env.iter().any(|(key, value)| app.env.get(key) != Some(value));
     apply_app_overrides(&mut app, env, image_tag);
     if app.id == crate::xng::APP_ID {
         crate::xng::clear_session_records(&mut app.env);
@@ -399,6 +401,11 @@ pub async fn reapply_app(
     )
     .await?;
 
+    // A previously configured feeder can keep forwarding native frames.
+    // Disable only the unverified clock before building the MLAT endpoints.
+    if !changed {
+        crate::location::migrate_xng_mlat(&mut app);
+    }
     // Before the MLAT check: it settles whether this feeder sends MLAT.
     if app.id == crate::airplaneslive::APP_ID {
         crate::airplaneslive::prepare(&mut app);
