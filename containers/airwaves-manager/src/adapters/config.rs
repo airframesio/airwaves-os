@@ -97,13 +97,6 @@ impl ConfigPort for ConfigAdapter {
         Ok(config)
     }
 
-    /// Replace the whole config (PUT /config). Takes the write lock, so it
-    /// waits for an edit in progress. To change part of the config use
-    /// `edit_config`.
-    async fn write_config(&self, config: &AirwavesConfig) -> Result<(), AppError> {
-        let _lock = self.lock.lock().await;
-        self.store(config).await
-    }
 }
 
 #[cfg(test)]
@@ -173,7 +166,6 @@ mod tests {
         }
         let c = adapter.edit_config().await.unwrap();
         assert_eq!(c.device.name, "n");
-        drop(c);
-        adapter.write_config(&base()).await.unwrap();
+        c.save().await.unwrap();
     }
 }

@@ -35,7 +35,6 @@ pub trait HardwarePort {
 #[allow(async_fn_in_trait)]
 pub trait ConfigPort {
     async fn read_config(&self) -> Result<AirwavesConfig, AppError>;
-    async fn write_config(&self, config: &AirwavesConfig) -> Result<(), AppError>;
 }
 
 /// Port for the system updater.
