@@ -2,7 +2,7 @@ use axum::extract::{Path, State};
 use axum::Json;
 use serde::Deserialize;
 
-use crate::domain::CatalogApp;
+use crate::domain::{CatalogApp, ContainerInfo};
 use crate::ports::{ConfigPort, DockerPort, HardwarePort};
 use crate::{AppError, AppState};
 
@@ -239,6 +239,10 @@ pub async fn install_app(
     State(state): State<AppState>,
     Json(req): Json<InstallRequest>,
 ) -> Result<Json<crate::domain::ContainerInfo>, AppError> {
+    crate::routes::receiver::finish(req.receiver_revision.is_some(), install(state, req)).await
+}
+
+async fn install(state: AppState, req: InstallRequest) -> Result<Json<ContainerInfo>, AppError> {
     require_supported_app(&req.app_id)?;
     let route_edit = crate::routes::EDIT.lock().await;
     let catalog = load_catalog().await;
@@ -269,10 +273,8 @@ pub async fn install_app(
 
     let mut config = state.config.read_config().await?;
     if let Some(expected) = req.receiver_revision.as_deref() {
-        let name = format!("airwaves-{}", app.id);
-        let rows = state.docker.list_containers().await?;
-        let client = rows.iter().find(|c| c.name.trim_start_matches('/') == name);
-        crate::routes::receiver::check(&config, &app.id, client.map(|c| c.state.as_str()), expected, true)?;
+        let client = crate::routes::receiver::find(&state, &app.id).await?;
+        crate::routes::receiver::check(&config, &app.id, client.as_ref(), expected, true)?;
     }
     let before = config.clone();
     let released = crate::xng_radios::plan_reclaim(&state, &req.reclaim, &mut config).await?;
@@ -323,6 +325,12 @@ pub async fn install_app(
         None
     };
 
+    if req.receiver_revision.is_some() {
+        let container = install_receiver(&state, &config, &app, pinned, None).await?;
+        drop(route_edit);
+        reapply_source_apps(&state, &app.id, reapply_sources).await;
+        return Ok(Json(container));
+    }
     let installed = state.docker.install_app(&with_position(&app, &config)).await;
     if app.id == crate::xng::APP_ID {
         crate::xng::finish_station(installed.is_ok()).await;
@@ -375,7 +383,12 @@ pub async fn update_app_config(
     if !req.reclaim.is_empty() && requested_id != crate::xng::APP_ID {
         return Err(AppError::BadRequest("Only xng can take radios from other apps.".into()));
     }
-    Ok(Json(reapply_with_reclaim(&state, &requested_id, req.env, req.image_tag, &req.reclaim, req.receiver_revision.as_deref()).await?))
+    crate::routes::receiver::finish(req.receiver_revision.is_some(), async move {
+        reapply_with_reclaim(
+            &state, &requested_id, req.env, req.image_tag, &req.reclaim,
+            req.receiver_revision.as_deref(),
+        ).await.map(Json)
+    }).await
 }
 
 /// Recreate an installed app from the current catalog entry plus its recorded
@@ -409,22 +422,19 @@ async fn reapply_with_reclaim(
 
     let mut config = state.config.read_config().await?;
     // Preserve a dedicated client's pause across location and image updates.
-    let mut stopped = None;
-    let mut receiver_state = None;
-    if matches!(requested_id, "plane-watch" | "airplanes-live") {
-        let name = format!("airwaves-{requested_id}");
-        if let Some(c) = state.docker.list_containers().await?.into_iter().find(|c| c.name.trim_start_matches('/') == name) {
-            receiver_state = Some(c.state.clone());
-            match c.state.as_str() {
-                "created" | "exited" => stopped = Some(c.id),
-                "running" => {}
-                _ => return Err(AppError::BadRequest("Wait for the feeder to settle before updating it.".into())),
-            }
-        }
-    }
+    let client = if matches!(requested_id, "plane-watch" | "airplanes-live") {
+        crate::routes::receiver::find(state, requested_id).await?
+    } else {
+        None
+    };
     if let Some(expected) = receiver_revision {
-        crate::routes::receiver::check(&config, requested_id, receiver_state.as_deref(), expected, false)?;
+        crate::routes::receiver::check(&config, requested_id, client.as_ref(), expected, false)?;
     }
+    let stopped = match client.as_ref().map(|c| c.state.as_str()) {
+        Some("created" | "exited") => client.as_ref().map(|c| c.id.as_str()),
+        Some("running") | None => None,
+        _ => return Err(AppError::BadRequest("Wait for the feeder to settle before updating it.".into())),
+    };
     if requested_id == crate::xng::APP_ID {
         // xng's radio records are rewritten on every apply, so a converter
         // offset typed onto one (`offset=120M`) becomes the radio's setting.
@@ -515,7 +525,13 @@ async fn reapply_with_reclaim(
         None
     };
 
-    let installed = state.docker.replace_app(&with_position(&app, &config), stopped.as_deref()).await;
+    if receiver_revision.is_some() {
+        let container = install_receiver(state, &config, &app, pinned, client.as_ref()).await?;
+        drop(route_edit);
+        reapply_source_apps(state, &app.id, reapply_sources).await;
+        return Ok(container);
+    }
+    let installed = state.docker.replace_app(&with_position(&app, &config), stopped).await;
     if app.id == crate::xng::APP_ID {
         crate::xng::finish_station(installed.is_ok()).await;
     }
@@ -997,6 +1013,23 @@ pub fn recorded_app_env(
         .unwrap_or_default()
 }
 
+// Only guarded dedicated clients reach this path. Keep the previous container
+// until the new settings are verified on disk. Never record filled coordinates.
+async fn install_receiver(
+    state: &AppState,
+    config: &crate::domain::AirwavesConfig,
+    app: &CatalogApp,
+    pinned: bool,
+    previous: Option<&ContainerInfo>,
+) -> Result<ContainerInfo, AppError> {
+    let save = async {
+        let mut edit = state.config.edit_config().await?;
+        upsert_app(&mut edit, app, pinned);
+        edit.save_verified().await
+    };
+    state.docker.replace_receiver(&with_position(app, config), previous, save).await
+}
+
 /// Add (or update) an app entry in config.apps.
 async fn record_installed_app(
     state: &AppState,
@@ -1004,6 +1037,11 @@ async fn record_installed_app(
     pinned: bool,
 ) -> Result<(), AppError> {
     let mut config = state.config.edit_config().await?;
+    upsert_app(&mut config, app, pinned);
+    config.save().await.map(drop)
+}
+
+fn upsert_app(config: &mut crate::domain::AirwavesConfig, app: &CatalogApp, pinned: bool) {
     let mut apps: Vec<serde_json::Value> = match config.apps.take() {
         serde_json::Value::Array(a) => a,
         _ => Vec::new(),
@@ -1011,7 +1049,6 @@ async fn record_installed_app(
     apps.retain(|e| e.get("id").and_then(|v| v.as_str()) != Some(app.id.as_str()));
     apps.push(installed_record(app, pinned));
     config.apps = serde_json::Value::Array(apps);
-    config.save().await.map(drop)
 }
 
 /// Remove an app entry from config.apps.
