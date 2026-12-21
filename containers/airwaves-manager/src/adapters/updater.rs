@@ -288,8 +288,13 @@ impl UpdaterAdapter {
                 Some((_, prev)) => {
                     let from = field(prev, "version");
                     if from != to {
+                        // Pinned apps refresh their recorded image without switching tags.
+                        let installed = record(id);
+                        if installed.and_then(|r| r["pinned"].as_bool()) == Some(true) {
+                            continue;
+                        }
                         // Catalog updates can precede the actual app upgrade.
-                        let from = record(id)
+                        let from = installed
                             .and_then(|r| r["image"].as_str())
                             .and_then(crate::auto_update::image_tag)
                             .filter(|tag| Self::parse_version(tag).is_some())
@@ -919,6 +924,17 @@ mod tests {
         assert_eq!(d[0].to.as_deref(), Some("0.34.0"));
         assert_eq!(d[1].change, "added");
         assert_eq!(d[2].change, "removed");
+    }
+
+    #[test]
+    fn catalog_diff_skips_pinned_version_changes() {
+        let old = [serde_json::json!({"id":"xng","version":"0.43.1"})];
+        let new = [serde_json::json!({"id":"xng","version":"0.43.2"})];
+        let mut record = serde_json::json!({"id":"xng","image":"xng:0.42.0","pinned":true});
+        assert!(UpdaterAdapter::diff_catalog(&old, &new, std::slice::from_ref(&record)).is_empty());
+        record["pinned"] = serde_json::json!(false);
+        let changes = UpdaterAdapter::diff_catalog(&old, &new, &[record]);
+        assert_eq!(changes[0].from.as_deref(), Some("0.42.0"));
     }
 
     #[test]

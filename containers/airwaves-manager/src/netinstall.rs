@@ -202,9 +202,9 @@ fn xng_env(station: &Station) -> std::collections::HashMap<String, String> {
     let flag = |b: Option<bool>, default: bool| b.unwrap_or(default).to_string();
     env.insert(
         crate::xng::FEED_KEY.to_string(),
-        flag(x.feed_airframes, true),
+        flag(x.feed_airframes, false),
     );
-    env.insert(crate::xng::ATC_FEED_KEY.to_string(), flag(x.atc_feed, true));
+    env.insert(crate::xng::ATC_FEED_KEY.to_string(), flag(x.atc_feed, false));
     env.insert(
         crate::xng::TRANSCRIBE_KEY.to_string(),
         flag(x.transcribe, false),
@@ -430,30 +430,32 @@ async fn first_boot(state: &AppState, mut file: NetinstallFile) {
     // 3. Register the station, then start xng.
     let mut outcome = serde_json::json!({ "stage": "done", "username": username });
     if let Some(s) = &station {
-        let reg = match access_token.as_deref() {
-            Some(token) => crate::airframes::register_station_body(token, station_body(s)).await,
-            None => serde_json::json!({ "status": "skipped", "reason": "no access token" }),
-        };
-        if let Some(id) = reg.get("station_id") {
-            outcome["station_id"] = id.clone();
-        }
-        outcome["ident"] = serde_json::json!(s.ident.trim().to_uppercase());
-        if matches!(
-            reg["status"].as_str(),
-            Some("created" | "claimed" | "exists")
-        ) {
-            let mut r =
-                serde_json::json!({ "stage": "station_registered", "ident": outcome["ident"] });
+        if s.xng.as_ref().and_then(|x| x.feed_airframes) == Some(true) {
+            let reg = match access_token.as_deref() {
+                Some(token) => crate::airframes::register_station_body(token, station_body(s)).await,
+                None => serde_json::json!({ "status": "skipped", "reason": "no access token" }),
+            };
             if let Some(id) = reg.get("station_id") {
-                r["station_id"] = id.clone();
+                outcome["station_id"] = id.clone();
             }
-            report(&enroll, r).await;
-        } else {
-            outcome["message"] = serde_json::json!(format!(
-                "station {}: {}",
-                reg["status"].as_str().unwrap_or("error"),
-                reg["message"].as_str().unwrap_or("")
-            ));
+            outcome["ident"] = serde_json::json!(s.ident.trim().to_uppercase());
+            if matches!(
+                reg["status"].as_str(),
+                Some("created" | "claimed" | "exists")
+            ) {
+                let mut r =
+                    serde_json::json!({ "stage": "station_registered", "ident": outcome["ident"] });
+                if let Some(id) = reg.get("station_id") {
+                    r["station_id"] = id.clone();
+                }
+                report(&enroll, r).await;
+            } else {
+                outcome["message"] = serde_json::json!(format!(
+                    "station {}: {}",
+                    reg["status"].as_str().unwrap_or("error"),
+                    reg["message"].as_str().unwrap_or("")
+                ));
+            }
         }
         match start_xng(state, s).await {
             Ok(msg) => tracing::info!("Network install: {msg}"),

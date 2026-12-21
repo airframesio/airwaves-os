@@ -368,12 +368,7 @@ pub(crate) async fn poll_device_code(device_code: &str) -> Result<TokenPoll, App
 /// receiver location, or None when xng has no station ID yet.
 fn station_request(config: &crate::domain::AirwavesConfig) -> Option<serde_json::Value> {
     let env = crate::handlers::apps::recorded_app_env(config, crate::xng::APP_ID);
-    let ident = crate::xng::normalize_station_id(
-        env.get(crate::xng::STATION_ID_KEY)
-            .map(String::as_str)
-            .unwrap_or(""),
-    )
-    .ok()?;
+    let ident = crate::xng::shared_station_id(&env)?;
     let mut body = serde_json::json!({ "ident": ident });
     // Only what the Airframes location sharing level allows.
     if let Some((lat, lon)) = crate::location::airframes_position(config) {
@@ -588,7 +583,7 @@ mod tests {
 
     #[test]
     fn station_request_uses_the_xng_station_id_and_location() {
-        let apps = serde_json::json!([{ "id": "xng", "env": { "XNG_STATION_ID": " xx-ksea " } }]);
+        let apps = serde_json::json!([{ "id": "xng", "env": { "XNG_FEED_AIRFRAMES": "true", "XNG_STATION_ID": " xx-ksea " } }]);
         assert_eq!(
             super::station_request(&config(47.45, -122.3, apps.clone())),
             Some(serde_json::json!({ "ident": "XX-KSEA", "latitude": 47.45, "longitude": -122.3 }))
@@ -606,7 +601,7 @@ mod tests {
             super::station_request(&config(47.0, -122.0, serde_json::json!([]))),
             None
         );
-        let bad = serde_json::json!([{ "id": "xng", "env": { "XNG_STATION_ID": "XX KSEA" } }]);
+        let bad = serde_json::json!([{ "id": "xng", "env": { "XNG_FEED_AIRFRAMES": "true", "XNG_STATION_ID": "XX KSEA" } }]);
         assert_eq!(super::station_request(&config(47.0, -122.0, bad)), None);
     }
 

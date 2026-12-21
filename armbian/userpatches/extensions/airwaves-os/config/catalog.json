@@ -27,11 +27,11 @@
       "XNG_STATION_ID": "",
       "XNG_MODES": "",
       "XNG_CHANNELS": "",
-      "XNG_FEED_AIRFRAMES": "true",
+      "XNG_FEED_AIRFRAMES": "false",
       "XDG_CONFIG_HOME": "/etc/xng",
       "TZ": "UTC",
       "XNG_AIRBAND_CHANNELS": "",
-      "XNG_ATC_FEED": "true",
+      "XNG_ATC_FEED": "false",
       "XNG_ATC_STATION_NAME": "",
       "XNG_TRANSCRIBE": "false",
       "XNG_SONDE_SCAN": "true",
@@ -42,7 +42,8 @@
       "XNG_APRS": "false",
       "XNG_APRS_CALLSIGN": "",
       "XNG_WEB_UI": "true",
-      "XNG_AIRFRAMES_DRONES": "true"
+      "XNG_AIRFRAMES_STDC": "false",
+      "XNG_AIRFRAMES_DRONES": "false"
     },
     "config_fields": [
       {
@@ -50,8 +51,8 @@
         "label": "Station ID",
         "kind": "text",
         "default": "",
-        "required": true,
-        "help": "Your Airframes station ident, for example XX-KSEA. xng adds -ACARS, -VDL2, -HFDL and so on per mode."
+        "required": false,
+        "help": "Only needed to feed Airframes. Your station ident, for example XX-KSEA. xng adds -ACARS, -VDL2, -HFDL and so on per mode."
       },
       {
         "key": "XNG_WEB_UI",
@@ -85,7 +86,7 @@
         "key": "XNG_FEED_AIRFRAMES",
         "label": "Feed Airframes",
         "kind": "select",
-        "default": "true",
+        "default": "false",
         "options": [
           "true",
           "false"
@@ -94,16 +95,25 @@
         "help": "Send decoded messages to Airframes.io."
       },
       {
+        "key": "XNG_AIRFRAMES_STDC",
+        "label": "Share Inmarsat STD-C",
+        "kind": "select",
+        "default": "false",
+        "options": ["true", "false"],
+        "required": false,
+        "help": "Include maritime STD-C messages when Airframes sharing is enabled and the gateway supports them."
+      },
+      {
         "key": "XNG_AIRFRAMES_DRONES",
         "label": "Feed drone detections to Airframes",
         "kind": "select",
-        "default": "true",
+        "default": "false",
         "options": [
           "true",
           "false"
         ],
         "required": false,
-        "help": "Send drones found by the drone modes (Remote ID, DJI DroneID, drone links, FPV video) to Airframes. On by default; it matters only when a radio runs a drone mode. xng sends them only once Airframes takes drone reports, so they start flowing by themselves. Off keeps them on this device. Needs xng 0.37 or newer."
+        "help": "Send drones found by the drone modes (Remote ID, DJI DroneID, drone links, FPV video) to Airframes. Off by default. This applies only when a radio runs a drone mode. xng sends them only once Airframes takes drone reports, so they start flowing by themselves. Off keeps them on this device. Needs xng 0.37 or newer."
       },
       {
         "key": "XNG_AIRBAND_CHANNELS",
@@ -117,7 +127,7 @@
         "key": "XNG_ATC_FEED",
         "label": "Feed ATC audio to Airframes",
         "kind": "select",
-        "default": "true",
+        "default": "false",
         "options": [
           "true",
           "false"
@@ -1196,10 +1206,11 @@
         "id": "airframes-acarsdec",
         "name": "Airframes.io ACARS",
         "feed_type": "raw_stream",
-        "protocol": "tcp",
+        "protocol": "udp",
         "host": "feed.airframes.io",
         "port": 5550,
-        "description": "Optional ACARS forwarding destination."
+        "enabled": false,
+        "description": "ACARS flat JSON. Reference only. Saving this record does not start forwarding."
       },
       {
         "id": "custom-acarsdec",
@@ -1301,10 +1312,11 @@
         "id": "airframes-dumpvdl2",
         "name": "Airframes.io VDL2",
         "feed_type": "raw_stream",
-        "protocol": "tcp",
+        "protocol": "udp",
         "host": "feed.airframes.io",
-        "port": 5555,
-        "description": "Optional VDL2 forwarding destination."
+        "port": 5552,
+        "enabled": false,
+        "description": "VDL2 decoded JSON. Reference only. Saving this record does not start forwarding."
       },
       {
         "id": "custom-dumpvdl2",
@@ -1392,7 +1404,8 @@
         "protocol": "tcp",
         "host": "feed.airframes.io",
         "port": 5556,
-        "description": "Optional HFDL forwarding destination."
+        "enabled": false,
+        "description": "HFDL decoded JSON, one object per line. Reference only. Saving this record does not start forwarding."
       },
       {
         "id": "custom-dumphfdl",
@@ -1482,10 +1495,11 @@
         "id": "airframes-acars-router",
         "name": "Airframes.io Datalink",
         "feed_type": "raw_stream",
-        "protocol": "tcp",
+        "protocol": "udp",
         "host": "feed.airframes.io",
         "port": 5550,
-        "description": "Optional datalink forwarding destination."
+        "enabled": false,
+        "description": "ACARS flat JSON only. Reference only. Saving this record does not start forwarding."
       },
       {
         "id": "acarshub-router",
@@ -1571,15 +1585,6 @@
       }
     ],
     "suggested_feeds": [
-      {
-        "id": "marinetraffic-ais-catcher",
-        "name": "MarineTraffic AIS",
-        "feed_type": "raw_stream",
-        "protocol": "udp",
-        "host": "5.9.207.224",
-        "port": 5321,
-        "description": "Optional AIS feed destination."
-      },
       {
         "id": "custom-ais-catcher",
         "name": "Custom AIS Output",
@@ -3027,15 +3032,6 @@
       }
     ],
     "suggested_feeds": [
-      {
-        "id": "marinetraffic-shipfeeder",
-        "name": "MarineTraffic AIS",
-        "feed_type": "dedicated_app",
-        "protocol": "udp",
-        "host": "5.9.207.224",
-        "port": 5321,
-        "description": "Track the MarineTraffic AIS feed configured through Ship Feeder."
-      },
       {
         "id": "custom-shipfeeder",
         "name": "Custom AIS Feed",
