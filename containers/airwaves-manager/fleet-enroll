@@ -1,0 +1,32 @@
+#!/bin/sh
+# Run locally inside the manager. The key is never a command-line argument.
+set -eu
+umask 077
+primary=${1:-}
+server=${2:-}
+case "$primary" in
+  ''|*[!a-zA-Z0-9_-]*) echo "Usage: fleet-enroll self|PRIMARY_NODE_ID [https://headscale.example.org]" >&2; exit 2 ;;
+esac
+case "$server" in
+  ''|https://?*) ;;
+  *) echo 'Use an HTTPS coordinator.' >&2; exit 2 ;;
+esac
+dir="${AIRWAVES_CONFIG_DIR:-/etc/airwaves}/fleet-vpn"
+if [ -e "$dir" ]; then
+  echo 'Fleet VPN already configured. Revoke the old identity before changing trust.' >&2
+  exit 1
+fi
+if [ -t 0 ]; then
+  printf 'One-use VPN enrollment key: ' >&2
+  trap 'stty echo' EXIT
+  trap 'exit 1' INT TERM HUP
+  stty -echo
+fi
+IFS= read -r key
+if [ -t 0 ]; then stty echo; printf '\n' >&2; fi
+[ -n "$key" ] || exit 2
+mkdir -m 700 "$dir"
+printf '%s\n' "$primary" > "$dir/primary"
+printf '%s\n' "$server" > "$dir/server"
+printf '%s\n' "$key" > "$dir/auth-key"
+echo 'Restart the manager to connect. Check Fleet for this device’s VPN node ID.'

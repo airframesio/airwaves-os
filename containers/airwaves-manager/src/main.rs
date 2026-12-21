@@ -17,6 +17,7 @@ mod location;
 mod auto_update;
 mod autorx;
 mod backup;
+mod fleet_vpn;
 mod device_analytics;
 mod domain;
 mod event_id;
@@ -342,6 +343,7 @@ fn spawn_apps_network_join(docker: Arc<adapters::DockerAdapter>) {
         state.events_tx.clone(),
     );
 
+    fleet_vpn::serve(state.clone());
     let app = api_router(state);
 
     let addr = SocketAddr::from(([0, 0, 0, 0], 8080));
