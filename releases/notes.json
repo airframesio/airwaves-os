@@ -3,6 +3,18 @@
   "_comment": "Plain-language notes for each Airwaves OS release, shown on the control panel's Updates page. Add an entry before pinning a release (scripts/pin-manifest.py checks). Areas: manager (System manager), control (Control panel), catalog (App catalog: app versions), system (host OS files and scripts).",
   "releases": [
     {
+      "version": "1.0.79",
+      "released": "2026-12-20",
+      "title": "Radiosonde telemetry improvements",
+      "summary": "XNG reports the clock used by RS41 sondes and improves DFM-17 identification.",
+      "changes": [
+        {
+          "area": "catalog",
+          "text": "XNG 0.43.2 preserves the transmitted RS41 time for SondeHub, supports newer UTC frames and improves DFM-17 temperature readings. It also fixes shared radio shutdown and Aero synchronization."
+        }
+      ]
+    },
+    {
       "version": "1.0.78",
       "released": "2026-12-20",
       "title": "Satellite decoder updates",
