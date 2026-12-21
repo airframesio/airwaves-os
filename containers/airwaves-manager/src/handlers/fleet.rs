@@ -2,6 +2,7 @@ use axum::extract::State;
 use axum::Json;
 use serde::{Deserialize, Serialize};
 
+use crate::fleet_vpn;
 use crate::ports::ConfigPort;
 use crate::{AppError, AppState};
 
@@ -13,6 +14,8 @@ pub struct FleetNode {
     pub ip: String,
     pub status: String,
     pub role: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub vpn_id: Option<String>,
     pub mode: String,
     #[serde(default)]
     pub forwarding_target: Option<String>,
@@ -32,6 +35,7 @@ pub struct FleetNode {
 
 #[derive(Debug, Serialize)]
 pub struct FleetStatus {
+    pub vpn: Option<fleet_vpn::Network>,
     pub local_node: FleetNode,
     pub peers: Vec<FleetNode>,
 }
@@ -52,13 +56,15 @@ pub async fn get_fleet(State(state): State<AppState>) -> Result<Json<FleetStatus
     let (rate, series) = message_activity(
         serde_json::to_value(crate::message_stats::snapshot(60, 5)).unwrap_or_default(),
     );
+    let vpn = fleet_vpn::network().await;
     let local_node = FleetNode {
         id: config.device.id.clone(),
         name: config.device.name.clone(),
         hostname: sys_info.hostname.clone(),
         ip: get_primary_ip(),
         status: "online".to_string(),
-        role: "primary".to_string(),
+        role: vpn.as_ref().map_or("primary", |n| n.role).to_string(),
+        vpn_id: vpn.as_ref().map(|n| n.node_id.clone()),
         mode: "standalone".to_string(),
         forwarding_target: None,
         last_seen: chrono::Utc::now()
@@ -77,9 +83,11 @@ pub async fn get_fleet(State(state): State<AppState>) -> Result<Json<FleetStatus
         .unwrap_or_default();
 
     // Ask every peer at once, so one slow device doesn't hold up the page.
-    let live_peers = futures::future::join_all(peers.into_iter().map(refresh_peer)).await;
+    let live_peers =
+        futures::future::join_all(peers.into_iter().map(|p| refresh_peer(p, vpn.as_ref()))).await;
 
     Ok(Json(FleetStatus {
+        vpn,
         local_node,
         peers: live_peers,
     }))
@@ -98,14 +106,31 @@ pub async fn pair_node(
     State(state): State<AppState>,
     Json(req): Json<PairRequest>,
 ) -> Result<Json<FleetNode>, AppError> {
-    let addr = PeerAddr::parse(&req.ip).map_err(AppError::BadRequest)?;
-    let remote_info = find_peer(&addr).await.map_err(AppError::BadRequest)?;
+    let vpn = fleet_vpn::network().await;
+    let (remote_info, vpn_id) = if let Some(n) = vpn {
+        let target = n.target(req.ip.trim()).ok_or_else(|| {
+            AppError::BadRequest("Choose a visible VPN node from a connected primary.".into())
+        })?;
+        let client =
+            fleet_vpn::client().map_err(|_| AppError::BadRequest("VPN unavailable".into()))?;
+        let base = format!("http://{}:9443", target.ip);
+        let info = fetch_info(&client, &base).await.map_err(|_| {
+            AppError::BadRequest(
+                "No VPN response. Check the secondary’s primary ID and network access rules."
+                    .into(),
+            )
+        })?;
+        (info, Some(target.id.clone()))
+    } else {
+        let addr = PeerAddr::parse(&req.ip).map_err(AppError::BadRequest)?;
+        (find_peer(&addr).await.map_err(AppError::BadRequest)?, None)
+    };
 
     let mut config = state.config.edit_config().await?;
     if !config.device.id.is_empty() && remote_info.device_id == config.device.id {
         return Err(AppError::BadRequest(format!(
             "{} is this device. Enter the address of the other Airwaves OS device.",
-            addr.authority()
+            remote_info.address
         )));
     }
 
@@ -119,6 +144,7 @@ pub async fn pair_node(
         ip: remote_info.address.clone(),
         status: "online".to_string(),
         role: "secondary".to_string(),
+        vpn_id,
         mode: "standalone".to_string(),
         forwarding_target: None,
         last_seen: chrono::Utc::now()
@@ -136,7 +162,20 @@ pub async fn pair_node(
         .unwrap_or_default();
 
     // Replace an earlier entry for the same device or address.
-    peers.retain(|p| p.ip != new_peer.ip && p.id != new_peer.id);
+    if peers.iter().any(|p| {
+        p.vpn_id.is_some()
+            && p.vpn_id != new_peer.vpn_id
+            && (p.id == new_peer.id || p.ip == new_peer.ip)
+    }) {
+        return Err(AppError::BadRequest(
+            "Unpair the previous VPN identity before replacing it.".into(),
+        ));
+    }
+    peers.retain(|p| {
+        p.ip != new_peer.ip
+            && p.id != new_peer.id
+            && (p.vpn_id.is_none() || p.vpn_id != new_peer.vpn_id)
+    });
     peers.push(new_peer.clone());
 
     let peers_value = serde_json::to_value(&peers)?;
@@ -165,6 +204,10 @@ pub async fn unpair_node(
         .and_then(|v| serde_json::from_value(v.clone()).ok())
         .unwrap_or_default();
 
+    let pinned = peers
+        .iter()
+        .find(|p| p.id == id || p.ip == id)
+        .and_then(|p| p.vpn_id.clone());
     peers.retain(|p| p.id != id && p.ip != id);
 
     if let Some(obj) = config.apps.as_object_mut() {
@@ -173,7 +216,24 @@ pub async fn unpair_node(
 
     config.save().await?;
 
-    Ok(Json(serde_json::json!({"status": "unpaired", "id": id})))
+    let mut disconnected = None;
+    if let Some(pin) = pinned {
+        disconnected = Some(false);
+        if let (Some(n), Ok(client)) = (fleet_vpn::network().await, fleet_vpn::client()) {
+            if let Some(peer) = n.target(&pin) {
+                disconnected = Some(
+                    client
+                        .post(format!("http://{}:9443/disconnect", peer.ip))
+                        .send()
+                        .await
+                        .is_ok_and(|r| r.status().is_success()),
+                );
+            }
+        }
+    }
+    Ok(Json(
+        serde_json::json!({"status": "unpaired", "id": id, "secondary_paused":disconnected}),
+    ))
 }
 
 /// A device found by a network scan.
@@ -200,6 +260,23 @@ pub async fn discover_nodes(
         .get("fleet_peers")
         .and_then(|v| serde_json::from_value(v.clone()).ok())
         .unwrap_or_default();
+    if let Some(n) = fleet_vpn::network().await {
+        return Ok(Json(
+            n.peers
+                .iter()
+                .filter(|p| n.target(&p.id).is_some())
+                .map(|p| DiscoveredNode {
+                    hostname: p.hostname.clone(),
+                    ip: p.ip.to_string(),
+                    port: 9443,
+                    address: p.id.clone(),
+                    already_paired: existing_peers
+                        .iter()
+                        .any(|peer| peer.vpn_id.as_ref() == Some(&p.id)),
+                })
+                .collect(),
+        ));
+    }
     let paired: std::collections::HashSet<String> = existing_peers
         .iter()
         .filter_map(|p| PeerAddr::parse(&p.ip).ok())
@@ -511,13 +588,30 @@ fn parse_ip_addr_json(json: &serde_json::Value) -> Vec<String> {
 }
 
 /// Fills a peer's live status, health and message rate.
-async fn refresh_peer(mut peer: FleetNode) -> FleetNode {
-    let client = match reqwest::Client::builder()
-        .timeout(std::time::Duration::from_secs(3))
-        .build()
-    {
-        Ok(c) => c,
-        Err(_) => return peer,
+async fn refresh_peer(mut peer: FleetNode, vpn: Option<&fleet_vpn::Network>) -> FleetNode {
+    peer.status = "offline".into();
+    peer.overview = None;
+    peer.messages_per_minute = None;
+    peer.message_series = None;
+    let client = match (vpn, peer.vpn_id.as_deref()) {
+        (Some(n), Some(id)) => {
+            let Some(target) = n.target(id) else {
+                return peer;
+            };
+            peer.ip = format!("{}:9443", target.ip);
+            let Ok(client) = fleet_vpn::client() else {
+                return peer;
+            };
+            client
+        }
+        (None, None) => match reqwest::Client::builder()
+            .timeout(std::time::Duration::from_secs(3))
+            .build()
+        {
+            Ok(c) => c,
+            Err(_) => return peer,
+        },
+        _ => return peer,
     };
     let base = format!("{}/api/v1", peer_base_url(&peer.ip));
     let get_json = |path: &'static str| {
@@ -536,7 +630,8 @@ async fn refresh_peer(mut peer: FleetNode) -> FleetNode {
         get_json("/messages/stats?minutes=60&bucket=5"),
     );
     // Older managers may lack an endpoint; /health still says it's up.
-    let reachable = overview.is_some() || stats.is_some() || probe_peer(&peer.ip).await;
+    let reachable =
+        overview.is_some() || stats.is_some() || (vpn.is_none() && probe_peer(&peer.ip).await);
     peer.status = if reachable { "online" } else { "offline" }.to_string();
     if reachable {
         peer.last_seen = chrono::Utc::now()
@@ -783,6 +878,20 @@ mod tests {
         });
         assert_eq!(message_activity(stats), (Some(12.5), Some(vec![3, 0, 9])));
         assert_eq!(message_activity(serde_json::json!({})), (None, None));
+    }
+
+    #[tokio::test]
+    async fn pinned_peer_never_downgrades_when_vpn_is_removed() {
+        let peer: FleetNode = serde_json::from_value(serde_json::json!({
+            "id":"id","hostname":"remote","name":"Remote","ip":"127.0.0.1",
+            "status":"online","role":"secondary","mode":"standalone",
+            "last_seen":"before","vpn_id":"pinned","messages_per_minute":12
+        }))
+        .unwrap();
+        let offline = refresh_peer(peer, None).await;
+        assert_eq!(offline.status, "offline");
+        assert!(offline.messages_per_minute.is_none());
+        assert_eq!(offline.last_seen, "before");
     }
 
     #[test]

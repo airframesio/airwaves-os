@@ -40,6 +40,11 @@ jobs:
       - name: Test
         run: cargo test --locked
 
+      - name: Test local invitations and hosted enrollment
+        run: |
+          cargo build --locked
+          PATH="$PWD/target/debug:$PATH" bash tests/invitations.sh
+
   docker:
     runs-on: ubuntu-latest
     steps:
@@ -51,5 +56,10 @@ jobs:
           context: containers/airwaves-manager
           platforms: linux/amd64
           push: false
+          load: true
+          tags: fleet-test
           cache-from: type=gha,scope=manager-check
           cache-to: type=gha,mode=max,scope=manager-check
+      - name: Pair and forward across isolated networks
+        timeout-minutes: 8
+        run: bash containers/airwaves-manager/tests/fleet.sh

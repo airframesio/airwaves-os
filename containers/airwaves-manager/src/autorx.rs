@@ -1747,7 +1747,9 @@ async fn poll(
         .lock()
         .unwrap_or_else(|e| e.into_inner());
     for f in &frames {
-        b.push_back(frame_message(f, hostname));
+        let msg = frame_message(f, hostname);
+        crate::fleet_feed::local(&msg);
+        b.push_back(msg);
         while b.len() > BUFFER_CAP {
             b.pop_front();
         }

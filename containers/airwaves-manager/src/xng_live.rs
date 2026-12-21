@@ -293,6 +293,7 @@ async fn poll(
     }
     let mut b = buffer.lock().unwrap_or_else(|e| e.into_inner());
     for m in messages {
+        crate::fleet_feed::local(&m);
         b.push_back(m);
         while b.len() > BUFFER_CAP {
             b.pop_front();

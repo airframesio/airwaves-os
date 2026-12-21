@@ -17,6 +17,9 @@ mod location;
 mod auto_update;
 mod autorx;
 mod backup;
+mod fleet_vpn;
+mod fleet_invite;
+mod fleet_feed;
 mod device_analytics;
 mod domain;
 mod event_id;
@@ -154,6 +157,8 @@ fn api_router(state: AppState) -> Router {
         // Fleet management (multi-node)
         .route("/api/v1/fleet", axum::routing::get(handlers::fleet::get_fleet))
         .route("/api/v1/fleet/discover", axum::routing::get(handlers::fleet::discover_nodes))
+        .route("/api/v1/fleet/vpn/pause", axum::routing::post(fleet_vpn::pause))
+        .route("/api/v1/fleet/vpn/resume", axum::routing::post(fleet_vpn::resume))
         .route("/api/v1/fleet/pair", axum::routing::post(handlers::fleet::pair_node))
         .route("/api/v1/fleet/{id}", axum::routing::delete(handlers::fleet::unpair_node))
         // Feed management endpoints
@@ -226,6 +231,9 @@ fn api_router(state: AppState) -> Router {
 
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
+    if let Some(mode) = std::env::args().nth(1).filter(|s| matches!(s.as_str(), "invite" | "join")) {
+        return fleet_invite::command(&mode).await;
+    }
     tracing_subscriber::registry()
         .with(tracing_subscriber::EnvFilter::try_from_default_env()
             .unwrap_or_else(|_| "airwaves_manager=info,tower_http=info".into()))
@@ -342,6 +350,7 @@ fn spawn_apps_network_join(docker: Arc<adapters::DockerAdapter>) {
         state.events_tx.clone(),
     );
 
+    fleet_vpn::serve(state.clone());
     let app = api_router(state);
 
     let addr = SocketAddr::from(([0, 0, 0, 0], 8080));

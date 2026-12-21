@@ -23,6 +23,7 @@ COPY data/ data/
 RUN cargo build --release
 
 # Stage 5: Runtime image
+FROM tailscale/tailscale:v1.106.6@sha256:b6f00ab1c0a8423591e587847c58ac21f64c043fc644a161a7f85791dbd94f45 AS vpn
 FROM debian:trixie-slim
 
 RUN apt-get update && apt-get install -y --no-install-recommends \
@@ -46,4 +47,6 @@ EXPOSE 8080
 HEALTHCHECK --interval=30s --timeout=5s --retries=3 \
     CMD curl -f http://localhost:8080/health || exit 1
 
-ENTRYPOINT ["airwaves-manager"]
+COPY --from=vpn /usr/local/bin/tailscale /usr/local/bin/tailscaled /usr/local/bin/
+COPY fleet-entrypoint.sh fleet-enroll /usr/local/bin/
+ENTRYPOINT ["/bin/sh", "/usr/local/bin/fleet-entrypoint.sh"]
