@@ -3,6 +3,34 @@
   "_comment": "Plain-language notes for each Airwaves OS release, shown on the control panel's Updates page. Add an entry before pinning a release (scripts/pin-manifest.py checks). Areas: manager (System manager), control (Control panel), catalog (App catalog: app versions), system (host OS files and scripts).",
   "releases": [
     {
+      "version": "1.0.80",
+      "released": "2026-12-21",
+      "title": "Preview app updates and tune in to amateur radio",
+      "summary": "Read what will change before updating your apps and listen for FT8, FT4 and WSPR signals with XNG.",
+      "changes": [
+        {
+          "area": "control",
+          "text": "New XNG setups listen locally by default. You can choose what to share, with separate options for maritime STD-C and drone reports. The Feeds page distinguishes local reception from network activity."
+        },
+        {
+          "area": "manager",
+          "text": "Saved feed keys stay hidden when you view settings and are kept when you edit the same feed."
+        },
+        {
+          "area": "manager",
+          "text": "Update previews use the version installed on your device, even if the catalog has moved ahead. Apps pinned to a specific image stay on it."
+        },
+        {
+          "area": "control",
+          "text": "Settings shows pending app changes before you select Check now. On supported radios, choose FT8, FT4 or WSPR and use automatic tuning, a 40 or 20 meter preset, or your own frequency."
+        },
+        {
+          "area": "catalog",
+          "text": "XNG now lists changes for every version from 0.23.1 through 0.43.2, including shared radio shutdown, Inmarsat Aero reception and weather balloon reports."
+        }
+      ]
+    },
+    {
       "version": "1.0.79",
       "released": "2026-12-20",
       "title": "Radiosonde telemetry improvements",

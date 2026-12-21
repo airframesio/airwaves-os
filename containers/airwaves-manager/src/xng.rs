@@ -202,7 +202,7 @@ pub const CONTAINER_ATC_CREDENTIALS: &str = "/etc/xng/atc.json";
 pub const MODES: &[&str] = &[
     "airband", "acars", "vdl2", "hfdl", "adsb", "uat", "ads-l", "aero", "iridium", "std-c",
     "ais", "vdes", "dsc", "navtex", "sonde", "sarsat", "vor", "ils", "dme", "aprs",
-    "meshtastic", "meshcore", "fanet", "pocsag", "flex", "eot", "atcs", "itc", "time",
+    "meshtastic", "meshcore", "fanet", "pocsag", "flex", "eot", "atcs", "itc", "time", "ft8", "ft4", "wspr",
     "rid-wifi", "dji-droneid", "drone-link", "fpv", "analog-video", "ble", "ble5", "bt-classic",
 ];
 
@@ -213,6 +213,7 @@ pub fn mode_min_xng(mode: &str) -> Option<(u32, u32, u32)> {
         "fanet" | "rid-wifi" | "dji-droneid" | "drone-link" | "fpv" | "analog-video" | "ble"
         | "ble5" | "bt-classic" => Some((0, 36, 0)),
         "itc" => Some((0, 37, 0)),
+        "ft8" | "ft4" | "wspr" => Some((0, 42, 0)),
         _ => None,
     }
 }
@@ -337,6 +338,8 @@ pub fn mode_band_mhz(mode: &str) -> Option<(f64, f64)> {
         "eot" => (452.9, 458.0),
         "atcs" => (896.0, 936.0),
         "time" => (2.5, 20.0),
+        "ft8" | "wspr" => (1.8, 29.7),
+        "ft4" => (3.5, 29.7),
         // FANET on the ADS-L channels: 868.2 (EU) and 920.8 MHz.
         "fanet" => (868.0, 921.0),
         // ITC (rail PTC) channels 80 to 220 on the 25 kHz raster.
@@ -384,7 +387,7 @@ fn modes_within(device_type: &SdrType, ranges: &[(f64, f64)]) -> Vec<&'static st
 /// meshes and ADS-L; 768 kS/s for the HF modes).
 pub fn max_span_mhz(mode: &str) -> f64 {
     match mode {
-        "hfdl" | "dsc" | "navtex" | "time" => 0.6,
+        "hfdl" | "dsc" | "navtex" | "time" | "ft8" | "ft4" | "wspr" => 0.6,
         "meshtastic" | "meshcore" | "ads-l" | "fanet" => 1.6,
         _ => 1.9,
     }
@@ -2580,6 +2583,13 @@ mod tests {
         for m in ["aprs", "sarsat", "meshtastic", "pocsag", "navtex", "ads-l", "vdes", "time"] {
             let s = sessions_with_channels(&devices[..1], &format!("1={m}"), "").unwrap();
             assert_eq!(s[0].mode, m);
+        }
+        for (mode, dial) in [("ft8", "14.074"), ("ft4", "7.0475"), ("wspr", "14.0956")] {
+            assert_eq!(mode_min_xng(mode), Some((0, 42, 0)));
+            assert!(supported_modes(&SdrType::AirspyHf).contains(&mode));
+            let s = sessions_with_channels(&devices, &format!("2={mode}"), &format!("2={dial}")).unwrap();
+            assert_eq!(s[1].channels, vec![dial]);
+            assert!(check_channels(mode, &["7.074".into(), "14.074".into()]).is_err());
         }
         // No built-in plan: channels are required.
         assert!(sessions_with_channels(&devices, "1=aero", "")

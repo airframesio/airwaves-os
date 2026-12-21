@@ -224,17 +224,25 @@ impl UpdaterAdapter {
         from: Option<&str>,
         to: Option<&str>,
     ) -> Vec<crate::domain::AppVersionNote> {
+        let list: Vec<crate::domain::AppVersionNote> = app
+            .get("changelog")
+            .cloned()
+            .and_then(|v| serde_json::from_value(v).ok())
+            .unwrap_or_default();
+        Self::filter_app_notes(list, from, to)
+    }
+
+    pub(crate) fn filter_app_notes(
+        list: Vec<crate::domain::AppVersionNote>,
+        from: Option<&str>,
+        to: Option<&str>,
+    ) -> Vec<crate::domain::AppVersionNote> {
         let (Some(lo), Some(hi)) = (
             from.and_then(Self::parse_version),
             to.and_then(Self::parse_version),
         ) else {
             return Vec::new();
         };
-        let list: Vec<crate::domain::AppVersionNote> = app
-            .get("changelog")
-            .cloned()
-            .and_then(|v| serde_json::from_value(v).ok())
-            .unwrap_or_default();
         let mut out: Vec<(semver::Version, crate::domain::AppVersionNote)> = list
             .into_iter()
             .filter_map(|n| Self::parse_version(&n.version).map(|v| (v, n)))
@@ -249,7 +257,7 @@ impl UpdaterAdapter {
     pub(crate) fn diff_catalog(
         old: &[serde_json::Value],
         new: &[serde_json::Value],
-        installed_ids: &[String],
+        records: &[serde_json::Value],
     ) -> Vec<CatalogChange> {
         let field = |a: &serde_json::Value, k: &str| -> Option<String> {
             a.get(k).and_then(|v| v.as_str()).map(String::from)
@@ -261,7 +269,8 @@ impl UpdaterAdapter {
         };
         let old = by_id(old);
         let new = by_id(new);
-        let is_installed = |id: &str| installed_ids.iter().any(|i| i == id);
+        let record = |id: &str| records.iter().find(|r| r["id"].as_str() == Some(id));
+        let is_installed = |id: &str| record(id).is_some();
         let mut out = Vec::new();
         for (id, app) in &new {
             let name = field(app, "name").unwrap_or_else(|| id.clone());
@@ -279,6 +288,20 @@ impl UpdaterAdapter {
                 Some((_, prev)) => {
                     let from = field(prev, "version");
                     if from != to {
+                        // Pinned apps refresh their recorded image without switching tags.
+                        let installed = record(id);
+                        if installed.and_then(|r| r["pinned"].as_bool()) == Some(true) {
+                            continue;
+                        }
+                        // Catalog updates can precede the actual app upgrade.
+                        let from = installed
+                            .and_then(|r| r["image"].as_str())
+                            .and_then(crate::auto_update::image_tag)
+                            .filter(|tag| Self::parse_version(tag).is_some())
+                            .or(from);
+                        if from == to {
+                            continue;
+                        }
                         let notes = Self::app_notes_in_range(app, from.as_deref(), to.as_deref());
                         out.push(CatalogChange {
                             id: id.clone(),
@@ -321,7 +344,7 @@ impl UpdaterAdapter {
         out
     }
 
-    fn installed_app_ids() -> Vec<String> {
+    fn installed_apps() -> Vec<serde_json::Value> {
         let path = std::env::var("AIRWAVES_CONFIG_PATH")
             .unwrap_or_else(|_| "/etc/airwaves/config.json".to_string());
         std::fs::read_to_string(path)
@@ -329,9 +352,6 @@ impl UpdaterAdapter {
             .and_then(|c| serde_json::from_str::<serde_json::Value>(&c).ok())
             .and_then(|v| v.get("apps").and_then(|a| a.as_array()).cloned())
             .unwrap_or_default()
-            .iter()
-            .filter_map(|a| a.get("id").and_then(|v| v.as_str()).map(String::from))
-            .collect()
     }
 
     /// Catalog changes for a pending catalog update. The target catalog is
@@ -361,7 +381,7 @@ impl UpdaterAdapter {
         else {
             return Vec::new();
         };
-        Self::diff_catalog(&installed, &target, &Self::installed_app_ids())
+        Self::diff_catalog(&installed, &target, &Self::installed_apps())
     }
 
     fn now() -> String {
@@ -896,7 +916,7 @@ mod tests {
             r#"[{"id":"xng","name":"xng","version":"0.34.0"},{"id":"readsb","name":"readsb","version":"3.14"},{"id":"new","name":"New","version":"2"}]"#,
         )
         .unwrap();
-        let d = UpdaterAdapter::diff_catalog(&old, &new, &["xng".to_string()]);
+        let d = UpdaterAdapter::diff_catalog(&old, &new, &[serde_json::json!({"id":"xng"})]);
         assert_eq!(d.len(), 3);
         assert_eq!(d[0].id, "xng");
         assert!(d[0].installed);
@@ -904,6 +924,17 @@ mod tests {
         assert_eq!(d[0].to.as_deref(), Some("0.34.0"));
         assert_eq!(d[1].change, "added");
         assert_eq!(d[2].change, "removed");
+    }
+
+    #[test]
+    fn catalog_diff_skips_pinned_version_changes() {
+        let old = [serde_json::json!({"id":"xng","version":"0.43.1"})];
+        let new = [serde_json::json!({"id":"xng","version":"0.43.2"})];
+        let mut record = serde_json::json!({"id":"xng","image":"xng:0.42.0","pinned":true});
+        assert!(UpdaterAdapter::diff_catalog(&old, &new, std::slice::from_ref(&record)).is_empty());
+        record["pinned"] = serde_json::json!(false);
+        let changes = UpdaterAdapter::diff_catalog(&old, &new, &[record]);
+        assert_eq!(changes[0].from.as_deref(), Some("0.42.0"));
     }
 
     #[test]
@@ -919,9 +950,12 @@ mod tests {
                 {"version":"0.39.0","changes":["not offered"]}]}]"#,
         )
         .unwrap();
-        let d = UpdaterAdapter::diff_catalog(&old, &new, &["xng".to_string()]);
+        let d = UpdaterAdapter::diff_catalog(&old, &new, &[serde_json::json!({"id":"xng"})]);
         let got: Vec<&str> = d[0].notes.iter().map(|n| n.version.as_str()).collect();
         assert_eq!(got, vec!["0.38.0", "0.37.0", "0.36.0"]);
+        let newer_catalog = [serde_json::json!({"id":"xng","version":"0.37.0"})];
+        let records = [serde_json::json!({"id":"xng","image":"registry:5000/xng:0.35.6"})];
+        assert_eq!(UpdaterAdapter::diff_catalog(&newer_catalog, &new, &records), d);
         // Build tags aren't versions: no notes rather than wrong ones.
         let app: serde_json::Value = serde_json::from_str(
             r#"{"changelog":[{"version":"1.0.0","changes":["x"]}]}"#,
