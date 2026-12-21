@@ -339,7 +339,7 @@ account from a secret. An ambiguous saved XNG receiver needs review.
 Use the opaque route ID returned by the inventory in these paths.
 
 - `GET /api/v1/feed-routes/{id}` returns the route, its owning app, other route IDs with the same owner and the owner's container state. A dedicated feeder owns its route even when another app supplies Beast. Ultrafeeder owns both sides of its connectors. An absent container reports `missing`. A Docker lookup that fails after three bounded attempts reports `unknown`. Container state cannot confirm network delivery.
-- `POST /api/v1/feed-routes/{id}/preview` takes `{"action":"pause"}`, `{"action":"resume"}` or `{"action":"remove"}`. Preview makes no changes. Live client and Ultrafeeder changes query Docker. Show the user the effect and any shared owner before proceeding.
+- `POST /api/v1/feed-routes/{id}/preview` takes `{"action":"pause"}`, `{"action":"resume"}` or `{"action":"remove"}`. Preview makes no changes. Live client and shared output changes query Docker. Show the user the effect and any shared owner before proceeding.
 - For `update_saved_record` or `remove_saved_record`, send the same action and the returned `revision` to `POST /api/v1/feed-routes/{id}/apply`. A changed record or manager restart requires another preview. Apply returns the updated route or JSON null after deletion. An already paused or resumed record reports `unchanged` at preview and needs no write. A removed ID returns 404 on subsequent requests.
 
 Saved record operations change saved preferences only. They never create a sender.
@@ -395,3 +395,25 @@ switching containers. It checks Docker state and settings before saving
 and attempts to restore the prior container on failure. A successful
 change does not confirm network delivery. After a host interruption or
 rollback error, inspect Docker and the saved settings before retrying.
+
+### acarsdec output server
+
+Preview and apply support pause, resume and removal of the recorded
+`OUTPUT_SERVER` route. The effect `restart_acarsdec_keep_other_outputs`
+briefly interrupts decoding, including local messages. It preserves radio
+settings and `ACARSDEC_COMMAND_EXTRA`. Independent command-line outputs
+can still send to the same network. The action only controls the output
+server shown in the preview.
+
+Pause retains the destination and sets `AIRWAVES_PAUSED_ACARS_OUTPUT` in
+the manager's saved environment. On every container creation the manager
+omits that internal flag and explicitly blanks the server, port and mode
+to suppress image defaults. Keep the flag in configuration backups.
+Older managers that ignore it may resume forwarding after recreation.
+
+Resume checks the saved TCP, UDP or ZMQ settings and rejects duplicate
+routes. A local ACARS Hub destination requires the hub to be installed.
+Remove clears the destination and local forwarding preference. Removing
+an already paused output has effect `remove_paused_output` and requires no
+restart. As with Ultrafeeder, apply checks Docker settings and attempts
+rollback if verification or saving fails. Use separate delivery evidence.

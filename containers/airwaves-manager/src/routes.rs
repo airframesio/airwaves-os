@@ -1,5 +1,6 @@
 //! AW-102. A read-only projection of station settings, never a second sender.
 //! Identity follows the owning record. Equivalence follows the actual stream.
+pub mod acars;
 pub mod beast;
 pub mod lifecycle;
 use crate::domain::{AirwavesConfig, CatalogApp, FeedConfig};
@@ -236,6 +237,7 @@ fn inventory(config: &AirwavesConfig) -> Vec<Route> {
                 "acars",
                 dest,
             );
+            row.enabled = !acars::paused(&acars);
             row.source_app = Some("acarsdec".into());
             row.edge = local(&host, &installed).map(|to| ("acarsdec".into(), to.into()));
             rows.push(row);

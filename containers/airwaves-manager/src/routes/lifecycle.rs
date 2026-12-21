@@ -103,6 +103,30 @@ pub struct Plan {
     revision: Option<String>,
 }
 
+#[derive(PartialEq)]
+pub(crate) struct Output {
+    pub app: &'static str,
+    pub fields: Env,
+}
+
+fn output(config: &AirwavesConfig, row: &Route) -> Output {
+    if acars::owns(row) {
+        Output {
+            app: acars::APP,
+            fields: acars::render(config),
+        }
+    } else {
+        Output {
+            app: beast::APP,
+            fields: Env::from([(beast::FIELD.into(), beast::render(config))]),
+        }
+    }
+}
+
+fn shared(row: &Route) -> bool {
+    beast::owns(row) || acars::owns(row)
+}
+
 fn plan(
     config: &AirwavesConfig,
     id: &str,
@@ -115,14 +139,21 @@ fn plan(
         effect: "requires_app_settings",
         revision: None,
     };
-    if beast::owns(&plan.current.route) {
+    if shared(&plan.current.route) {
         if action != Action::Remove && plan.current.route.enabled == (action == Action::Resume) {
             plan.effect = "unchanged";
             return Ok((plan, None));
         }
-        let next = beast::edit(config, &plan.current.route, action)?;
-        plan.effect = if beast::render(config) == beast::render(&next) {
+        let row = &plan.current.route;
+        let next = if acars::owns(row) {
+            acars::edit(config, action)?
+        } else {
+            beast::edit(config, row, action)?
+        };
+        plan.effect = if output(config, row) == output(&next, row) {
             "remove_paused_output"
+        } else if acars::owns(row) {
+            "restart_acarsdec_keep_other_outputs"
         } else {
             "restart_ultrafeeder_keep_mlat_settings"
         };
@@ -184,10 +215,15 @@ async fn bind_client(
     config: &AirwavesConfig,
     p: &mut Plan,
 ) -> Result<Option<String>, AppError> {
-    if p.effect != "restart_ultrafeeder_keep_mlat_settings" {
+    if !matches!(
+        p.effect,
+        "restart_ultrafeeder_keep_mlat_settings" | "restart_acarsdec_keep_other_outputs"
+    ) {
         return Ok(None);
     }
-    let client = docker.beast_snapshot(&beast::render(config)).await?;
+    let client = docker
+        .output_snapshot(&output(config, &p.current.route))
+        .await?;
     p.current.container_state = Some("running".into());
     p.revision = p.revision.as_ref().map(|rev| key(&[rev, &client]));
     Ok(Some(client))
@@ -222,8 +258,8 @@ async fn commit(
         sender::execute(docker, &snapshot, &mut plan, &req.revision).await?;
         return Ok(Json(Some(plan.current.route)));
     }
-    let output = beast::owns(&plan.current.route);
-    if !plan.current.route.saved_only && !output {
+    let is_shared = shared(&plan.current.route);
+    if !plan.current.route.saved_only && !is_shared {
         return Err(AppError::BadRequest(
             "Use the owning app to change this route.".into(),
         ));
@@ -246,18 +282,18 @@ async fn commit(
     } else {
         Some(detail(&next, id)?.route)
     };
-    if output {
-        let current = beast::render(&config);
-        let target = beast::render(&next);
+    if is_shared {
+        let current = output(&config, &plan.current.route);
+        let target = output(&next, &plan.current.route);
         config.apps = next.apps;
         if current == target {
             config.save_verified().await?;
         } else if let (Some(d), Some(old)) = (docker, client) {
-            d.change_beast(&old, &current, &target, config.save_verified())
+            d.change_output(&old, &current, &target, config.save_verified())
                 .await?;
         } else {
             return Err(AppError::BadRequest(
-                "Check Ultrafeeder before applying.".into(),
+                "Check the app before applying.".into(),
             ));
         }
     } else {
@@ -282,6 +318,69 @@ mod tests {
     use super::*;
     use crate::adapters::ConfigAdapter;
     use serde_json::json;
+
+    fn decoder(host: &str, mode: &str, hub: bool) -> AirwavesConfig {
+        let mut c = station();
+        c.apps = json!([{"id":"acarsdec","env":{
+            "OUTPUT_SERVER":host,"OUTPUT_SERVER_PORT":"5550","OUTPUT_SERVER_MODE":mode,
+            "AIRWAVES_FORWARD_TO_ACARSHUB":hub.to_string(),
+            "ACARSDEC_COMMAND_EXTRA":"--output=json:udp:host=airwaves-manager,port=5555"
+        }}]);
+        c
+    }
+
+    #[test]
+    fn acars_output_round_trip_keeps_manager_stream() {
+        for protocol in ["tcp", "udp", "zmq"] {
+            let c = decoder("example.test", protocol, false);
+            let id = inventory(&c)[0].id.clone();
+            let (preview, next) = plan(&c, &id, Action::Pause).unwrap();
+            assert_eq!(preview.effect, "restart_acarsdec_keep_other_outputs");
+            let paused: AirwavesConfig =
+                serde_json::from_slice(&serde_json::to_vec(&next.unwrap()).unwrap()).unwrap();
+            assert!(!detail(&paused, &id).unwrap().route.enabled);
+            assert!(plan(&paused, &id, Action::Pause).unwrap().1.is_none());
+            let mut env = recorded_app_env(&paused, "acarsdec");
+            acars::filter_runtime(&mut env);
+            assert_eq!(env["OUTPUT_SERVER"], "");
+            assert_eq!(env["OUTPUT_SERVER_MODE"], "");
+            assert_eq!(env["OUTPUT_SERVER_PORT"], "");
+            assert_eq!(
+                env["ACARSDEC_COMMAND_EXTRA"],
+                c.apps[0]["env"]["ACARSDEC_COMMAND_EXTRA"]
+            );
+            let restored = plan(&paused, &id, Action::Resume).unwrap().1.unwrap();
+            assert_eq!(restored.apps, c.apps);
+            let (remove, removed) = plan(&paused, &id, Action::Remove).unwrap();
+            assert_eq!(remove.effect, "remove_paused_output");
+            assert!(inventory(&removed.unwrap()).is_empty());
+        }
+    }
+
+    #[test]
+    fn hub_resume_checks_installation_and_custom_resume_checks_duplicates() {
+        let mut c = decoder("airwaves-acarshub", "udp", true);
+        c.apps
+            .as_array_mut()
+            .unwrap()
+            .push(json!({"id":"acarshub"}));
+        let id = inventory(&c)[0].id.clone();
+        let mut paused = plan(&c, &id, Action::Pause).unwrap().1.unwrap();
+        assert_eq!(
+            acars::render(&paused)["AIRWAVES_FORWARD_TO_ACARSHUB"],
+            "false"
+        );
+        assert!(plan(&paused, &id, Action::Resume).is_ok());
+        paused.apps.as_array_mut().unwrap().pop();
+        assert!(plan(&paused, &id, Action::Resume).is_err());
+        let c = decoder("feed.airframes.io", "udp", false);
+        let mut paused = plan(&c, &id, Action::Pause).unwrap().1.unwrap();
+        let mut custom = feed("copy", "acarsdec", "feed.airframes.io");
+        custom["protocol"] = "udp".into();
+        custom["port"] = 5550.into();
+        paused.aggregators = json!({"copy":custom});
+        assert!(plan(&paused, &id, Action::Resume).is_err());
+    }
 
     #[test]
     fn all_beast_connectors_belong_to_the_relay_even_for_remote_inputs() {

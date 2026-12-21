@@ -6,7 +6,7 @@ use crate::domain::CatalogApp;
 use crate::ports::{ConfigPort, DockerPort, HardwarePort};
 use crate::{AppError, AppState};
 
-const ACARSDEC_FORWARD_TO_HUB_KEY: &str = "AIRWAVES_FORWARD_TO_ACARSHUB";
+pub(crate) const ACARSDEC_FORWARD_TO_HUB_KEY: &str = "AIRWAVES_FORWARD_TO_ACARSHUB";
 
 /// Load the full app catalog: prefer /etc/airwaves/catalog.json, fall back to
 /// the built-in default set.
@@ -153,7 +153,7 @@ fn clear_acarsdec_local_hub_output(env: &mut std::collections::HashMap<String, S
     env.insert(ACARSDEC_FORWARD_TO_HUB_KEY.to_string(), "false".to_string());
 }
 
-fn configure_acarsdec_output_policy(
+pub(crate) fn configure_acarsdec_output_policy(
     app: &mut CatalogApp,
     acarshub_installed: bool,
 ) -> Result<(), AppError> {
@@ -200,6 +200,11 @@ fn repair_recorded_acarsdec_output_env(
         if let Some(rest) = extra.trim().strip_prefix("--output ") {
             *extra = format!("--output={}", rest.trim());
         }
+    }
+    // Preserve the paused destination even when the hub is temporarily absent.
+    // Resume checks the current hub installation and output policy again.
+    if crate::routes::acars::paused(env) {
+        return *env != before;
     }
     let wants_hub = env_enabled(env, ACARSDEC_FORWARD_TO_HUB_KEY);
     if wants_hub && acarshub_installed {

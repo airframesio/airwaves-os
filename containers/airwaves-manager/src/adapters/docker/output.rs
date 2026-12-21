@@ -1,30 +1,28 @@
-//! Replace one managed Ultrafeeder without pulling a different image.
+//! Replace a managed output owner without pulling a different image.
 //! Retain the original stopped container until both readbacks pass.
 use super::*;
-use crate::routes::beast::{APP, FIELD};
+use crate::routes::lifecycle::Output;
 use bollard::models::{ContainerInspectResponse, RestartPolicyNameEnum};
 use bollard::query_parameters::RenameContainerOptions;
 use tokio::time::{sleep, timeout, Duration};
 
-const NAME: &str = "airwaves-ultrafeeder";
-
 fn stale() -> AppError {
     AppError::BadRequest(
-        "Ultrafeeder changed or is not running with the recorded settings. Check My Apps.".into(),
+        "The app changed or is not running with the recorded settings. Check My Apps.".into(),
     )
 }
 
 fn body(
     info: ContainerInspectResponse,
-    expected: &str,
-    next: &str,
+    expected: &Output,
+    next: &Output,
 ) -> Result<ContainerCreateBody, AppError> {
     let cfg = info.config.ok_or_else(stale)?;
     let labels = cfg.labels.as_ref().ok_or_else(stale)?;
     let mut host = info.host_config.ok_or_else(stale)?;
     if labels.get("managed-by").map(String::as_str) != Some("airwaves")
-        || labels.get("airwaves-app-id").map(String::as_str) != Some(APP)
-        || info.name.as_deref() != Some("/airwaves-ultrafeeder")
+        || labels.get("airwaves-app-id").map(String::as_str) != Some(expected.app)
+        || info.name.as_deref() != Some(&format!("/airwaves-{}", expected.app))
         || info
             .state
             .and_then(|s| s.status)
@@ -56,17 +54,25 @@ fn body(
         }
     }
     let mut result: ContainerCreateBody = serde_json::from_value(serde_json::to_value(cfg)?)?;
-    let mut count = 0;
+    if expected.app != next.app
+        || expected.fields.is_empty()
+        || expected.fields.len() != next.fields.len()
+    {
+        return Err(stale());
+    }
+    let mut remaining = expected.fields.clone();
     for item in result.env.as_mut().ok_or_else(stale)? {
-        if let Some((FIELD, old)) = item.split_once('=') {
-            if old != expected {
-                return Err(stale());
+        if let Some((k, old)) = item.split_once('=') {
+            if expected.fields.contains_key(k) {
+                if remaining.remove(k).as_deref() != Some(old) {
+                    return Err(stale());
+                }
+                let replacement = next.fields.get(k).ok_or_else(stale)?;
+                *item = format!("{k}={replacement}");
             }
-            count += 1;
-            *item = format!("{FIELD}={next}");
         }
     }
-    if count != 1 {
+    if !remaining.is_empty() {
         return Err(stale());
     }
     result.host_config = Some(host);
@@ -74,20 +80,23 @@ fn body(
 }
 
 impl DockerAdapter {
-    pub(crate) async fn beast_snapshot(&self, expected: &str) -> Result<String, AppError> {
-        let info = timeout(Duration::from_secs(3), self.inspect_sender(NAME))
-            .await
-            .map_err(|_| stale())??;
+    pub(crate) async fn output_snapshot(&self, expected: &Output) -> Result<String, AppError> {
+        let info = timeout(
+            Duration::from_secs(3),
+            self.inspect_sender(&format!("airwaves-{}", expected.app)),
+        )
+        .await
+        .map_err(|_| stale())??;
         let id = info.id.clone().ok_or_else(stale)?;
         body(info, expected, expected)?;
         Ok(id)
     }
 
-    pub(crate) async fn change_beast(
+    pub(crate) async fn change_output(
         &self,
         old: &str,
-        expected: &str,
-        next: &str,
+        expected: &Output,
+        next: &Output,
         save: impl std::future::Future<Output = Result<(), AppError>>,
     ) -> Result<(), AppError> {
         let info = self.inspect_sender(old).await?;
@@ -123,12 +132,21 @@ impl DockerAdapter {
                 .await?;
             renamed = true;
             self.client
-                .rename_container(&staged, RenameContainerOptions { name: NAME.into() })
+                .rename_container(
+                    &staged,
+                    RenameContainerOptions {
+                        name: format!("airwaves-{}", expected.app),
+                    },
+                )
                 .await?;
             self.start_container(&staged).await?;
             for delay in [100, 300, 900] {
                 sleep(Duration::from_millis(delay)).await;
-                if self.beast_snapshot(next).await.is_ok_and(|id| id == staged) {
+                if self
+                    .output_snapshot(next)
+                    .await
+                    .is_ok_and(|id| id == staged)
+                {
                     return save.await;
                 }
             }
@@ -148,7 +166,12 @@ impl DockerAdapter {
                 .await;
             if renamed {
                 self.client
-                    .rename_container(old, RenameContainerOptions { name: NAME.into() })
+                    .rename_container(
+                        old,
+                        RenameContainerOptions {
+                            name: format!("airwaves-{}", expected.app),
+                        },
+                    )
                     .await?;
             }
             if stopped {
@@ -158,7 +181,7 @@ impl DockerAdapter {
             return Err(error);
         }
         if self.client.remove_container(old, None).await.is_err() {
-            tracing::warn!("Previous stopped Ultrafeeder needs cleanup");
+            tracing::warn!("Previous stopped output owner needs cleanup");
         }
         Ok(())
     }
@@ -176,6 +199,13 @@ mod tests {
     use serde_json::json;
     use std::sync::{Arc, Mutex};
 
+    fn ultra(s: &str) -> Output {
+        Output {
+            app: "ultrafeeder",
+            fields: HashMap::from([("ULTRAFEEDER_CONFIG".into(), s.into())]),
+        }
+    }
+
     fn inspect(id: &str, setting: &str) -> serde_json::Value {
         json!({"Name":"/airwaves-ultrafeeder","Id":id,"Image":"sha256:test",
         "State":{"Status":"running"},
@@ -185,16 +215,63 @@ mod tests {
     }
 
     #[test]
+    fn decoder_swap_requires_each_field_once_and_keeps_extra_outputs() {
+        let mut info = inspect("decoder", "unused");
+        info["Name"] = "/airwaves-acarsdec".into();
+        info["Config"]["Labels"]["airwaves-app-id"] = "acarsdec".into();
+        info["Config"]["Env"] = json!([
+            "OUTPUT_SERVER=rx",
+            "OUTPUT_SERVER_MODE=udp",
+            "OUTPUT_SERVER_PORT=5550",
+            "ACARSDEC_COMMAND_EXTRA=--output=json:udp:host=manager"
+        ]);
+        let before = Output {
+            app: "acarsdec",
+            fields: HashMap::from([
+                ("OUTPUT_SERVER".into(), "rx".into()),
+                ("OUTPUT_SERVER_MODE".into(), "udp".into()),
+                ("OUTPUT_SERVER_PORT".into(), "5550".into()),
+            ]),
+        };
+        let after = Output {
+            app: "acarsdec",
+            fields: before
+                .fields
+                .keys()
+                .map(|k| (k.clone(), String::new()))
+                .collect(),
+        };
+        let swap = |v| body(serde_json::from_value(v).unwrap(), &before, &after);
+        let env = swap(info.clone()).unwrap().env.unwrap();
+        assert_eq!(
+            env,
+            [
+                "OUTPUT_SERVER=",
+                "OUTPUT_SERVER_MODE=",
+                "OUTPUT_SERVER_PORT=",
+                "ACARSDEC_COMMAND_EXTRA=--output=json:udp:host=manager"
+            ]
+        );
+        info["Config"]["Env"][1] = "OUTPUT_SERVER_PORT=5550".into();
+        assert!(swap(info).is_err());
+    }
+
+    #[test]
     fn rejects_drift_and_unmanaged_containers() {
         let mut v = inspect("old", "previous");
         assert!(body(
             serde_json::from_value(v.clone()).unwrap(),
-            "different",
-            "next"
+            &ultra("different"),
+            &ultra("next")
         )
         .is_err());
         v["Config"]["Labels"]["managed-by"] = "other".into();
-        assert!(body(serde_json::from_value(v).unwrap(), "previous", "next").is_err());
+        assert!(body(
+            serde_json::from_value(v).unwrap(),
+            &ultra("previous"),
+            &ultra("next")
+        )
+        .is_err());
     }
 
     #[tokio::test]
@@ -233,7 +310,7 @@ mod tests {
             .unwrap(),
         };
         let result = docker
-            .change_beast("old", "previous", "next", async {
+            .change_output("old", &ultra("previous"), &ultra("next"), async {
                 Err(AppError::Internal("save failed".into()))
             })
             .await;
