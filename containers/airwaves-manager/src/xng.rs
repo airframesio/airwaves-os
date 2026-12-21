@@ -75,6 +75,7 @@ pub const APRS_CALLSIGN_KEY: &str = "XNG_APRS_CALLSIGN";
 /// OS still reads it.
 pub const WEB_UI_KEY: &str = "XNG_WEB_UI";
 /// Feed drone detections to Airframes (`[outputs.airframes] drones`).
+pub const STDC_KEY: &str = "XNG_AIRFRAMES_STDC";
 pub const DRONES_KEY: &str = "XNG_AIRFRAMES_DRONES";
 /// The station file the running xng had, kept by [`prepare`] until the
 /// install that follows it succeeds.
@@ -969,6 +970,7 @@ struct AirframesOutput {
 #[derive(Serialize)]
 #[serde(rename_all = "kebab-case")]
 struct SessionFile<'a> {
+    feed: bool,
     sdr: &'a str,
     mode: &'a str,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -1374,20 +1376,26 @@ pub fn render_station_with(
     airband: &Airband,
     sonde: Option<SondeOutputsFile>,
 ) -> String {
-    render_station_full(station_id, feed_airframes, receiver_pos, sessions, airband, sonde, false)
+    render_station_full(station_id, feed_airframes, receiver_pos, sessions, airband, sonde, ExtraSharing::default())
 }
 
-/// [`render_station_with`], also feeding drone detections to Airframes
-/// when `drones` is set (xng [`DRONES_XNG`] or newer only).
-pub fn render_station_full(
+/// Payloads described as local in earlier versions of Control require
+/// their own affirmative switch even when the gateway accepts the mode.
+#[derive(Default)]
+struct ExtraSharing {
+    drones: bool,
+    stdc: bool,
+}
+fn render_station_full(
     station_id: &str,
     feed_airframes: bool,
     receiver_pos: Option<(f64, f64)>,
     sessions: &[Session],
     airband: &Airband,
     sonde: Option<SondeOutputsFile>,
-    drones: bool,
+    extra: ExtraSharing,
 ) -> String {
+    let drones = extra.drones;
     let pos = receiver_pos.map(|(lat, lon)| format!("{lat:.4},{lon:.4}"));
     let has_airband = sessions.iter().any(|s| s.mode == "airband");
     let airband_outputs =
@@ -1423,6 +1431,11 @@ pub fn render_station_full(
         session: sessions
             .iter()
             .map(|s| SessionFile {
+                // Explicit exclusions survive gateway capability changes and fallback.
+                feed: feed_airframes && (matches!(s.mode.as_str(),
+                    "acars" | "vdl2" | "hfdl" | "aero" | "ais" | "sonde" | "iridium")
+                    || (s.mode == "std-c" && extra.stdc)
+                    || (drones && is_drone_mode(&s.mode))),
                 sdr: &s.sdr,
                 mode: &s.mode,
                 gain: s.gain,
@@ -1533,6 +1546,30 @@ pub(crate) fn receiver_pos(config: &AirwavesConfig) -> Option<(f64, f64)> {
     valid.then_some((lat, lon))
 }
 
+fn opted_in(env: &HashMap<String, String>, key: &str) -> bool {
+    env.get(key).is_some_and(|v| {
+        matches!(v.trim().to_ascii_lowercase().as_str(), "true" | "1" | "yes" | "on")
+    })
+}
+
+/// A private station may have a saved ID. Never register it on sign-in.
+pub fn shared_station_id(env: &HashMap<String, String>) -> Option<String> {
+    if !opted_in(env, FEED_KEY) {
+        return None;
+    }
+    normalize_station_id(env.get(STATION_ID_KEY)?).ok()
+}
+
+/// Ignore sharing defaults from cached catalogs. Apply recorded settings and
+/// explicit wizard choices afterwards.
+pub fn local_defaults(app: &mut CatalogApp) {
+    if app.id == APP_ID {
+        for key in [FEED_KEY, ATC_FEED_KEY, DRONES_KEY, STDC_KEY, SONDEHUB_KEY, APRS_KEY] {
+            app.env.insert(key.to_string(), "false".into());
+        }
+    }
+}
+
 /// Write the station file for `app` (the xng catalog entry with the user's
 /// env merged in) and give the container the whole USB bus, since its
 /// sessions can open any attached SDR.
@@ -1549,10 +1586,14 @@ pub async fn prepare(
             .map(|v| !matches!(v.as_str(), "false" | "0" | "no" | "off"))
             .unwrap_or(default)
     };
-    let station_id =
-        normalize_station_id(env.get(STATION_ID_KEY).map(String::as_str).unwrap_or(""))
-            .map_err(AppError::BadRequest)?;
-    let feed = flag(FEED_KEY, true);
+    let feed = opted_in(env, FEED_KEY);
+    let raw_id = env.get(STATION_ID_KEY).map(String::as_str).unwrap_or("").trim();
+    let private_id = !feed && raw_id.is_empty();
+    let station_id = if private_id {
+        "LOCAL".to_string()
+    } else {
+        normalize_station_id(raw_id).map_err(AppError::BadRequest)?
+    };
     // Leave SDRs that other apps were given to those apps.
     let taken: Vec<_> = crate::sdr::assignments_from_config(config)
         .into_iter()
@@ -1696,7 +1737,7 @@ pub async fn prepare(
                 check_shared_fit(d, &shared).map_err(AppError::BadRequest)?;
             }
         }
-        if flag(ATC_FEED_KEY, true) {
+        if opted_in(env, ATC_FEED_KEY) {
             if crate::airframes::signed_in().await {
                 let name = env
                     .get(ATC_NAME_KEY)
@@ -1752,7 +1793,7 @@ pub async fn prepare(
     // drone mode. xng sends drone reports only for the modes the feed gateway
     // lists in its WELCOME, so they start flowing by themselves once
     // Airframes takes them.
-    let drones = flag(DRONES_KEY, true) && sessions.iter().any(|s| is_drone_mode(&s.mode));
+    let drones = opted_in(env, DRONES_KEY) && sessions.iter().any(|s| is_drone_mode(&s.mode));
     if drones && feed && !image_at_least(&app.image, DRONES_XNG) {
         tracing::info!("xng drones: this xng image can't feed drone detections; update xng to use it");
     }
@@ -1764,7 +1805,7 @@ pub async fn prepare(
         &sessions,
         &airband,
         sonde,
-        drones,
+        ExtraSharing { drones, stdc: opted_in(env, STDC_KEY) },
     );
     let dir = apps_dir().join(APP_ID);
     tokio::fs::create_dir_all(&dir)
@@ -1785,7 +1826,9 @@ pub async fn prepare(
         .await
         .map_err(|e| AppError::Internal(format!("write {}: {e}", path.display())))?;
 
-    app.env.insert(STATION_ID_KEY.to_string(), station_id);
+    if !private_id {
+        app.env.insert(STATION_ID_KEY.to_string(), station_id);
+    }
     if uses_sdrplay {
         app.env.insert(SDRPLAY_LICENSE_ENV.to_string(), "accept".to_string());
     } else {
@@ -2032,13 +2075,13 @@ mod tests {
     fn drone_feeding_goes_in_the_airframes_block() {
         let d = vec![dev("usb-1-2", SdrType::HackRf, Some("2"))];
         let s = sessions(&d, "2=rid-wifi").unwrap();
-        let on = render_station_full("XX", true, None, &s, &Airband::default(), None, true);
+        let on = render_station_full("XX", true, None, &s, &Airband::default(), None, ExtraSharing { drones: true, stdc: false });
         let v: toml::Value = toml::from_str(&on).unwrap();
         assert_eq!(v["outputs"]["airframes"]["drones"].as_bool(), Some(true));
         // Off, or with feeding off, the key is left out (older xng refuse it).
-        let off = render_station_full("XX", true, None, &s, &Airband::default(), None, false);
+        let off = render_station_full("XX", true, None, &s, &Airband::default(), None, ExtraSharing { drones: false, stdc: false });
         assert!(!off.contains("drones"));
-        let no_feed = render_station_full("XX", false, None, &s, &Airband::default(), None, true);
+        let no_feed = render_station_full("XX", false, None, &s, &Airband::default(), None, ExtraSharing { drones: true, stdc: false });
         assert!(!no_feed.contains("drones"));
         assert!(is_drone_mode("rid-wifi") && is_drone_mode("fpv"));
         assert!(!is_drone_mode("ble") && !is_drone_mode("acars"));
@@ -2176,6 +2219,31 @@ mod tests {
             v["session"][0]["receiver-pos"].as_str(),
             Some("47.6205,-122.3493")
         );
+    }
+
+    #[test]
+    fn session_sharing_is_explicit_even_for_secondary_modes() {
+        let sessions: Vec<_> = ["acars", "adsb", "rid-wifi", "airband", "future", "std-c"]
+            .iter().map(|m| Session { mode: m.to_string(), ..Default::default() }).collect();
+        for (feed, drones, stdc) in [(false, true, true), (true, false, false), (true, true, false), (true, false, true)] {
+            let out = render_station_full("XX", feed, None, &sessions, &Airband::default(), None, ExtraSharing { drones, stdc });
+            let v: toml::Value = toml::from_str(&out).unwrap();
+            for (i, allowed) in [feed, false, feed && drones, false, false, feed && stdc].iter().enumerate() {
+                assert_eq!(v["session"][i]["feed"].as_bool(), Some(*allowed));
+            }
+        }
+    }
+
+    #[test]
+    fn station_registration_requires_positive_consent() {
+        let mut env = HashMap::from([(STATION_ID_KEY.to_string(), "XX".into())]);
+        assert_eq!(shared_station_id(&env), None);
+        for flag in ["", "false", "typo", "0"] {
+            env.insert(FEED_KEY.into(), flag.into());
+            assert_eq!(shared_station_id(&env), None);
+        }
+        env.insert(FEED_KEY.into(), " YES ".into());
+        assert_eq!(shared_station_id(&env).as_deref(), Some("XX"));
     }
 
     #[test]

@@ -303,8 +303,9 @@ installer has already installed. Two blocks are added for network installs:
   page (`XNG_FEED_AIRFRAMES`, `XNG_MODES`, `XNG_AIRBAND_CHANNELS`,
   `XNG_ATC_FEED`, `XNG_ATC_STATION_NAME`, `XNG_TRANSCRIBE`). Omit `xng` or
   leave fields empty for the defaults (every SDR in the mode that suits it).
-  Without an SDR plugged in, xng is not started; the station is still
-  registered and the Feed Airframes page starts xng later.
+  Station registration and decoded message uploads require explicit
+  `feed_airframes: true`. Audio separately requires `atc_feed: true`.
+  Both default to off. Without an SDR, start xng later in Control.
 
 On first boot `airwaves-preconfig` applies the usual fields, then moves
 `enroll` and `station` into `/etc/airwaves/netinstall.json` (mode 600) and
