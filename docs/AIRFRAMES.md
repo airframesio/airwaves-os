@@ -33,6 +33,48 @@ Billing is a link to airframes.io; there are no purchases on the device.
 
 api-server side: `docs/devices.md` in airframesio/api-server.
 
+## Global DNS names
+
+If your router assigns a new IP, you can still open the feeder by name.
+Link the feeder to a free or paid Airframes account, then open **Settings →
+Global DNS** on the device. Type a name such as `rooftop`, check any combination
+of domains or choose **Select all**, and click **Publish names**.
+
+| Domain | Example address |
+| --- | --- |
+| `d.airwavesos.com` | `http://rooftop.d.airwavesos.com/` |
+| `d.adsb.world` | `http://rooftop.d.adsb.world/` |
+| `d.skiesabove.us` | `http://rooftop.d.skiesabove.us/` |
+
+Wait for **Active** before opening a link. If the name is taken, try another
+name or fewer domains. Use **Save changes** to rename or change domains.
+**Turn off global DNS** requests removal of every name for this feeder.
+The device hostname and its `.local` name stay the same. Airframes supplies
+the domain list. Adding a new domain never opts existing feeders into it.
+
+**Privacy.** The feature starts off. Anyone who looks up a published name
+can see its private IPv4 address, so avoid personal details in the name.
+Use it only on the feeder's network. On a different network the same address
+can belong to an unrelated device. Global DNS opens no ports. For off-site
+access, see [Remote control](#remote-control).
+
+**Troubleshooting.** Some networks filter public DNS replies containing
+private addresses. Try the feeder's local IP or its `.local` name on the
+same network. A DNS change can take a few minutes to reach your browser.
+If the feeder stops reporting for 24 hours, Airframes queues removal of
+the address and keeps the name reserved. The next successful renewal restores
+it. Losing the private route while still online requests withdrawal sooner.
+If signing out offline, remove the feeder from your Airframes account to
+revoke its link immediately.
+
+**How it works.** Local `GET /api/v1/airframes/dns` returns settings and
+publication status. A `PUT` with `{"label":"rooftop","domains":["d.adsb.world"]}`
+uses the host's private route. The browser cannot set the target IP.
+`DELETE` switches DNS off. These operations are blocked through the remote
+relay. The manager checks for route changes after each successful heartbeat
+and renews every ten minutes while enabled. No DNS credentials or preferences
+are copied in device backups. See `api-server/docs/devices.md` for setup.
+
 ## Backups
 
 Anyone can download a local backup file from the control app (no account).

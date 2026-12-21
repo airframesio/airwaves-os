@@ -147,6 +147,7 @@ pub fn blocked(method: &str, path: &str) -> bool {
         || under("/api/v1/system/exec")
         || (method == "PUT" && p == "/api/v1/system/ssh")
         || under("/api/v1/airframes/signin")
+        || under("/api/v1/airframes/dns")
         || (method == "DELETE" && p == "/api/v1/airframes/account")
         || (method == "POST" && p == "/api/v1/fleet/pair")
         || (method == "POST" && p == "/api/v1/system/install")
@@ -714,6 +715,9 @@ mod tests {
         assert!(!blocked("POST", "/api/v1/containers/airwaves-xng/restart"));
         assert!(blocked("POST", "/api/v1/airframes/signin/start"));
         assert!(blocked("DELETE", "/api/v1/airframes/account"));
+        for method in ["GET", "PUT", "DELETE"] {
+            assert!(blocked(method, "/api/v1/airframes/dns"));
+        }
         assert!(blocked("GET", "/ws/events"));
         assert!(blocked("GET", "/api/v1/../health"));
         assert!(!blocked("GET", "/api/v1/system/ssh"));

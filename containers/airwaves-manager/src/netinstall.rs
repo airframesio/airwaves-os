@@ -602,7 +602,10 @@ async fn heartbeat_loop(state: AppState) {
         let wait = match resp {
             Ok(r) if r.status().is_success() => {
                 failures = 0;
-                crate::location::sync_airframes(&state, &token).await;
+                tokio::join!(
+                    crate::location::sync_airframes(&state, &token),
+                    crate::device_dns::sync(&token),
+                );
                 60
             }
             Ok(r) if r.status().as_u16() == 401 || r.status().as_u16() == 403 => {
