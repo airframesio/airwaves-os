@@ -446,7 +446,7 @@ pub fn missing_hf_driver(image: &str) -> bool {
 }
 
 fn image_sessions(
-    image: &str, mut radios: Vec<&SdrDevice>, modes: &str, channels: &str,
+    image: &str, hardware: &serde_json::Value, mut radios: Vec<&SdrDevice>, modes: &str, channels: &str,
 ) -> Result<Vec<Session>, AppError> {
     if !missing_hf_driver(image) || !radios.iter().any(|d| matches!(d.device_type, SdrType::AirspyHf)) {
         return sessions_with_channels(radios, modes, channels).map_err(AppError::BadRequest);
@@ -456,16 +456,20 @@ fn image_sessions(
     let mut skipped = std::collections::HashSet::new();
     for d in &radios {
         if matches!(d.device_type, SdrType::AirspyHf) {
-            skipped.insert(d.id.as_str());
-            if let Some(serial) = d.configured_serial.as_deref().or(d.serial.as_deref()) {
-                skipped.insert(serial.trim());
+            skipped.insert(crate::sdr::serial_key(&d.id));
+            // Station planning can receive raw USB descriptors before
+            // the radios API has applied the saved serial override.
+            let alias = hardware["sdr_devices"][&d.id]["serial"].as_str();
+            for serial in d.configured_serial.as_deref().into_iter().chain(d.serial.as_deref()).chain(alias) {
+                skipped.insert(crate::sdr::serial_key(serial));
             }
         }
     }
     radios.retain(|d| !matches!(d.device_type, SdrType::AirspyHf));
     let active = |records: &str| records.split([',', '\n']).filter(|entry| {
         let key = entry.split('=').next().unwrap_or_default().trim();
-        !skipped.contains(key) && !key.rsplit_once('+').is_some_and(|(base, _)| skipped.contains(base))
+        !skipped.contains(&crate::sdr::serial_key(key))
+            && !key.rsplit_once('+').is_some_and(|(base, _)| skipped.contains(&crate::sdr::serial_key(base)))
     }).collect::<Vec<_>>().join(",");
     let sessions = sessions_with_channels(radios, &active(modes), &active(channels))
         .map_err(AppError::BadRequest)?;
@@ -1683,7 +1687,7 @@ pub async fn prepare(
         })
         .collect();
     let mut sessions = image_sessions(
-        &app.image, free,
+        &app.image, &config.hardware, free,
         env.get(MODES_KEY).map(String::as_str).unwrap_or(""),
         env.get(CHANNELS_KEY).map(String::as_str).unwrap_or(""),
     )?;
@@ -2755,12 +2759,14 @@ mod tests {
         let hf = sessions_with_channels(&devices, "", "").unwrap();
         assert_eq!(hf[0].sdr, "driver=airspyhf,serial=0123456789ABCDEF");
         assert_eq!(hf[0].mode, "hfdl");
+        let hardware = serde_json::json!({"sdr_devices":{"hf":{"serial":"MY-HF"}}});
         for tag in ["0.42.0", "0.43.2", "v0.43.2@sha256:abc"] {
             let image = format!("ghcr.io/airframesio/xng:{tag}");
-            assert!(image_sessions(&image, vec![&devices[0]], "", "").is_err());
+            assert!(image_sessions(&image, &hardware, vec![&devices[0]], "", "").is_err());
             let other = dev("a", SdrType::Airspy, Some("1"));
-            let mixed = image_sessions(&image, vec![&devices[0], &other],
-                "hf=bad,1=acars", "hf+hfdl=bad").unwrap();
+            let mixed = image_sessions(&image, &hardware, vec![&devices[0], &other],
+                "hf=bad,1=acars,MY-HF=bad,0123456789abcdef=bad",
+                "hf+hfdl=bad,MY-HF+hfdl=bad,AIRSPYHF SN:0123456789ABCDEF+hfdl=bad").unwrap();
             assert_eq!(mixed.len(), 1);
             assert_eq!(mixed[0].sdr, "driver=airspy,serial=1");
         }
