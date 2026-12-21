@@ -217,31 +217,15 @@ pub async fn get_device(Query(q): Query<HashMap<String, String>>) -> Result<Json
 }
 
 /// What the device feeds, for the heartbeat: the xng Airframes station and
-/// every configured aggregator feed, by name and host only (no keys).
+/// no saved-only destinations.
 pub(crate) fn feeds(config: &crate::domain::AirwavesConfig) -> Vec<Value> {
     let mut out = Vec::new();
     let env = crate::handlers::apps::recorded_app_env(config, crate::xng::APP_ID);
     if let Some(ident) = crate::xng::shared_station_id(&env) {
         out.push(json!({ "app": crate::xng::APP_ID, "target": "airframes", "ident": ident }));
     }
-    if let Some(obj) = config.aggregators.as_object() {
-        for v in obj.values() {
-            let Ok(f) = serde_json::from_value::<crate::domain::FeedConfig>(v.clone()) else {
-                continue;
-            };
-            let target = if f.host.trim().is_empty() {
-                f.name
-            } else {
-                f.host
-            };
-            out.push(json!({
-                "app": f.app_id.unwrap_or(f.feed_type),
-                "target": target,
-                "state": if f.enabled { "enabled" } else { "disabled" },
-            }));
-        }
-    }
-    out.truncate(16);
+    // Saved-only records neither prove a sender exists nor belong in a
+    // heartbeat. Their user-supplied names and URLs can carry credentials.
     out
 }
 
@@ -260,7 +244,7 @@ mod tests {
     }
 
     #[test]
-    fn feeds_list_names_and_hosts_without_keys() {
+    fn heartbeat_omits_saved_only_destinations() {
         let mut config: crate::domain::AirwavesConfig = serde_json::from_value(json!({
             "version": 1,
             "device": { "id": "d", "name": "n", "hostname": "h" },
@@ -281,10 +265,7 @@ mod tests {
             f[0],
             json!({ "app": "xng", "target": "airframes", "ident": "XX-KSEA" })
         );
-        assert_eq!(
-            f[1],
-            json!({ "app": "beast", "target": "feed.adsb.fi", "state": "enabled" })
-        );
+        assert_eq!(f.len(), 1);
         assert!(!serde_json::to_string(&f).unwrap().contains("secret"));
         config.aggregators = Value::Null;
         config.apps = json!([]);

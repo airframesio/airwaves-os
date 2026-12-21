@@ -67,5 +67,6 @@ pub async fn logs(
     Query(query): Query<LogsQuery>,
 ) -> Result<Json<serde_json::Value>, AppError> {
     let logs = state.docker.get_logs(&id, query.tail).await?;
+    let logs = super::config::LogFilter::new(&state.config.read_config().await?).filter(&logs);
     Ok(Json(serde_json::json!({"id": id, "logs": logs})))
 }

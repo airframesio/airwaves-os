@@ -4,6 +4,7 @@ use axum::response::IntoResponse;
 use bollard::query_parameters::LogsOptions;
 use futures::{SinkExt, StreamExt};
 
+use crate::ports::ConfigPort;
 use crate::AppState;
 
 /// WebSocket handler for broadcast events (stats, container changes)
@@ -67,6 +68,9 @@ async fn handle_logs_socket(socket: WebSocket, container_id: String, state: AppS
             ..Default::default()
         };
 
+        let Ok(config) = state.config.read_config().await else { return };
+        let filter = super::config::LogFilter::new(&config);
+        drop(config);
         let mut stream = docker.stream_logs(&id, opts).await;
 
         while let Some(msg) = stream.next().await {
@@ -75,7 +79,7 @@ async fn handle_logs_socket(socket: WebSocket, container_id: String, state: AppS
                     let payload = serde_json::json!({
                         "type": "log",
                         "container": container_id,
-                        "line": line.trim_end(),
+                        "line": filter.filter(line.trim_end()),
                         "timestamp": chrono::Utc::now().to_rfc3339(),
                     });
                     if let Ok(json) = serde_json::to_string(&payload) {

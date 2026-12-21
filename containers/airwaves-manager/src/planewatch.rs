@@ -141,7 +141,7 @@ async fn ask_plane_watch(key: &str) -> (Result<NetworkStatus, String>, String) {
             }
             code => return Err(format!("Plane.Watch answered with HTTP {code}; try again in a minute.")),
         }
-        let body = res.text().await.map_err(|e| e.to_string())?;
+        let body = res.text().await.map_err(|_| "Could not read the Plane.Watch status response.".to_string())?;
         parse_atc(&body).ok_or_else(|| "Plane.Watch sent a status this version doesn't understand.".to_string())
     }
     .await;

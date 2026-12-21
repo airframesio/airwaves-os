@@ -12,6 +12,10 @@ use serde_json::Value;
 pub(super) fn hide_keys(feeds: &mut Value) {
     if let Some(rows) = feeds.as_object_mut() {
         for row in rows.values_mut() {
+            // Legacy custom destinations could contain credentials in a URL.
+            if row["host"].as_str().is_some_and(|h| h.contains(['@', '/', '?', '#'])) {
+                row["host"] = REDACTED.into();
+            }
             if let Some(key) = row.get_mut("api_key") {
                 if !key.is_null() {
                     *key = Value::String(REDACTED.into());
@@ -26,6 +30,13 @@ pub(super) fn hide_keys(feeds: &mut Value) {
 fn merge_key(row: &mut Value, old: Option<&Value>) -> Result<(), AppError> {
     if !row.is_object() {
         return Ok(());
+    }
+    if row["host"] == REDACTED {
+        let prior = old.ok_or_else(|| AppError::BadRequest("Re-enter this feed destination.".into()))?;
+        if ["id", "app_id", "feed_type", "protocol", "port"].iter().any(|k| row[*k] != prior[*k]) {
+            return Err(AppError::BadRequest("Re-enter the destination before changing this route.".into()));
+        }
+        row["host"] = prior["host"].clone();
     }
     match row.get("api_key").and_then(Value::as_str) {
         Some("") => {
@@ -58,7 +69,10 @@ pub(super) fn merge_keys(feeds: &mut Value, current: &Value, backup: bool) -> Re
         for (id, row) in rows {
             // Backups are complete snapshots. Only placeholders reference
             // an existing key. An omitted or null key stays absent.
-            if !backup || row["api_key"] == REDACTED {
+            if backup && row["host"] == REDACTED && row["api_key"].is_null() {
+                row["api_key"] = "".into();
+            }
+            if !backup || row["api_key"] == REDACTED || row["host"] == REDACTED {
                 merge_key(row, current.get(id))?;
             }
         }
@@ -128,6 +142,17 @@ mod tests {
         json!({"one": {"id":"one", "name":"first", "feed_type":"dedicated_app",
             "host":"example.test", "port":123, "protocol":"tcp", "enabled":true,
             "api_key":"marked-private-value"}})
+    }
+
+    #[test]
+    fn credential_urls_are_private_even_for_keyless_rows() {
+        let stored = json!({"a":{"host":"https://u:marked@host/feed", "id":"a"}});
+        let mut view = stored.clone();
+        hide_keys(&mut view);
+        assert!(!view.to_string().contains("marked"));
+        merge_keys(&mut view, &stored, true).unwrap();
+        assert_eq!(view["a"]["host"], stored["a"]["host"]);
+        assert!(view["a"]["api_key"].is_null());
     }
 
     #[test]
