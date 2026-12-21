@@ -2,83 +2,61 @@
 //! copies the DecodedMessage unchanged, including older nodes' opaque IDs.
 //! Distinct receptions of the same payload must never collapse into one.
 use sha2::{Digest, Sha256};
-use std::collections::{HashSet, VecDeque};
-use std::sync::{LazyLock, Mutex};
+use std::path::Path;
+use std::sync::OnceLock;
 use uuid::Uuid;
 
-static NODE: LazyLock<Mutex<Namespace>> = LazyLock::new(|| Mutex::new(Namespace::default()));
+static NODE: OnceLock<String> = OnceLock::new();
 
-#[derive(Default)]
-struct Namespace {
-    device: Option<String>,
-    fallback: Option<String>,
-    // During config recovery retain at least the 1,000-message buffer per
-    // deterministic collector. Fresh UDP/log observations never evict them.
-    xng: Recent,
-    archive: Recent,
+/// Keep the event namespace local to the installation, outside the restorable
+/// config. A missing or repaired config must never re-key a backfilled record.
+pub fn initialize() {
+    NODE.get_or_init(|| {
+        local_namespace(&crate::backup::work_dir()).unwrap_or_else(|error| {
+            tracing::warn!("Event identity storage unavailable, using a process namespace: {error}");
+            Uuid::new_v4().to_string()
+        })
+    });
 }
 
-#[derive(Default)]
-struct Recent {
-    ids: HashSet<String>,
-    order: VecDeque<String>,
-}
-
-impl Recent {
-    fn remember(&mut self, id: &str) {
-        if self.ids.insert(id.to_owned()) {
-            self.order.push_back(id.to_owned());
-            if self.order.len() > 1000 {
-                if let Some(old) = self.order.pop_front() {
-                    self.ids.remove(&old);
-                }
-            }
-        }
+fn local_namespace(dir: &Path) -> std::io::Result<String> {
+    use std::fs;
+    use std::io::{ErrorKind, Write};
+    let path = dir.join("event-node-id");
+    let read = || {
+        let raw = fs::read_to_string(&path)?;
+        Uuid::parse_str(raw.trim())
+            .map(|id| id.to_string())
+            .map_err(|_| std::io::Error::new(ErrorKind::InvalidData, "Invalid event namespace"))
+    };
+    match read() {
+        Err(e) if e.kind() == ErrorKind::NotFound => {}
+        result => return result,
     }
-}
-
-impl Namespace {
-    fn set(&mut self, device: &str) {
-        if self.device.is_none() && !device.trim().is_empty() {
-            self.device = Some(device.to_owned());
+    fs::create_dir_all(dir)?;
+    let id = Uuid::new_v4().to_string();
+    let tmp = dir.join(format!("event-{id}.tmp"));
+    let mut file = fs::File::create_new(&tmp)?;
+    let result = (|| {
+        file.write_all(id.as_bytes())?;
+        file.sync_all()?;
+        // Never overwrite a namespace already published by another manager.
+        match fs::hard_link(&tmp, &path) {
+            Ok(()) => {}
+            Err(e) if e.kind() == ErrorKind::AlreadyExists => {}
+            Err(e) => return Err(e),
         }
-    }
-
-    fn id(&mut self, decoder: &str, receiver: &str, session: &str, record: &str) -> String {
-        // Most devices have an identity before the first observation.
-        if self.fallback.is_none() {
-            if let Some(device) = &self.device {
-                return encode(device, decoder, receiver, session, record);
-            }
-        }
-        let fallback = self
-            .fallback
-            .get_or_insert_with(|| Uuid::new_v4().to_string());
-        let old = encode(fallback, decoder, receiver, session, record);
-        let recent = if decoder == "xng" {
-            &mut self.xng
-        } else {
-            &mut self.archive
-        };
-        if let Some(device) = &self.device {
-            if !recent.ids.contains(&old) {
-                return encode(device, decoder, receiver, session, record);
-            }
-        } else {
-            recent.remember(&old);
-        }
-        old
-    }
-}
-
-pub fn set_node(device: &str) {
-    NODE.lock().unwrap_or_else(|e| e.into_inner()).set(device);
+        read()
+    })();
+    let _ = fs::remove_file(tmp);
+    let namespace = result?;
+    fs::File::open(dir)?.sync_all()?;
+    Ok(namespace)
 }
 
 pub fn observation(decoder: &str, receiver: &str, session: &str, record: &str) -> String {
-    NODE.lock()
-        .unwrap_or_else(|e| e.into_inner())
-        .id(decoder, receiver, session, record)
+    let node = NODE.get_or_init(|| Uuid::new_v4().to_string());
+    encode(node, decoder, receiver, session, record)
 }
 
 fn encode(node: &str, decoder: &str, receiver: &str, session: &str, record: &str) -> String {
@@ -95,20 +73,7 @@ fn encode(node: &str, decoder: &str, receiver: &str, session: &str, record: &str
 /// UDP and log records lack an upstream event number. Mint a fresh ID per
 /// observation, even when two messages have identical payloads.
 pub fn fresh(decoder: &str, receiver: &str, session: &str) -> String {
-    let mut state = NODE.lock().unwrap_or_else(|e| e.into_inner());
-    let Namespace {
-        device, fallback, ..
-    } = &mut *state;
-    let node = device
-        .as_ref()
-        .unwrap_or_else(|| fallback.get_or_insert_with(|| Uuid::new_v4().to_string()));
-    encode(
-        node,
-        decoder,
-        receiver,
-        session,
-        &Uuid::new_v4().to_string(),
-    )
+    observation(decoder, receiver, session, &Uuid::new_v4().to_string())
 }
 
 #[cfg(test)]
@@ -116,15 +81,21 @@ mod tests {
     use super::*;
 
     #[test]
-    fn recovery_preserves_backfill_and_scopes_new_records_to_the_device() {
-        let mut state = Namespace::default();
-        let before = state.id("xng", "rx", "boot", "1");
-        state.set("node");
-        assert_eq!(before, state.id("xng", "rx", "boot", "1"));
-        assert_eq!(
-            state.id("xng", "rx", "boot", "2"),
-            encode("node", "xng", "rx", "boot", "2")
-        );
+    fn identity_survives_config_repair_restart_and_long_backfill() {
+        let root = std::env::temp_dir().join(Uuid::new_v4().to_string());
+        let dir = root.join("backups");
+        let before = local_namespace(&dir).unwrap();
+        let first = encode(&before, "auto_rx", "archive", "s", "1");
+        for seq in 2..1200 {
+            assert_ne!(first, encode(&before, "auto_rx", "archive", "s", &seq.to_string()));
+        }
+        std::fs::write(root.join("config.json"), "{}").unwrap();
+        let recovered = local_namespace(&dir).unwrap();
+        assert_eq!(first, encode(&recovered, "auto_rx", "archive", "s", "1"));
+        let files = crate::backup::collect_config(&root);
+        assert!(!files.iter().any(|(name, _)| name.contains("event-node-id")));
+        assert_ne!(before, local_namespace(&root.join("other")).unwrap());
+        std::fs::remove_dir_all(root).unwrap();
     }
 
     #[test]

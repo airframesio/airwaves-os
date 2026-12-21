@@ -173,12 +173,10 @@ pub fn spawn_forwarding_service(
         loop {
             // Read forwarding config
             let fwd_config = match config.read_config().await {
-                Ok(cfg) => {
-                    // Retry identity discovery after a missing or broken boot config.
-                    crate::event_id::set_node(&cfg.device.id);
-                    cfg.apps.get("forwarding")
-                        .and_then(|v| serde_json::from_value::<ForwardingConfig>(v.clone()).ok())
-                }
+                Ok(cfg) => cfg
+                    .apps
+                    .get("forwarding")
+                    .and_then(|v| serde_json::from_value::<ForwardingConfig>(v.clone()).ok()),
                 Err(_) => None,
             };
 

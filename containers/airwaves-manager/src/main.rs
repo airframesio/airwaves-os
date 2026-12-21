@@ -280,9 +280,9 @@ fn spawn_apps_network_join(docker: Arc<adapters::DockerAdapter>) {
     });
 }
 
+    event_id::initialize();
     // Models the user picked for radios USB can't tell apart.
     if let Ok(config) = ports::ConfigPort::read_config(state.config.as_ref()).await {
-        event_id::set_node(&config.device.id);
         sdr_models::load_choices(&config);
         radio_settings::load_offsets(&config);
     }
