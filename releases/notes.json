@@ -3,6 +3,18 @@
   "_comment": "Plain-language notes for each Airwaves OS release, shown on the control panel's Updates page. Add an entry before pinning a release (scripts/pin-manifest.py checks). Areas: manager (System manager), control (Control panel), catalog (App catalog: app versions), system (host OS files and scripts).",
   "releases": [
     {
+      "version": "1.0.78",
+      "released": "2026-12-20",
+      "title": "Satellite decoder updates",
+      "summary": "XNG corrects Iridium timestamps and supports more Inmarsat channels per radio.",
+      "changes": [
+        {
+          "area": "catalog",
+          "text": "XNG 0.43.1 corrects the Iridium time offset and lets a single receiver decode several Aero or STD-C channels."
+        }
+      ]
+    },
+    {
       "version": "1.0.77",
       "released": "2026-12-20",
       "title": "Iridium station activity",
