@@ -495,9 +495,14 @@ pub async fn get_backups(
     Query(query): Query<BackupsQuery>,
 ) -> Result<Json<Value>, AppError> {
     let refresh = query.refresh;
-    let config = state.config.read_config().await?;
-    let settings = settings_of(&config);
-    let linked = crate::netinstall::device_token().await.is_some();
+    // Recovery must remain accessible with a missing or damaged config.
+    // Never report a default cloud schedule as active during repair.
+    let config = state.config.read_config().await;
+    let settings = config.as_ref().map(settings_of).unwrap_or_else(|_| Settings {
+        schedule: false,
+        ..Settings::default()
+    });
+    let linked = config.is_ok() && crate::netinstall::device_token().await.is_some();
     let cloud = if linked {
         cloud_status(refresh).await
     } else {
@@ -808,6 +813,34 @@ async fn local_key(dir: &std::path::Path) -> Result<String, AppError> {
     Ok(key)
 }
 
+fn publish_snapshot(
+    source: &std::path::Path,
+    target: &std::path::Path,
+    sync: impl FnOnce(&std::fs::File) -> std::io::Result<()>,
+) -> std::io::Result<()> {
+    use std::fs;
+    let dir = fs::File::open(target.parent().expect("snapshot in work directory"))?;
+    fs::File::open(source)?.sync_all()?;
+    // Preserve the last working inode until the replacement is durable.
+    let old = target.with_extension(format!("{}.old", uuid::Uuid::new_v4()));
+    let saved = match fs::hard_link(target, &old) {
+        Ok(()) => true,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => false,
+        Err(e) => return Err(e),
+    };
+    if let Err(e) = dir.sync_all().and_then(|_| fs::rename(source, target)) {
+        if saved { let _ = fs::remove_file(&old); }
+        return Err(e);
+    }
+    if let Err(e) = sync(&dir) {
+        if saved { fs::rename(&old, target)?; } else { fs::remove_file(target)?; }
+        dir.sync_all()?;
+        return Err(e);
+    }
+    if saved { let _ = fs::remove_file(old); }
+    Ok(())
+}
+
 async fn save_previous(state: &AppState) -> Result<&'static str, AppError> {
     let dir = backup::work_dir();
     let contents = match gather(state, "pre_restore", 0).await {
@@ -843,15 +876,14 @@ async fn save_previous(state: &AppState) -> Result<&'static str, AppError> {
     };
     let key = local_key(&dir).await?;
     let built = build(contents, Encryption::Passphrase(key)).await?;
-    let result = async {
-        tokio::fs::File::open(&built.path).await?.sync_all().await?;
-        tokio::fs::rename(&built.path, dir.join(filename)).await?;
-        tokio::fs::File::open(&dir).await?.sync_all().await
-    }.await;
-    if let Err(e) = result {
-        let _ = tokio::fs::remove_file(&built.path).await;
-        return Err(e.into());
-    }
+    let path = built.path.clone();
+    tokio::task::spawn_blocking(move || {
+        let result = publish_snapshot(&path, &dir.join(filename), std::fs::File::sync_all);
+        if result.is_err() {
+            let _ = std::fs::remove_file(&path);
+        }
+        result
+    }).await.map_err(|e| AppError::Internal(e.to_string()))??;
     Ok(filename)
 }
 
@@ -1054,6 +1086,26 @@ pub fn spawn_scheduler(state: AppState) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn failed_directory_sync_preserves_undo_point() {
+        use std::fs;
+        let dir = std::env::temp_dir().join(uuid::Uuid::new_v4().to_string());
+        fs::create_dir(&dir).unwrap();
+        let source = dir.join("candidate");
+        let target = dir.join("undo");
+        for old in [None, Some("last good")] {
+            if let Some(value) = old { fs::write(&target, value).unwrap(); }
+            fs::write(&source, "next").unwrap();
+            assert!(publish_snapshot(&source, &target, |_| Err(std::io::Error::other("sync failed"))).is_err());
+            assert_eq!(fs::read_to_string(&target).ok().as_deref(), old);
+        }
+        fs::write(&source, "next").unwrap();
+        publish_snapshot(&source, &target, fs::File::sync_all).unwrap();
+        assert_eq!(fs::read_to_string(&target).unwrap(), "next");
+        assert_eq!(fs::read_dir(&dir).unwrap().count(), 1);
+        fs::remove_dir_all(dir).unwrap();
+    }
 
     #[tokio::test]
     async fn safety_copy_key_is_private_and_stable() {
