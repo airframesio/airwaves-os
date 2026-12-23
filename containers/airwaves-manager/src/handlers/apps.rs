@@ -508,7 +508,10 @@ async fn reapply_with_reclaim(
     if !released.is_empty() {
         crate::routes::validate(Some(&before), &config)?;
     }
-    if changed || !released.is_empty() {
+    // A new image can add routes too (xng 0.37 starts sending to the
+    // datalink networks), so an image change is checked like a new setting.
+    let image_changed = recorded_app_image(&config, &app.id).is_some_and(|(image, _)| image != app.image);
+    if changed || image_changed || !released.is_empty() {
         crate::routes::check_apps(&config, &app, &bundled_apps)?;
     }
     crate::xng_radios::commit_reclaim(state, &before, &config, &released).await?;
