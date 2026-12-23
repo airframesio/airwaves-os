@@ -210,20 +210,32 @@ async fn ask_status(key: &str, fresh: bool) -> Result<Station, String> {
     if !crate::adsb_networks::valid_feeder_id(key) {
         return Err("That isn't an AussieADSB key: it has 8 to 64 letters, digits and dashes.".into());
     }
-    let mut cache = STATUS.lock().await;
-    let cache = cache.get_or_insert_with(HashMap::new);
     if !fresh {
-        if let Some((at, r)) = cache.get(key) {
+        let cache = STATUS.lock().await;
+        if let Some((at, r)) = cache.as_ref().and_then(|c| c.get(key)) {
             if still_good(at.elapsed(), r) {
                 return r.clone();
             }
         }
     }
+    // The lock isn't held while AussieADSB answers, so the Feeds page can
+    // still read kept answers during a lookup.
     let r = exchange(&status_message(key)).await.and_then(|reply| {
         parse_status(key, &reply).ok_or_else(|| "AussieADSB doesn't know that key.".to_string())
     });
-    cache.insert(key.to_string(), (Instant::now(), r.clone()));
+    let mut cache = STATUS.lock().await;
+    let cache = cache.get_or_insert_with(HashMap::new);
+    let kept = cache.get(key).map(|(at, old)| (at.elapsed(), old));
+    if replaces(kept, &r) {
+        cache.insert(key.to_string(), (Instant::now(), r.clone()));
+    }
     r
+}
+
+/// Whether a new answer is kept: a failure doesn't replace a good answer
+/// that is still fresh (a lookup that timed out says nothing new).
+fn replaces(kept: Option<(Duration, &Result<Station, String>)>, new: &Result<Station, String>) -> bool {
+    new.is_ok() || !kept.is_some_and(|(age, old)| old.is_ok() && still_good(age, old))
 }
 
 /// `POST /api/v1/adsb-networks/aussieadsb/register`
@@ -323,5 +335,22 @@ mod tests {
         assert!(!still_good(minute, &err));
         assert!(still_good(Duration::from_secs(10), &err));
         assert!(!still_good(Duration::from_secs(301), &ok));
+    }
+
+    #[test]
+    fn a_failure_does_not_replace_a_fresh_answer() {
+        let ok: Result<Station, String> = Ok(Station {
+            key: "a1b2c3d4e5f6".into(),
+            port: 41234,
+            name: "Toowoomba".into(),
+            connected: Some(true),
+        });
+        let err: Result<Station, String> = Err("AussieADSB didn't answer in time.".into());
+        let minute = Duration::from_secs(60);
+        assert!(!replaces(Some((minute, &ok)), &err));
+        assert!(replaces(Some((Duration::from_secs(301), &ok)), &err));
+        assert!(replaces(Some((minute, &err)), &err));
+        assert!(replaces(Some((minute, &ok)), &ok));
+        assert!(replaces(None, &err));
     }
 }
