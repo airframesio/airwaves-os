@@ -214,7 +214,7 @@ pub fn feeder_ids(raw: &str) -> BTreeMap<String, String> {
         .collect()
 }
 
-fn format_ids(ids: &BTreeMap<String, String>) -> String {
+pub(crate) fn format_ids(ids: &BTreeMap<String, String>) -> String {
     ids.iter()
         .map(|(k, v)| format!("{k}={v}"))
         .collect::<Vec<_>>()
@@ -256,11 +256,17 @@ pub fn relay_plan(env: &HashMap<String, String>) -> RelayPlan {
     let mut ids = feeder_ids(value(env, IDS_KEY));
     ids.retain(|_, v| !v.contains(crate::handlers::config::REDACTED));
     for n in self::networks().iter().filter(|n| registered(n)) {
-        let key = value(env, &station_key_setting(&n.id)).trim();
-        // A key typed into the feeder IDs is newer than the stored one
-        // (preparing moves it out of there).
-        if !key.is_empty() && key != crate::handlers::config::REDACTED {
-            ids.entry(n.id.clone()).or_insert_with(|| key.to_string());
+        if let Some(key) = env.get(&station_key_setting(&n.id)) {
+            // An explicit clear or a masked setting must not resurrect a
+            // legacy registration from the packed public IDs.
+            let key = key.trim();
+            if key.is_empty() || key.contains(crate::handlers::config::REDACTED) {
+                ids.remove(&n.id);
+            } else {
+                // A freshly typed legacy ID supersedes the stored setting.
+                // prepare_relay moves it into the private field on save.
+                ids.entry(n.id.clone()).or_insert_with(|| key.to_string());
+            }
         }
     }
     RelayPlan {

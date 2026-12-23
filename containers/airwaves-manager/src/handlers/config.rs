@@ -1,3 +1,5 @@
+pub(super) mod aussie;
+
 use axum::extract::State;
 use axum::Json;
 use serde::{Deserialize, Serialize};
@@ -22,7 +24,9 @@ pub async fn update_config(
 ) -> Result<Json<serde_json::Value>, AppError> {
     let _route_edit = crate::routes::EDIT.lock().await;
     state.config.replace_config(config, |next, current| {
-        restore_redacted(&mut next.apps, current.map(|c| &c.apps).unwrap_or(&Value::Null));
+        let previous = current.map(|c| &c.apps).unwrap_or(&Value::Null);
+        aussie::restore_apps(&mut next.apps, previous)?;
+        restore_redacted(&mut next.apps, previous);
         let old = current.map(|c| &c.aggregators).unwrap_or(&Value::Null);
         super::feeds::merge_keys(&mut next.aggregators, old, false)?;
         crate::routes::validate(current, next)
@@ -68,6 +72,7 @@ impl LogFilter {
         let mut values = Vec::new();
         for app in config.apps.as_array().into_iter().flatten() {
             if let Some(env) = app["env"].as_object() {
+                aussie::log_keys(env, &mut values);
                 for (key, value) in env {
                     if is_sensitive_key(key) {
                         if let Some(secret) = value.as_str().filter(|s| !s.is_empty()) {
@@ -92,7 +97,8 @@ impl LogFilter {
         for line in logs.split_inclusive('\n') {
             let lower = line.to_ascii_lowercase();
             if ["authorization:", "api_key", "api-key", "apikey", "password", "bearer ",
-                "token=", "aprs_pass", "passcode", "smtp_pass", "/api/v1/feeders/"].iter().any(|s| lower.contains(s))
+                "token=", "aprs_pass", "passcode", "smtp_pass", "/api/v1/feeders/",
+                "aussieadsb=", "aussieadsb_key", "aussieadsb.com,"].iter().any(|s| lower.contains(s))
                 || (line.contains("://") && line.contains(['@', '?']))
                 || self.0.iter().any(|secret| line.contains(secret) && (
                     !short_code(secret) || [" pass ", "pass=", "auth ", "login ", "key="]
@@ -138,42 +144,30 @@ const MIN_EMBEDDED: usize = 12;
 /// to them may carry: the relay's `ULTRAFEEDER_CONFIG` holds a registered
 /// station's key. Longest first, so one secret inside another can't leave
 /// part of it showing.
-pub(crate) fn embedded_secrets<'a>(settings: impl IntoIterator<Item = (&'a str, &'a str)>) -> Vec<String> {
-    let mut secrets: Vec<String> = settings
-        .into_iter()
-        .filter(|(k, s)| is_sensitive_key(k) && s.len() >= MIN_EMBEDDED && *s != REDACTED)
-        .map(|(_, s)| s.to_owned())
+fn embedded_secrets(map: &serde_json::Map<String, Value>) -> Vec<String> {
+    let mut secrets: Vec<String> = map
+        .iter()
+        .filter(|(k, _)| is_sensitive_key(k))
+        .filter_map(|(_, v)| v.as_str())
+        .filter(|s| s.len() >= MIN_EMBEDDED && *s != REDACTED)
+        .map(str::to_owned)
         .collect();
+    // Old registration tokens may be shorter than the generic threshold.
+    aussie::connector_keys(map, &mut secrets);
     secrets.sort_by_key(|s| std::cmp::Reverse(s.len()));
     secrets.dedup();
     secrets
-}
-
-fn object_secrets(map: &serde_json::Map<String, Value>) -> Vec<String> {
-    embedded_secrets(map.iter().filter_map(|(k, v)| Some((k.as_str(), v.as_str()?))))
 }
 
 fn mask_embedded(value: &str, secrets: &[String]) -> String {
     secrets.iter().fold(value.to_owned(), |v, s| v.replace(s.as_str(), REDACTED))
 }
 
-/// A setting sent back with a sibling secret masked inside it, filled in
-/// from what is stored: the stored value when that is what was masked, else
-/// the one secret the settings hold, else the stored value as it is. `None`
-/// when nothing is stored to fill it from.
-pub(crate) fn unmask_embedded(sent: &str, stored: Option<&str>, secrets: &[String]) -> Option<String> {
-    match stored {
-        Some(cur) if mask_embedded(cur, secrets) == sent => Some(cur.to_owned()),
-        _ if secrets.len() == 1 => Some(sent.replace(REDACTED, &secrets[0])),
-        Some(cur) => Some(cur.to_owned()),
-        None => None,
-    }
-}
-
 fn redact_secrets(value: &mut Value) {
     match value {
         Value::Object(map) => {
-            let secrets = object_secrets(map);
+            aussie::migrate_view(map);
+            let secrets = embedded_secrets(map);
             for (k, v) in map.iter_mut() {
                 if is_sensitive_key(k) && !v.is_null() && v != "" {
                     *v = Value::String(REDACTED.to_string());
@@ -206,13 +200,11 @@ fn restore_redacted(uploaded: &mut Value, current: &Value) {
                         Some(cur) => *v = cur.clone(),
                         None => orphaned.push(k.clone()),
                     }
-                } else if let Some(s) = v.as_str().filter(|s| s.contains(REDACTED)) {
-                    // A setting with a key masked inside it is never saved
-                    // masked: it's filled in from the stored settings, or
-                    // dropped when there is nothing to fill it from.
-                    let secrets = current.as_object().map(object_secrets).unwrap_or_default();
-                    match unmask_embedded(s, current.get(k).and_then(Value::as_str), &secrets) {
-                        Some(full) => *v = Value::String(full),
+                } else if v.as_str().is_some_and(|s| s.contains(REDACTED)) {
+                    // An embedded marker can only retain this exact
+                    // setting. Never insert a key into a changed destination.
+                    match current.get(k).and_then(Value::as_str).filter(|s| !s.contains(REDACTED)) {
+                        Some(cur) => *v = Value::String(cur.to_owned()),
                         None => orphaned.push(k.clone()),
                     }
                 } else {
@@ -256,11 +248,13 @@ pub async fn export_backup(
     super::feeds::hide_keys(&mut config_value["aggregators"]);
     redact_secrets(&mut config_value);
 
-    let catalog = tokio::fs::read_to_string("/etc/airwaves/catalog.json")
+    let mut catalog = tokio::fs::read_to_string("/etc/airwaves/catalog.json")
         .await
         .ok()
         .and_then(|s| serde_json::from_str(&s).ok())
         .unwrap_or(serde_json::Value::Array(vec![]));
+
+    redact_secrets(&mut catalog);
 
     Ok(Json(SystemBackup {
         version: "1".to_string(),
@@ -288,6 +282,9 @@ pub async fn import_backup(
     }
     if let Some(feeds) = uploaded.get_mut("aggregators") {
         super::feeds::merge_keys(feeds, &current.aggregators, true)?;
+    }
+    if let Some(apps) = uploaded.get_mut("apps") {
+        aussie::restore_apps(apps, &current_value["apps"])?;
     }
     restore_redacted(&mut uploaded, &current_value);
 
@@ -412,15 +409,17 @@ mod tests {
         let mut back = view.clone();
         restore_redacted(&mut back, &stored);
         assert_eq!(back, stored);
-        // A changed value (an older backup) gets the app's one key back.
+        // A changed destination must never receive the app's key.
         let mut edited = view.clone();
         edited[0]["env"]["ULTRAFEEDER_CONFIG"] = json!("adsb,example.org,30004,beast_out,uuid=__REDACTED__");
         restore_redacted(&mut edited, &stored);
-        assert_eq!(edited[0]["env"]["ULTRAFEEDER_CONFIG"], format!("adsb,example.org,30004,beast_out,uuid={key}"));
+        assert_eq!(edited[0]["env"]["ULTRAFEEDER_CONFIG"], cfg);
         assert_eq!(edited[0]["env"]["AUSSIEADSB_KEY"], key);
-        // With two keys it can't tell which went where: the stored value stays.
-        let two = vec!["a".repeat(16), "b".repeat(16)];
-        assert_eq!(unmask_embedded("x=__REDACTED__", Some("x=old"), &two).as_deref(), Some("x=old"));
-        assert_eq!(unmask_embedded("x=__REDACTED__", None, &two), None);
+        // Multiple sibling secrets also only restore the same stored
+        // setting, and nothing can be inferred for a new field.
+        let two = json!({"A_KEY":"a".repeat(16), "B_KEY":"b".repeat(16), "known":"x=old"});
+        let mut sent = json!({"known":"x=__REDACTED__", "unknown":"x=__REDACTED__"});
+        restore_redacted(&mut sent, &two);
+        assert_eq!(sent, json!({"known":"x=old"}));
     }
 }

@@ -17,13 +17,15 @@
 //! setting `AUSSIEADSB_KEY` and the port in `AIRWAVES_FEED_PORTS`.
 
 use std::collections::HashMap;
+use std::sync::LazyLock;
 use std::time::{Duration, Instant};
 
+use axum::http::header::{HeaderName, CACHE_CONTROL};
 use axum::Json;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
-use tokio::sync::Mutex;
+use tokio::sync::{watch, Mutex};
 
 use crate::error::AppError;
 
@@ -44,21 +46,28 @@ fn client_version() -> String {
     concat!("airwaves-os/", env!("CARGO_PKG_VERSION")).to_string()
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Deserialize)]
 pub struct RegisterRequest {
+    #[serde(default)]
+    pub consent: bool,
+    #[serde(default)]
+    pub mlat: bool,
     pub suburb: String,
     pub postcode: String,
     pub name: String,
     pub email: String,
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Deserialize)]
 pub struct LookupRequest {
+    #[serde(default)]
+    pub consent: bool,
     pub key: String,
 }
 
 /// A registered station.
-#[derive(Debug, Serialize, Clone, PartialEq)]
+#[derive(Serialize, Clone, PartialEq)]
+#[cfg_attr(test, derive(Debug))]
 pub struct Station {
     pub key: String,
     pub port: u16,
@@ -74,8 +83,15 @@ fn plain(v: &str, max: usize) -> Option<String> {
         .then(|| v.to_string())
 }
 
+fn require_consent(consent: bool) -> Result<(), String> {
+    consent.then_some(()).ok_or_else(|| {
+        "Confirm that you want to send these details to AussieADSB over unencrypted TCP.".into()
+    })
+}
+
 /// Check the details and build the registration message.
 fn register_message(req: &RegisterRequest, mac: &str) -> Result<Value, String> {
+    require_consent(req.consent)?;
     let suburb = plain(&req.suburb, 60).ok_or("Enter the suburb the antenna is in.")?;
     let postcode = req.postcode.trim();
     if postcode.len() != 4 || !postcode.bytes().all(|b| b.is_ascii_digit()) {
@@ -100,7 +116,7 @@ fn register_message(req: &RegisterRequest, mac: &str) -> Result<Value, String> {
             "Suburb": format!("{suburb} {postcode}"),
             "Email": email,
             "Name": name,
-            "IsMlatEnabled": true,
+            "IsMlatEnabled": req.mlat,
         }
     }))
 }
@@ -191,8 +207,9 @@ async fn exchange(msg: &Value) -> Result<Value, String> {
         .map_err(|_| "AussieADSB didn't answer in time. Try again in a minute.".to_string())?
 }
 
-/// A status answer and when AussieADSB gave it.
-#[derive(Debug, Clone)]
+/// TTLs use the monotonic clock. The public timestamp is when the answer
+/// arrived, never the time an overview happened to read it.
+#[derive(Clone)]
 pub struct Answer {
     at: Instant,
     pub checked_at: chrono::DateTime<chrono::Utc>,
@@ -200,61 +217,92 @@ pub struct Answer {
 }
 
 impl Answer {
-    fn now(result: Result<Station, String>) -> Self {
+    pub(crate) fn now(result: Result<Station, String>) -> Self {
         Self { at: Instant::now(), checked_at: chrono::Utc::now(), result }
     }
 }
 
-/// Status answers by key.
-type StatusCache = HashMap<String, Answer>;
-static STATUS: Mutex<Option<StatusCache>> = Mutex::const_new(None);
-
-/// The station's name, feed port and whether AussieADSB hears it now
-/// (answers are kept a few minutes; the stats sampler asks every minute).
-/// A kept answer keeps the time it was given.
-pub async fn status(key: &str) -> Answer {
-    ask_status(key, false).await
+#[derive(Default)]
+struct CacheEntry {
+    answer: Option<Answer>,
+    pending: Option<watch::Receiver<Option<Answer>>>,
 }
 
-/// Whether a kept answer can be given again: good answers for
-/// `STATUS_CACHE`, failures only for `ERROR_CACHE`.
+static STATUS: LazyLock<Mutex<HashMap<String, CacheEntry>>> = LazyLock::new(Mutex::default);
+
 fn still_good(age: Duration, r: &Result<Station, String>) -> bool {
     age < if r.is_ok() { STATUS_CACHE } else { ERROR_CACHE }
 }
 
-async fn ask_status(key: &str, fresh: bool) -> Answer {
+async fn fetch_status(key: String) -> Result<Station, String> {
+    let reply = exchange(&status_message(&key)).await?;
+    parse_status(&key, &reply).ok_or_else(|| "AussieADSB doesn't know that key.".to_string())
+}
+
+/// The overview never waits on an external request. An explicit lookup
+/// skips the previous answer but can join an already running refresh.
+pub async fn status(key: &str) -> Option<Answer> {
+    ask_status(key, false, fetch_status).await
+}
+
+async fn ask_status<F>(
+    key: &str,
+    fresh: bool,
+    fetch: impl FnOnce(String) -> F + Send + 'static,
+) -> Option<Answer>
+where
+    F: std::future::Future<Output = Result<Station, String>> + Send + 'static,
+{
     let key = key.trim();
     if !crate::adsb_networks::valid_feeder_id(key) {
-        return Answer::now(Err("That isn't an AussieADSB key: it has 8 to 64 letters, digits and dashes.".into()));
+        return Some(Answer::now(Err("That isn't an AussieADSB key: it has 8 to 64 letters, digits and dashes.".into())));
     }
-    if !fresh {
-        let cache = STATUS.lock().await;
-        if let Some(a) = cache.as_ref().and_then(|c| c.get(key)) {
-            if still_good(a.at.elapsed(), &a.result) {
-                return a.clone();
-            }
-        }
-    }
-    // The lock isn't held while AussieADSB answers, so the Feeds page can
-    // still read kept answers during a lookup.
-    let r = exchange(&status_message(key)).await.and_then(|reply| {
-        parse_status(key, &reply).ok_or_else(|| "AussieADSB doesn't know that key.".to_string())
-    });
-    let answer = Answer::now(r);
     let mut cache = STATUS.lock().await;
-    let cache = cache.get_or_insert_with(HashMap::new);
-    let kept = cache.get(key).map(|a| (a.at.elapsed(), &a.result));
-    if replaces(kept, &answer.result) {
-        // Answers past their time are dropped, and the oldest go first when
-        // many keys were looked up.
-        cache.retain(|_, a| still_good(a.at.elapsed(), &a.result));
-        while cache.len() >= MAX_KEPT {
-            let Some(oldest) = cache.iter().min_by_key(|(_, a)| a.at).map(|(k, _)| k.clone()) else { break };
-            cache.remove(&oldest);
-        }
-        cache.insert(key.to_string(), answer.clone());
+    cache.retain(|_, entry| {
+        entry.answer = entry.answer.take().filter(|a| still_good(a.at.elapsed(), &a.result));
+        entry.pending = entry.pending.take().filter(|r| r.has_changed().is_ok());
+        entry.answer.is_some() || entry.pending.is_some()
+    });
+    // Bound retained credentials without dropping in-flight work. A dropped
+    // entry could let an older completion replace a newer reply for its key.
+    if cache.len() >= MAX_KEPT && !cache.contains_key(key) {
+        let oldest = cache.iter()
+            .filter(|(_, e)| e.pending.is_none())
+            .min_by_key(|(_, e)| e.answer.as_ref().map(|a| a.at))
+            .map(|(k, _)| k.clone());
+        let Some(oldest) = oldest else {
+            return Some(Answer::now(Err("AussieADSB lookups are busy. Try again later.".into())));
+        };
+        cache.remove(&oldest);
     }
-    answer
+    let entry = cache.entry(key.to_string()).or_default();
+    if !fresh && entry.answer.is_some() {
+        return entry.answer.clone();
+    }
+    let mut rx = entry.pending.get_or_insert_with(|| {
+        let key = key.to_string();
+        let (tx, rx) = watch::channel(None);
+        // The task owns the request even if the originating page closes.
+        tokio::spawn(async move {
+            let answer = Answer::now(fetch(key.clone()).await);
+            let mut cache = STATUS.lock().await;
+            if let Some(entry) = cache.get_mut(&key) {
+                let kept = entry.answer.as_ref().map(|a| (a.at.elapsed(), &a.result));
+                if replaces(kept, &answer.result) {
+                    entry.answer = Some(answer.clone());
+                }
+                entry.pending = None;
+            }
+            let _ = tx.send(Some(answer));
+        });
+        rx
+    }).clone();
+    drop(cache);
+    if !fresh {
+        return None;
+    }
+    let answer = rx.wait_for(Option::is_some).await.ok()?;
+    answer.clone()
 }
 
 /// Whether a new answer is kept: a failure doesn't replace a good answer
@@ -263,24 +311,33 @@ fn replaces(kept: Option<(Duration, &Result<Station, String>)>, new: &Result<Sta
     new.is_ok() || !kept.is_some_and(|(age, old)| old.is_ok() && still_good(age, old))
 }
 
+/// A key is shown on registration or echoed after explicit lookup, never cached by HTTP.
+type StationResponse = ([(HeaderName, &'static str); 1], Json<Station>);
+
+fn station_response(station: Station) -> StationResponse {
+    ([(CACHE_CONTROL, "no-store")], Json(station))
+}
+
 /// `POST /api/v1/adsb-networks/aussieadsb/register`
-pub async fn post_register(Json(req): Json<RegisterRequest>) -> Result<Json<Station>, AppError> {
+pub async fn post_register(Json(req): Json<RegisterRequest>) -> Result<StationResponse, AppError> {
     let mac = crate::netinstall::primary_mac().await.unwrap_or_default();
     let msg = register_message(&req, &mac).map_err(AppError::BadRequest)?;
     let reply = exchange(&msg).await.map_err(AppError::BadRequest)?;
     let station = parse_register(&reply).ok_or_else(|| {
         AppError::BadRequest("AussieADSB didn't register the station. Try again later.".into())
     })?;
-    // The name is the suburb's: it stays out of the device's logs.
-    tracing::info!("Registered with AussieADSB (port {})", station.port);
-    Ok(Json(station))
+    tracing::info!("Registered with AussieADSB");
+    Ok(station_response(station))
 }
 
 /// `POST /api/v1/adsb-networks/aussieadsb/lookup`: an existing key's port.
 /// Always asks AussieADSB, so a retry after an outage isn't answered from
 /// the kept failure.
-pub async fn post_lookup(Json(req): Json<LookupRequest>) -> Result<Json<Station>, AppError> {
-    ask_status(&req.key, true).await.result.map(Json).map_err(AppError::BadRequest)
+pub async fn post_lookup(Json(req): Json<LookupRequest>) -> Result<StationResponse, AppError> {
+    require_consent(req.consent).map_err(AppError::BadRequest)?;
+    ask_status(&req.key, true, fetch_status).await
+        .ok_or_else(|| AppError::BadRequest("The AussieADSB lookup was interrupted.".into()))?
+        .result.map(station_response).map_err(AppError::BadRequest)
 }
 
 #[cfg(test)]
@@ -289,6 +346,8 @@ mod tests {
 
     fn request(postcode: &str, email: &str) -> RegisterRequest {
         RegisterRequest {
+            consent: true,
+            mlat: true,
             suburb: " Toowoomba ".into(),
             postcode: postcode.into(),
             name: "Sam Lee".into(),
@@ -306,6 +365,19 @@ mod tests {
         assert_eq!(m["Data"]["IsMlatEnabled"], true);
         assert_eq!(m["Data"]["MacAddress"], "02:42:ac:11:00:02");
         assert!(m["ClientVersion"].as_str().unwrap().starts_with("airwaves-os/"));
+    }
+
+    #[test]
+    fn registration_requires_consent_and_defaults_to_no_mlat() {
+        let mut req: RegisterRequest = serde_json::from_value(json!({
+            "name": "Sam", "email": "sam@example.com", "suburb": "Toowoomba", "postcode": "4350"
+        })).unwrap();
+        assert!(register_message(&req, "").is_err());
+        req.consent = true;
+        let msg = register_message(&req, "").unwrap();
+        assert_eq!(msg["Data"]["IsMlatEnabled"], false);
+        let lookup: LookupRequest = serde_json::from_value(json!({"key":"example-key"})).unwrap();
+        assert!(require_consent(lookup.consent).is_err());
     }
 
     #[test]
@@ -345,6 +417,45 @@ mod tests {
         assert_eq!(first_value(br#"{"MessageType":"statusre"#), None);
         assert!(first_value(br#"{"MessageType":"statusresponse","Data":null}"#).is_some());
         assert!(first_value(b"{\"a\":1}\r\n").is_some());
+    }
+
+    #[tokio::test]
+    async fn overview_and_simultaneous_lookups_share_one_background_request() {
+        use tokio::sync::oneshot;
+        let key = "offline-test-registration";
+        let (send, receive) = oneshot::channel::<()>();
+        let load = move |id| async move {
+            receive.await.unwrap();
+            Ok(Station { key: id, port: 41234, name: "Mock".into(), connected: Some(true) })
+        };
+        let no_duplicate = |_| async { panic!("started a second status exchange") };
+        // Do not release the first request until the overview has returned
+        // twice and both interactive lookups have joined the same task.
+        let first = tokio::time::timeout(Duration::from_secs(1), ask_status(key, false, load));
+        assert!(first.await.unwrap().is_none());
+        assert!(ask_status(key, false, no_duplicate).await.is_none());
+        let first = ask_status(key, true, no_duplicate);
+        let second = ask_status(key, true, no_duplicate);
+        tokio::pin!(first, second);
+        assert!(futures::poll!(&mut first).is_pending());
+        assert!(futures::poll!(&mut second).is_pending());
+        send.send(()).unwrap();
+        let answer = first.await.unwrap();
+        let also = second.await.unwrap();
+        assert_eq!(answer.at, also.at);
+        assert_eq!(answer.result.unwrap().connected, Some(true));
+        let cached = ask_status(key, false, no_duplicate).await.unwrap();
+        assert_eq!(cached.checked_at, answer.checked_at);
+        assert_eq!(cached.at, answer.at);
+
+        // An explicit lookup bypasses completed answers. A failed lookup
+        // should not invalidate a still-good status or reset its timestamp.
+        let failed = ask_status(key, true, |_| async { Err("timeout".into()) }).await.unwrap();
+        assert!(failed.result.is_err());
+        let cached = ask_status(key, false, no_duplicate).await.unwrap();
+        assert_eq!(cached.checked_at, answer.checked_at);
+        assert!(cached.result.is_ok());
+        STATUS.lock().await.remove(key);
     }
 
     #[test]
