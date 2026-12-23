@@ -34,6 +34,9 @@ const BEAST_PORT: u16 = 30005;
 /// The port xng opens its SBS output on (`xng::Outputs.sbs`).
 const SBS_PORT: u16 = 30003;
 
+/// Apps that serve AIS as NMEA over TCP on [`crate::ais_networks::NMEA_PORT`].
+const NMEA_APPS: &[&str] = &["xng", "ais-catcher"];
+
 /// Kinds xng serves from its own ADS-B decoding (readiness depends on its radios).
 fn xng_kind(kind: &str) -> bool {
     matches!(kind, "beast" | "sbs")
@@ -93,6 +96,10 @@ pub struct Facts {
     pub images: HashMap<String, String>,
     /// xng's ADS-B radios and Beast output.
     pub xng: AdsbState,
+    /// xng has a radio on AIS (its station file).
+    pub xng_ais: bool,
+    /// Apps whose NMEA output answers now (xng, the AIS-catcher app).
+    pub nmea_open: Vec<String>,
 }
 
 fn compatible(req: &AppRequirement, output: &AppProvides) -> bool {
@@ -242,6 +249,18 @@ pub fn candidates(
                 } else if req.kind == "sbs" && !facts.xng.sbs {
                     c.note = Some("xng restarts once to turn on its SBS output.".into());
                 }
+            } else if req.kind == "nmea" {
+                if a.id == crate::xng::APP_ID && !facts.xng_ais {
+                    c.ready = false;
+                    c.note = Some(
+                        "None of xng's radios is on AIS (162 MHz). Set one to AIS in xng's radio settings first."
+                            .into(),
+                    );
+                    c.action = Some("configure");
+                    c.action_path = Some("/airframes");
+                } else if !facts.nmea_open.contains(&a.id) {
+                    c.note = Some(format!("{} restarts once to turn on its NMEA output.", a.name));
+                }
             }
             c
         })
@@ -343,12 +362,14 @@ pub fn check(
             if let Some(pk) = &req.port_key {
                 env.insert(pk.clone(), c.port.to_string());
             }
+            let on_xng = c.app_id == crate::xng::APP_ID;
             let output_off = match req.kind.as_str() {
-                "beast" => !facts.xng.beast,
-                "sbs" => !facts.xng.sbs,
+                "beast" => on_xng && !facts.xng.beast,
+                "sbs" => on_xng && !facts.xng.sbs,
+                "nmea" => !facts.nmea_open.contains(&c.app_id),
                 _ => false,
             };
-            if c.app_id == crate::xng::APP_ID && output_off && !reapply.contains(&c.app_id) {
+            if output_off && !reapply.contains(&c.app_id) {
                 reapply.push(c.app_id.clone());
             }
             continue;
@@ -407,11 +428,25 @@ pub async fn facts(state: &AppState, config: &AirwavesConfig) -> Facts {
     if xng.sbs {
         xng.sbs = running && crate::planewatch::reachable(&host, SBS_PORT).await;
     }
+    // Same for NMEA: xng's file must name the output and the port must answer;
+    // the AIS-catcher app serves it once re-created with the current catalog.
+    let ais = crate::xng::ais_state();
+    let mut nmea_open = Vec::new();
+    for id in NMEA_APPS {
+        let up = states.get(*id).is_some_and(|s| s == "running")
+            && (*id != crate::xng::APP_ID || ais.nmea)
+            && crate::planewatch::reachable(&format!("{PREFIX}{id}"), crate::ais_networks::NMEA_PORT).await;
+        if up {
+            nmea_open.push(id.to_string());
+        }
+    }
     Facts {
         installed: crate::handlers::apps::recorded_app_ids(config),
         states,
         images,
         xng,
+        xng_ais: ais.ais,
+        nmea_open,
     }
 }
 
@@ -707,6 +742,48 @@ mod tests {
         );
         facts.xng.beast = true;
         assert!(check(&mut f, &catalog(), &facts).unwrap().is_empty());
+    }
+
+    #[test]
+    fn ais_relay_takes_nmea_from_xng_or_ais_catcher() {
+        let catalog = baked();
+        let relay = catalog.iter().find(|a| a.id == crate::ais_networks::RELAY_APP).unwrap();
+        let req = &relay.requires[0];
+        let mut facts = Facts {
+            installed: vec!["xng".into(), "ais-catcher".into()],
+            ..Default::default()
+        };
+        facts.states.insert("xng".into(), "running".into());
+        facts.states.insert("ais-catcher".into(), "running".into());
+        facts.images.insert("xng".into(), "ghcr.io/airframesio/xng:0.43.2".into());
+        let c = candidates(req, &catalog, &relay.id, &facts);
+        assert_eq!(c.iter().map(|c| c.app_id.as_str()).collect::<Vec<_>>(), ["xng", "ais-catcher"]);
+        assert!(c.iter().all(|c| c.port == crate::ais_networks::NMEA_PORT));
+        // xng without a radio on AIS can't serve it; AIS-catcher restarts once.
+        assert!(!c[0].ready && c[0].action == Some("configure"));
+        assert!(c[1].ready && c[1].note.as_deref().unwrap().contains("restarts once"));
+
+        let mut app = relay.clone();
+        app.env.insert("NMEAHOST".into(), "airwaves-xng".into());
+        assert!(check(&mut app, &catalog, &facts).is_err());
+        app.env.insert("NMEAHOST".into(), "AIRWAVES-AIS-CATCHER".into());
+        assert_eq!(check(&mut app, &catalog, &facts).unwrap(), vec!["ais-catcher".to_string()]);
+        assert_eq!(app.env["NMEAHOST"], "airwaves-ais-catcher");
+        assert_eq!(app.env["NMEAPORT"], "10110");
+
+        facts.xng_ais = true;
+        facts.nmea_open = vec!["ais-catcher".into()];
+        let c = candidates(req, &catalog, &relay.id, &facts);
+        assert!(c[0].ready && c[0].note.as_deref().unwrap().contains("restarts once"));
+        assert!(c[1].ready && c[1].note.is_none());
+        assert!(check(&mut app, &catalog, &facts).unwrap().is_empty());
+        app.env.insert("NMEAHOST".into(), "airwaves-xng".into());
+        assert_eq!(check(&mut app, &catalog, &facts).unwrap(), vec!["xng".to_string()]);
+        // A receiver elsewhere on the network.
+        app.env.insert("NMEAHOST".into(), "boat-pi.local".into());
+        app.env.insert("NMEAPORT".into(), "2000".into());
+        assert!(check(&mut app, &catalog, &facts).unwrap().is_empty());
+        assert_eq!(app.env["NMEAPORT"], "2000");
     }
 
     #[test]

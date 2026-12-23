@@ -223,7 +223,9 @@ Manual network sources remain subject to `allow_custom` and are unverified.
 Kinds so far: `beast` (the ADS-B network feeders need it; xng, readsb and Ultrafeeder
 serve it), `sbs` (BaseStation text on port 30003; ADSBHub needs it; readsb,
 Ultrafeeder, the ADS-B Networks Feeder and xng serve it, xng only while ADS-B
-is its only mode) and `sonde_telemetry` (radiosonde_auto_rx's web API on port 5000,
+is its only mode), `nmea` (AIS as AIVDM text over TCP on port 10110, capability
+radio `marine-vhf`, mode `ais`; the AIS Networks Feeder needs it; xng serves it
+while a radio is on AIS, the AIS-catcher app with `-S 10110`) and `sonde_telemetry` (radiosonde_auto_rx's web API on port 5000,
 which the manager reads for the Map; no app requires it yet). A requirement
 without `port_key` (1090MHz UK) takes only the host.
 
@@ -233,6 +235,10 @@ with `"feed": "app"` needs a catalog app of that id (`cargo test
 registry_is_complete`). Networks that take plain Beast go in that file with
 `"feed": "relay"` and need no app of their own: the ADS-B Networks Feeder
 feeds them. See [ADSB-NETWORKS.md](ADSB-NETWORKS.md).
+
+AIS networks: every network the AIS Networks Feeder can send to is in
+`containers/airwaves-manager/data/ais-networks.json` (`cargo test ais_`);
+none needs an app of its own. See [AIS-NETWORKS.md](AIS-NETWORKS.md).
 
 `tmpfs` takes in-memory mounts in Docker's `--tmpfs` form
 (`"/run:exec,size=64M"`), for images that write logs or run state there.

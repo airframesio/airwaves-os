@@ -305,6 +305,7 @@ async fn install(state: AppState, req: InstallRequest) -> Result<Json<ContainerI
 
     // Before the MLAT check: it settles whether this feeder sends MLAT.
     crate::adsb_networks::prepare(&mut app)?;
+    crate::ais_networks::prepare(&mut app)?;
     crate::location::check_mlat_install(&app, &config)?;
     check_field_formats(&app)?;
     let source_facts = crate::app_sources::facts(&state, &config).await;
@@ -322,6 +323,8 @@ async fn install(state: AppState, req: InstallRequest) -> Result<Json<ContainerI
     } else {
         None
     };
+    // The AIS relay reads its networks and keys from a file of its own.
+    let relay_cfg = crate::ais_networks::write_config_for(&app).await?;
 
     if req.receiver_revision.is_some() {
         let container = install_receiver(&state, &config, &app, pinned, None).await?;
@@ -336,6 +339,9 @@ async fn install(state: AppState, req: InstallRequest) -> Result<Json<ContainerI
     // On an error the dropped station.cfg puts the previous one back.
     let container = installed?;
     if let Some(cfg) = station_cfg {
+        cfg.commit();
+    }
+    if let Some(cfg) = relay_cfg {
         cfg.commit();
     }
     // Record the install in config.json so the app set survives reboots and the
@@ -491,6 +497,7 @@ async fn reapply_with_reclaim(
     }
     // Before the MLAT check: it settles whether this feeder sends MLAT.
     crate::adsb_networks::prepare(&mut app)?;
+    crate::ais_networks::prepare(&mut app)?;
     crate::location::check_mlat_install(&app, &config)?;
     check_field_formats(&app)?;
     let source_facts = crate::app_sources::facts(state, &config).await;
@@ -523,6 +530,8 @@ async fn reapply_with_reclaim(
     } else {
         None
     };
+    // The AIS relay reads its networks and keys from a file of its own.
+    let relay_cfg = crate::ais_networks::write_config_for(&app).await?;
 
     if receiver_revision.is_some() {
         let container = install_receiver(state, &config, &app, pinned, client.as_ref()).await?;
@@ -537,6 +546,9 @@ async fn reapply_with_reclaim(
     // On an error the dropped station.cfg puts the previous one back.
     let container = installed?;
     if let Some(cfg) = station_cfg {
+        cfg.commit();
+    }
+    if let Some(cfg) = relay_cfg {
         cfg.commit();
     }
     if let Err(e) = record_installed_app(state, &app, pinned).await {

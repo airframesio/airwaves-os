@@ -128,6 +128,9 @@ const BEAST_LISTEN: &str = "0.0.0.0:30005";
 /// read SBS (ADSBHub). xng puts every mode's positions on it, so it is only
 /// on when ADS-B is xng's only mode.
 const SBS_LISTEN: &str = "0.0.0.0:30003";
+/// xng's NMEA (AIVDM) TCP output inside the app network, for the AIS Networks
+/// Feeder (`provides: nmea`). On whenever a radio is on AIS.
+const NMEA_LISTEN: &str = "0.0.0.0:10110";
 
 /// What the station file the manager last wrote says about ADS-B: whether a
 /// radio is on adsb, and whether the Beast output is on (files written by
@@ -174,6 +177,42 @@ fn planned_beast(sessions: &[Session]) -> bool {
 
 fn planned_sbs(sessions: &[Session]) -> bool {
     beast_source(sessions.iter().map(|s| (s.mode.as_str(), s.sdr.as_str()))).sbs
+}
+
+fn planned_nmea(sessions: &[Session]) -> bool {
+    sessions.iter().any(|s| s.mode == "ais")
+}
+
+/// What the station file the manager last wrote says about AIS: whether a
+/// radio is on AIS, and whether the NMEA output is on (files written before
+/// the AIS Networks Feeder have none; re-applying xng adds it).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct AisState {
+    pub ais: bool,
+    pub nmea: bool,
+}
+
+pub fn ais_state_of(station_toml: &str) -> AisState {
+    let Ok(v) = toml::from_str::<toml::Table>(station_toml) else {
+        return AisState::default();
+    };
+    let ais = v
+        .get("session")
+        .and_then(|s| s.as_array())
+        .is_some_and(|s| s.iter().any(|s| s.get("mode").and_then(|m| m.as_str()) == Some("ais")));
+    let nmea = v
+        .get("outputs")
+        .and_then(|o| o.get("nmea-tcp"))
+        .and_then(|b| b.as_str())
+        .is_some_and(|b| !b.trim().is_empty());
+    AisState { ais, nmea: ais && nmea }
+}
+
+/// [`ais_state_of`] for the installed xng's station file.
+pub fn ais_state() -> AisState {
+    std::fs::read_to_string(apps_dir().join(APP_ID).join("station.toml"))
+        .map(|t| ais_state_of(&t))
+        .unwrap_or_default()
 }
 
 pub fn adsb_state_of(station_toml: &str) -> AdsbState {
@@ -969,6 +1008,9 @@ struct Outputs {
     /// ADS-B is the only mode, so other modes' positions stay off it.
     #[serde(skip_serializing_if = "Option::is_none")]
     sbs: Option<&'static str>,
+    /// NMEA (AIVDM) TCP server for the AIS Networks Feeder; only with a radio on AIS.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    nmea_tcp: Option<&'static str>,
 }
 
 /// `[outputs.sonde]`: radiosonde history and uploads.
@@ -1607,6 +1649,7 @@ fn render_station_full(
             sonde,
             beast: planned_beast(sessions).then_some(BEAST_LISTEN),
             sbs: planned_sbs(sessions).then_some(SBS_LISTEN),
+            nmea_tcp: planned_nmea(sessions).then_some(NMEA_LISTEN),
         },
         session: sessions
             .iter()
@@ -1941,6 +1984,15 @@ pub async fn prepare(
                     "{id} uses xng's SBS output, which needs ADS-B to be xng's only mode. Change the feeder source first."
                 )));
             }
+        }
+        let relay = crate::handlers::apps::recorded_app_env(config, crate::ais_networks::RELAY_APP);
+        let relay_on_xng = relay
+            .get(crate::ais_networks::HOST_KEY)
+            .is_some_and(|host| crate::app_sources::xng_host(host));
+        if relay_on_xng && !planned_nmea(&sessions) {
+            return Err(AppError::BadRequest(
+                "The AIS Networks Feeder uses xng for AIS. Keep a radio on AIS, or change the feeder's source first.".into(),
+            ));
         }
     }
 
@@ -3075,5 +3127,30 @@ mod tests {
         assert_eq!(v["outputs"]["sbs"].as_str(), Some("0.0.0.0:30003"));
         assert_eq!(adsb_state_of(&out), AdsbState { adsb: true, beast: true, unsafe_source: false, sbs: true, only_adsb: true });
         assert_eq!(adsb_state_of("not toml ["), AdsbState::default());
+    }
+
+    #[test]
+    fn nmea_output_follows_ais_radios() {
+        let mut s = vec![Session {
+            sdr: "driver=rtlsdr,serial=A".into(),
+            mode: "acars".into(),
+            ..Default::default()
+        }];
+        let out = render_station("XX", true, None, &s, &Airband::default());
+        assert!(!out.contains("nmea-tcp"));
+        assert_eq!(ais_state_of(&out), AisState::default());
+        s.push(Session {
+            sdr: "driver=rtlsdr,serial=B".into(),
+            mode: "ais".into(),
+            ..Default::default()
+        });
+        let out = render_station("XX", true, None, &s, &Airband::default());
+        let v: toml::Value = toml::from_str(&out).unwrap();
+        assert_eq!(v["outputs"]["nmea-tcp"].as_str(), Some("0.0.0.0:10110"));
+        assert_eq!(ais_state_of(&out), AisState { ais: true, nmea: true });
+        // A file from an older manager: AIS radio, no NMEA output.
+        let old = out.replace("nmea-tcp = \"0.0.0.0:10110\"\n", "");
+        assert_eq!(ais_state_of(&old), AisState { ais: true, nmea: false });
+        assert_eq!(ais_state_of("not toml ["), AisState::default());
     }
 }
