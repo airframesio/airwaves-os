@@ -181,7 +181,11 @@ fn inventory(config: &AirwavesConfig) -> Vec<Route> {
         };
         let mut radio = source(&app);
         let mut ambiguous = false;
-        if app == "xng" && dest == "airframes" {
+        // xng's sharing records say which radio carries each mode, for
+        // Airframes and the other datalink networks alike.
+        if app == "xng"
+            && (dest == "airframes" || crate::datalink_networks::by_id(&dest).is_some())
+        {
             let mut matching = sharing.iter().filter(|(_, mode)| mode == class);
             if let Some((serial, _)) = matching.next() {
                 if matching.next().is_some() {
@@ -353,9 +357,13 @@ fn inventory(config: &AirwavesConfig) -> Vec<Route> {
     }
     // Other networks xng sends ACARS, VDL2 and HFDL to (station file rules
     // in `xng::datalink_plan`). Read-only here: they change in the Feeds page.
+    // An image older than MIN_XNG is started without them (`xng::prepare`).
     let networks = crate::datalink_networks::chosen(&xng).unwrap_or_default();
     let named = crate::xng::normalize_station_id(value(&xng, crate::xng::STATION_ID_KEY)).is_ok();
-    if installed.iter().any(|a| a == "xng") && named && !networks.is_empty() {
+    let supported = crate::handlers::apps::recorded_app_image(config, "xng").is_none_or(
+        |(image, _)| crate::xng::image_at_least(&image, crate::datalink_networks::MIN_XNG),
+    );
+    if installed.iter().any(|a| a == "xng") && named && supported && !networks.is_empty() {
         let feed = crate::xng::shared_station_id(&xng).is_some();
         let mask = value(&xng, crate::xng::PAUSED);
         let fed = |radio: &str, mode: &str| feed && !crate::xng::session_paused(mask, radio, mode);
@@ -664,8 +672,25 @@ mod tests {
         let rows = inventory(&c);
         assert_eq!(rows.len(), 3);
         assert!(rows.iter().all(|r| r.destination == "adsbitalia" && r.enabled));
-        // A saved record to the same address names the network.
+        // A saved record to the same address names the network, and is tied
+        // to the radio carrying that mode, so it collides with the row above.
         assert_eq!(endpoint("feed.adsbitalia.it", 5555, "UDP"), ("adsbitalia".into(), "vdl2"));
+        let mut f = feed("italia", "xng", "feed.adsbitalia.it");
+        f["protocol"] = "udp".into();
+        f["port"] = 5555.into();
+        c.aggregators = json!({"italia":f});
+        let rows = inventory(&c);
+        let saved = rows.iter().find(|r| r.adapter == "saved").unwrap();
+        let vdl2 = rows
+            .iter()
+            .find(|r| r.adapter == "network" && r.data_class == "vdl2")
+            .unwrap();
+        assert_eq!(saved.sources, vdl2.sources);
+        assert!(validate(None, &c).is_err());
+        // An image too old for network targets lists no network rows.
+        c.aggregators = json!({});
+        c.apps[0]["image"] = "ghcr.io/airframesio/xng:v0.36.4".into();
+        assert!(inventory(&c).is_empty());
     }
 
     #[test]
