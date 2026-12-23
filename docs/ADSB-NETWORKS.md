@@ -32,7 +32,13 @@ ADS-B networks tab in Feeds; the manager keeps the choice in three settings and 
 The manager makes a random feeder ID (UUID) for each network the first time
 it is fed and keeps it, also while the network is turned off, so a network
 sees the same station after a re-apply. SkyDex hands out its own feeder ID:
-the owner adds the station on its site and pastes the ID. `MLAT_USER` is the
+the owner adds the station on its site and pastes the ID. FlightDeck and
+PlaneTrack can hand one out too (`feeder_id: site_optional`): FlightDeck Pro
+counts a feed only with FlightDeck's ID, and PlaneTrack credits the feed to an
+account with its ID. The setup dialog shows the ID in use for these, so the
+owner can replace it with the network's; left alone, the made one is used.
+Networks that link a station by the ID it sends (AvioADSB, RealTraffic) need
+no box: the ID is on the network's card. `MLAT_USER` is the
 name shown on MLAT maps (`airwaves-<8 hex>` when left blank). The feeder's
 extra ADS-B Exchange stats upload is off, and ADSB Italia's registration is on
 only while ADSB Italia is fed. The feeder also serves SBS on port 30003 for
