@@ -66,7 +66,7 @@ pub struct Network {
     pub region: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub check_url: Option<String>,
-    /// May hold `{uuid}`, `{serial}`, `{key}`, `{user}` or `{station}`.
+    /// May hold `{uuid}`, `{serial}`, `{user}` or `{station}` (never a secret: the API is open to the LAN).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub stats_url: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -179,7 +179,7 @@ pub fn id_list(raw: &str) -> Vec<String> {
 
 /// `id=ID;id=ID` (newlines and commas also separate entries).
 pub fn feeder_ids(raw: &str) -> BTreeMap<String, String> {
-    raw.split(|c: char| c == ';' || c == ',' || c == '\n')
+    raw.split([';', ',', '\n'])
         .filter_map(|e| {
             let (k, v) = e.split_once('=')?;
             let (k, v) = (k.trim().to_ascii_lowercase(), v.trim().to_string());

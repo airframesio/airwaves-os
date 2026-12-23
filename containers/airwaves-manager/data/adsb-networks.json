@@ -691,8 +691,8 @@
       "operator": "community",
       "account": "required",
       "region": "United Kingdom, Ireland and nearby",
-      "stats_url": "https://www.1090mhz.uk/mystatus.php?key={key}",
       "data_use": "Shown on the 1090MHz UK map.",
+      "claim_note": "Your status page is https://www.1090mhz.uk/mystatus.php?key= followed by your sharing key. Airwaves OS doesn't show the key or link it, so it stays off your network.",
       "client_status": "radar1090"
     },
     {

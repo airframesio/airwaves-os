@@ -1,4 +1,5 @@
 mod output;
+mod exec;
 mod receiver;
 use bollard::container::LogOutput;
 use bollard::models::{ContainerCreateBody, NetworkConnectRequest, NetworkCreateRequest};
