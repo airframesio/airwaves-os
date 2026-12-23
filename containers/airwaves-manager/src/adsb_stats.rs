@@ -96,8 +96,10 @@ pub struct NetworkView {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub connected_for_s: Option<u64>,
     pub mlat_enabled: bool,
+    /// MLAT as mlat-client or the network reports it (`mlat` is the
+    /// registry's server address).
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub mlat: Option<MlatView>,
+    pub mlat_state: Option<MlatView>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub sent_bytes_per_s: Option<f64>,
     pub details: Vec<Fact>,
@@ -951,7 +953,7 @@ fn build(
             status_text,
             connected_for_s: r.and_then(|r| r.connected_for_s),
             mlat_enabled,
-            mlat,
+            mlat_state: mlat,
             sent_bytes_per_s: r.and_then(|r| r.sent_bps),
             details: r.map(|r| r.details.clone()).unwrap_or_default(),
             identity: r.map(|r| r.identity.clone()).unwrap_or_default(),
@@ -1138,5 +1140,10 @@ mod tests {
         let json = serde_json::to_value(&o).unwrap();
         assert_eq!(json["networks"][0]["id"], "adsb-lol");
         assert_eq!(json["networks"][0]["status"], "connected");
+        let fi = json["networks"].as_array().unwrap().iter().find(|n| n["id"] == "adsb-fi").unwrap();
+        assert_eq!(fi["mlat"]["host"], "feed.adsb.fi", "the server address keeps its key");
+        assert_eq!(fi["mlat_state"]["peers"], 9);
+        let text = serde_json::to_string(&o).unwrap();
+        assert!(!text.contains("\"mlat\":{\"connected\""), "no duplicate mlat key");
     }
 }
