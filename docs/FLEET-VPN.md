@@ -92,3 +92,43 @@ messages is acceptable. Up to 1,000 events fit in memory. Snapshots above
 8 MiB are skipped. A restart can replay recently acknowledged events or lose
 events since the last snapshot. Restore requires the same primary identity
 and reapplies decoder selection. Pausing or changing sharing clears the queue.
+
+### Provision a private pilot fleet
+
+Run the operator tool on a trusted Linux or macOS host. Pick a new directory
+outside the repository. Use one directory per isolated coordinator. In this
+example, replace both test origins with the HTTPS origins for your lab.
+
+```sh
+tool=containers/fleet-coordinator/provision.py
+fleet="$HOME/.airwaves-lab"
+python3 "$tool" "$fleet" init base --broker https://broker.test:8443 --server https://coord.test
+python3 "$tool" "$fleet" add north
+python3 "$tool" "$fleet" add south
+```
+
+The operator keeps the entire directory private. Each receiver gets only its
+own `devices/NAME/fleet.json` mounted read-only at `/run/secrets/fleet.json`.
+Give the operator of that receiver its approval secret privately. Keep the
+device file out of source control, logs and backups. If the broker uses a
+private CA, pass `--ca /broker.pem` to init and mount the public CA certificate
+at that path inside each receiver.
+
+Put the broker’s TLS certificate and key in `pilot/cert.pem` and
+`pilot/key.pem`. Mount only the `pilot` directory at `/run/pilot` read-only.
+Mount the directory as a whole so the broker sees atomic replacements of
+`credentials.json`. The registry contains role assignments and token hashes.
+Persist the broker’s separate `/data` volume across restarts.
+
+To withdraw the north receiver’s ability to join, run
+`python3 "$tool" "$fleet" disable north`. The next enrollment request will
+be refused. Current connections remain active and already issued Headscale
+keys can remain valid until expiration. For a lost receiver, also revoke its
+VPN node from the primary and invalidate outstanding keys at Headscale.
+The original device file stays in place to avoid overwriting credentials.
+Use a fresh operator label for a replacement.
+
+For an earlier disposable pilot with shared credentials, start a fresh lab
+and provision every receiver separately. The new broker refuses to start
+without its registry. Existing self-managed Tailscale and Headscale setups
+need no changes.

@@ -21,9 +21,11 @@ cleanup() {
 }
 trap cleanup EXIT
 retry(){ for _ in {1..50}; do if "$@"; then return 0; fi; sleep 2; done; return 1; }
-mkdir "$work/hs" "$work/pilot"
+python3 "$d/provision.py" "$work/fleet" init "$a" --broker https://broker.test:8443 --server https://coord.test --ca /broker.pem
+python3 "$d/provision.py" "$work/fleet" add "$b"
+mkdir "$work/hs"
 cp "$d/config.yaml" "$d/acl.json" "$work/hs/"
-for pair in hs:coord pilot:broker; do
+for pair in hs:coord fleet/pilot:broker; do
   dir=$work/${pair%:*}
   name=${pair#*:}.test
   openssl req -newkey rsa:2048 -nodes -x509 -days 1 -subj "/CN=$name" \
@@ -31,8 +33,6 @@ for pair in hs:coord pilot:broker; do
     -keyout "$dir/key.pem" -out "$dir/cert.pem" 2>/dev/null
 done
 cp "$work/hs/cert.pem" "$work/hs/ca.pem"
-openssl rand -hex 32 > "$work/pilot/owner"
-openssl rand -hex 32 > "$work/pilot/receiver"
 docker network create --internal "$a"
 docker network create --internal "$b"
 docker run --rm -d --name "$hs" --network "$a" --network-alias coord.test -v "$id:/shared" \
@@ -42,7 +42,7 @@ hscli(){ docker exec "$hs" headscale "$@"; }
 retry hscli users create primary
 hscli users create secondary
 docker run -d --name "$broker" --network "$a" --network-alias broker.test \
-  -v "$id:/shared" -v "$work/pilot:/run/pilot:ro" -v "$work/hs/config.yaml:/etc/headscale/config.yaml:ro" \
+  -v "$id:/shared" -v "$work/fleet/pilot:/run/pilot:ro" -v "$work/hs/config.yaml:/etc/headscale/config.yaml:ro" \
   -v "$id-data:/data" aw-fleet-pilot:dev
 docker network connect --alias broker.test "$b" "$broker"
 docker run --rm -d --name "$id-mock" --network none -v "$id-mock:/mock" \
@@ -65,16 +65,12 @@ managed(){
 }
 for node in "$a" "$b"; do
   role=${node##*-}
-  token=owner
-  if [ "$node" = "$b" ]; then token=receiver; fi
-  openssl rand -hex 24 > "$work/$node.approval"
-  jq -n --arg role "$role" --arg approval "$(cat "$work/$node.approval")" --arg token "$(cat "$work/pilot/$token")" \
-    '{role:$role,approval:$approval,token:$token,ca:"/broker.pem",broker:"https://broker.test:8443",server:"https://coord.test"}' > "$work/$node.json"
+  jq -r .approval "$work/fleet/devices/$node/fleet.json" > "$work/$node.approval"
   jq --arg node "$node" '.device.id=$node | .device.name=$node' \
     armbian/userpatches/extensions/airwaves-os/config/templates/config.json.template > "$work/$node.config"
   docker run -d --name "$node" --network "$node" -e SSL_CERT_FILE=/ca.pem \
-    -v "$work/hs/ca.pem:/ca.pem:ro" -v "$work/pilot/cert.pem:/broker.pem:ro" \
-    -v "$work/$node.json:/run/secrets/fleet.json:ro" -v "$work/$node.config:/config.json:ro" \
+    -v "$work/hs/ca.pem:/ca.pem:ro" -v "$work/fleet/pilot/cert.pem:/broker.pem:ro" \
+    -v "$work/fleet/devices/$node/fleet.json:/run/secrets/fleet.json:ro" -v "$work/$node.config:/config.json:ro" \
     -v "$id-mock:/mock" --entrypoint sh "${MANAGER_IMAGE:-aw-fleet-manager:dev}" \
     -c 'mkdir -p /etc/airwaves; until test -S /mock/docker.sock; do sleep 1; done; ln -sf /mock/docker.sock /var/run/docker.sock; test -e /etc/airwaves/config.json || cp /config.json /etc/airwaves/config.json; exec sh /usr/local/bin/fleet-entrypoint.sh'
   retry api "$node" fleet | jq -e --arg role "$role" ' .managed_role == $role'
@@ -89,6 +85,9 @@ retry ready "$b"
 paired(){ api "$a" fleet | jq -e --arg b "$b" 'any(.peers[]; .id==$b and .status=="online")' >/dev/null; }
 retry paired
 echo 'Managed pairing passed'
+# Remove future enrollment privileges without disrupting the active tunnel.
+python3 "$d/provision.py" "$work/fleet" disable "$b"
+retry paired
 # Queue events with the primary offline. Verify a real receiver restart
 # recovers the snapshot before bringing the primary back.
 api "$b" forwarding/config -X PUT -H 'Content-Type: application/json' \
