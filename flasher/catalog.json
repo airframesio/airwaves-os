@@ -1,7 +1,7 @@
 {
   "schema": 1,
   "name": "Airwaves OS",
-  "updated": "2026-12-23T12:22:02Z",
+  "updated": "2026-12-23T14:56:34Z",
   "channels": [
     "stable",
     "beta",
@@ -255,6 +255,54 @@
   ],
   "images": [
     {
+      "id": "liveusb-x86-stable-1.0.82",
+      "device": "liveusb-x86",
+      "channel": "stable",
+      "osVersion": "1.0.82",
+      "codename": "Sideband",
+      "name": "Airwaves OS 1.0.82 (Live USB installer · x86 UEFI)",
+      "released": "2026-12-23",
+      "notesUrl": "https://github.com/airframesio/airwaves-os/releases/tag/v1.0.82",
+      "url": "https://github.com/airframesio/airwaves-os/releases/download/v1.0.82/Airwaves_OS_LiveUSB_1.0.82_x86_UEFI_trixie.img.xz",
+      "compression": "xz",
+      "downloadSize": 1933403224,
+      "downloadSha256": "b8f37d3a11d26422e76f557967154dcad7d6c6568cb67b038cc2d1b54ace30c1",
+      "minStorageBytes": 1933403224,
+      "latest": true
+    },
+    {
+      "id": "rpi4b-stable-1.0.82",
+      "device": "rpi4b",
+      "channel": "stable",
+      "osVersion": "1.0.82",
+      "codename": "Sideband",
+      "name": "Airwaves OS 1.0.82 (Raspberry Pi)",
+      "released": "2026-12-23",
+      "notesUrl": "https://github.com/airframesio/airwaves-os/releases/tag/v1.0.82",
+      "url": "https://github.com/airframesio/airwaves-os/releases/download/v1.0.82/Airwaves_OS_1.0.82_Rpi4b_noble_current_6.18.70_minimal.img.xz",
+      "compression": "xz",
+      "downloadSize": 490071316,
+      "downloadSha256": "95f4a7a0e6599154f4964579040a1acfd3c47943038e4fa26f4a7db5cbdecfe0",
+      "minStorageBytes": 15032385536,
+      "latest": true
+    },
+    {
+      "id": "uefi-x86-stable-1.0.82",
+      "device": "uefi-x86",
+      "channel": "stable",
+      "osVersion": "1.0.82",
+      "codename": "Sideband",
+      "name": "Airwaves OS 1.0.82 (x86 UEFI)",
+      "released": "2026-12-23",
+      "notesUrl": "https://github.com/airframesio/airwaves-os/releases/tag/v1.0.82",
+      "url": "https://github.com/airframesio/airwaves-os/releases/download/v1.0.82/Airwaves_OS_1.0.82_Uefi-x86_trixie_current_6.18.71_minimal.img.xz",
+      "compression": "xz",
+      "downloadSize": 1591713616,
+      "downloadSha256": "f79022ca9b087f8f6c9e3e59cd801365f526bc561944fecb99afa1629033b4f4",
+      "minStorageBytes": 15032385536,
+      "latest": true
+    },
+    {
       "id": "liveusb-x86-stable-1.0.81",
       "device": "liveusb-x86",
       "channel": "stable",
@@ -268,7 +316,7 @@
       "downloadSize": 1932662652,
       "downloadSha256": "e609fe464d0f4820eb68effd1c562571bcadd7ebb46cab7eacabf31250b2fe00",
       "minStorageBytes": 1932662652,
-      "latest": true
+      "latest": false
     },
     {
       "id": "rpi4b-stable-1.0.81",
@@ -284,7 +332,7 @@
       "downloadSize": 489086912,
       "downloadSha256": "94dd552be3f82a889eb59d8dc79871cf056d9e64fdf373ef6f749a8877c0622c",
       "minStorageBytes": 15032385536,
-      "latest": true
+      "latest": false
     },
     {
       "id": "uefi-x86-stable-1.0.81",
@@ -300,7 +348,7 @@
       "downloadSize": 1616651052,
       "downloadSha256": "1415472a8d159c25a1c32a292d62e6359397a87e88966aff2ac5c83b6c1e3889",
       "minStorageBytes": 15032385536,
-      "latest": true
+      "latest": false
     },
     {
       "id": "liveusb-x86-stable-1.0.80",
