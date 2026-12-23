@@ -119,6 +119,7 @@ pub async fn set_forwarding_config(
     if fwd.enabled && (policy.is_some() || via_vpn) && !(via_vpn && secondary) {
         return Err(AppError::BadRequest("Only a VPN secondary can forward to its trusted primary.".into()));
     }
+    let _settings = crate::fleet_feed::SETTINGS.lock().await;
     let mut config = state.config.edit_config().await?;
 
     let fwd_value = serde_json::to_value(&fwd)?;
@@ -264,6 +265,7 @@ pub async fn checkpoint(
     State(state): State<AppState>,
     Json(enabled): Json<bool>,
 ) -> Result<Json<ForwardingConfig>, AppError> {
+    let _settings = crate::fleet_feed::SETTINGS.lock().await;
     let mut config = state.config.edit_config().await?;
     let mut fwd: ForwardingConfig = serde_json::from_value(config.apps["forwarding"].clone())?;
     if !matches!(crate::fleet_vpn::policy(), Some(p) if !p.is_empty() && p != "self")
@@ -275,6 +277,6 @@ pub async fn checkpoint(
     fwd.persist_queue = enabled;
     config.apps["forwarding"]["persist_queue"] = serde_json::json!(enabled);
     config.save().await?;
-    crate::fleet_feed::configure(&fwd);
+    crate::fleet_feed::set_persistence(enabled);
     Ok(Json(fwd))
 }

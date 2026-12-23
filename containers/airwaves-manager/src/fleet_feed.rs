@@ -51,6 +51,9 @@ pub fn local(msg: &DecodedMessage) {
 fn active(f: &ForwardingConfig) -> bool {
     f.enabled && f.target_ip == TARGET && f.mode != ForwardingMode::Disabled
 }
+// Serialize forwarding writes through their in-memory application, including
+// feed polls that refresh the outbox configuration from disk.
+pub(crate) static SETTINGS: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 mod checkpoint;
 pub use checkpoint::restore;
 pub fn stop() {
@@ -60,6 +63,13 @@ pub fn stop() {
         ..Outbox::default()
     };
     checkpoint::clear();
+}
+pub fn set_persistence(enabled: bool) {
+    let mut q = OUTBOX.lock().unwrap_or_else(|e| e.into_inner());
+    q.persistence(enabled);
+    if !q.persist {
+        checkpoint::clear();
+    }
 }
 pub fn configure(f: &ForwardingConfig) {
     let mut q = OUTBOX.lock().unwrap_or_else(|e| e.into_inner());
@@ -80,6 +90,11 @@ pub struct Batch {
 }
 
 impl Outbox {
+    fn persistence(&mut self, enabled: bool) {
+        self.generation = self.generation.wrapping_add(1);
+        self.persist = self.enabled && enabled && !fleet_vpn::paused();
+    }
+
     fn batch(&mut self, f: &ForwardingConfig, after: Option<&str>) -> (Batch, u64) {
         if !active(f) || fleet_vpn::paused() {
             self.queue.clear();
@@ -103,6 +118,7 @@ pub async fn read(
     State(state): State<AppState>,
     Query(ack): Query<Ack>,
 ) -> Result<Json<Batch>, crate::AppError> {
+    let _settings = SETTINGS.lock().await;
     let Json(f) = forwarding::get_forwarding_config(State(state.clone())).await?;
     let mut q = OUTBOX.lock().unwrap_or_else(|e| e.into_inner());
     let (batch, count) = q.batch(&f, ack.after.as_deref());
@@ -215,6 +231,12 @@ mod tests {
             });
         }
         assert_eq!(q.batch(&f, None).0.messages.len(), 2);
+        q.persistence(true);
+        assert!(q.persist);
+        q.persistence(false);
+        assert!(!q.persist);
+        assert_eq!(q.queue.len(), 2);
+        assert_eq!(q.selected.as_deref(), Some(f.decoders.as_slice()));
         assert_eq!(q.batch(&f, Some("unknown")).1, 0);
         assert_eq!(q.batch(&f, Some("a")).0.messages[0].id, "c");
         f.target_ip = "192.168.1.1".into();

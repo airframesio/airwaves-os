@@ -100,6 +100,11 @@ import socket,json
 socket.socket(socket.AF_INET,socket.SOCK_DGRAM).sendto(json.dumps({"label":"H1","text":"pilot-buffer"}).encode(),("127.0.0.1",5555))'
 queued(){ api "$b" fleet | jq -e '.vpn.queued > 0' >/dev/null; }
 retry queued
+for setting in false true; do
+  api "$b" fleet/vpn/checkpoint -X PUT -H 'Content-Type: application/json' -d "$setting" |
+    jq -e --argjson setting "$setting" '.persist_queue == $setting and .enabled and .mode=="all"'
+  queued
+done
 retry docker exec "$b" test -s /etc/airwaves/fleet-vpn/outbox.json
 docker restart -t 1 "$broker" "$b"
 retry queued
