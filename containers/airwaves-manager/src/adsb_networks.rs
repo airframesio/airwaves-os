@@ -265,7 +265,9 @@ pub fn beast_endpoint(n: &Network, plan: &RelayPlan) -> Option<Endpoint> {
     Some(Endpoint { host: b.host.clone(), port })
 }
 
-fn registered(n: &Network) -> bool {
+/// A station the network registered: its key is both the feeder ID and a
+/// credential, so it is never shown whole.
+pub fn registered(n: &Network) -> bool {
     n.feeder_id.as_deref() == Some("registered")
 }
 

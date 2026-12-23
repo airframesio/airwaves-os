@@ -444,11 +444,22 @@ async fn read_relay(
                 );
             }
         }
-        if let Some(uuid) = plan.ids.get(id) {
-            r.identity.push(fact("Feeder ID", uuid.clone()));
-            r.values.insert("uuid", uuid.clone());
+        if let Some(feeder_id) = plan.ids.get(id) {
+            relay_identity(n, feeder_id, &mut r);
         }
         out.readings.insert(id.clone(), r);
+    }
+}
+
+/// How the overview names a relay network's feeder ID. A registered
+/// station's key is a credential, so only its ends are shown; the status
+/// lookup and the feeder config read the whole key from the plan.
+fn relay_identity(n: &Network, feeder_id: &str, r: &mut Reading) {
+    if adsb_networks::registered(n) {
+        r.identity.push(fact("Station key", masked(feeder_id)));
+    } else {
+        r.identity.push(fact("Feeder ID", feeder_id.to_string()));
+        r.values.insert("uuid", feeder_id.to_string());
     }
 }
 
@@ -1163,6 +1174,24 @@ mod tests {
         assert_eq!(status_of(true, Some(&running), Some(&r), None, now).0, "unknown");
         let check = NetworkCheck { feed: Some(true), ..Default::default() };
         assert_eq!(status_of(true, Some(&running), Some(&r), Some(&check), now).0, "connected");
+    }
+
+    #[test]
+    fn registered_station_keys_are_masked() {
+        let key = "a1b2c3d4e5f60718293a4b5c6d7e8f90";
+        let mut r = Reading::default();
+        relay_identity(adsb_networks::by_id("aussieadsb").unwrap(), key, &mut r);
+        assert_eq!(r.identity.len(), 1);
+        assert_eq!(r.identity[0].label, "Station key");
+        assert_eq!(r.identity[0].value, "a1b2…8f90");
+        assert!(!r.values.contains_key("uuid"));
+
+        let uuid = "11111111-2222-3333-4444-555555555555";
+        let mut r = Reading::default();
+        relay_identity(adsb_networks::by_id("adsb-lol").unwrap(), uuid, &mut r);
+        assert_eq!(r.identity[0].label, "Feeder ID");
+        assert_eq!(r.identity[0].value, uuid);
+        assert_eq!(r.values["uuid"], uuid);
     }
 
     #[test]

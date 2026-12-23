@@ -48,8 +48,9 @@ station registered before (`POST .../aussieadsb/lookup`). Both talk to
 AussieADSB's registration server (one JSON object each way over TCP,
 `aussieadsb.com:5000`, `src/aussieadsb.rs`). The key goes with the other
 feeder IDs and is also the MLAT name; the port goes in `AIRWAVES_FEED_PORTS`
-(`aussieadsb=<port>`). The name, email and suburb are sent to AussieADSB only
-and are not kept on the device. `MLAT_USER` is the
+(`aussieadsb=<port>`). The network overview shows the key by its ends only
+("Station key"), like other networks' keys. The name, email and suburb are
+sent to AussieADSB only and are not kept on the device. `MLAT_USER` is the
 name shown on MLAT maps (`airwaves-<8 hex>` when left blank). The feeder's
 extra ADS-B Exchange stats upload is off, and ADSB Italia's registration is on
 only while ADSB Italia is fed. The feeder also serves SBS on port 30003 for
