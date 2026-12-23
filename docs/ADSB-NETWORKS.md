@@ -8,8 +8,8 @@ The list lives in one file, `containers/airwaves-manager/data/adsb-networks.json
 (read by `src/adsb_networks.rs`). It holds each network's name, website, feed
 addresses, MLAT server, whether it needs an account, who runs it (community,
 nonprofit, commercial), what it does with the data, and its status, claim and
-sign-up pages. The control app's **ADS-B networks** page, the catalog and the
-route inventory all read it. A test checks that every catalog app that needs
+sign-up pages. The control app's **ADS-B networks** tab in Feeds (`/feeds/adsb`),
+the catalog and the route inventory all read it. A test checks that every catalog app that needs
 Beast or SBS is in it, and that every network with its own app has a catalog
 entry with install notes.
 
@@ -20,7 +20,7 @@ that takes plain Beast. It is the Ultrafeeder image with no radio and no map:
 it reads Beast from xng, readsb, Ultrafeeder or a receiver on the network
 (`BEASTHOST`/`BEASTPORT`) and opens one connection per network, with
 mlat-client where the network runs MLAT. The owner picks networks on the
-ADS-B networks page; the manager keeps the choice in three settings and builds
+ADS-B networks tab in Feeds; the manager keeps the choice in three settings and builds
 `ULTRAFEEDER_CONFIG` from them on every install and re-apply:
 
 | Setting | Holds |

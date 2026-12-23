@@ -261,7 +261,7 @@ fn prepare_relay(app: &mut CatalogApp) -> Result<(), AppError> {
     let mut plan = relay_plan(&app.env);
     if plan.networks.is_empty() {
         return Err(AppError::BadRequest(
-            "Pick at least one network to feed on the ADS-B Networks page.".into(),
+            "Pick at least one network to feed in Feeds, ADS-B networks.".into(),
         ));
     }
     // Keep IDs of networks turned off, so turning one back on finds the
