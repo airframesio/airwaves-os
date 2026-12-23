@@ -93,7 +93,7 @@ pub async fn pair(
             }
             if req.action == "revoke" {
                 let peer = n.target(&req.node.ok_or_else(denied)?).ok_or_else(denied)?;
-                body["hostname"] = json!(peer.hostname);
+                body["node"] = json!(peer.id);
             } else {
                 body["nonce"] = json!(nonce)
             }

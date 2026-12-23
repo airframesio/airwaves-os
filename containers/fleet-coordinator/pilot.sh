@@ -41,7 +41,7 @@ docker network connect --alias coord.test "$b" "$hs"
 hscli(){ docker exec "$hs" headscale "$@"; }
 retry hscli users create primary
 hscli users create secondary
-docker run --rm -d --name "$broker" --network "$a" --network-alias broker.test \
+docker run -d --name "$broker" --network "$a" --network-alias broker.test \
   -v "$id:/shared" -v "$work/pilot:/run/pilot:ro" -v "$work/hs/config.yaml:/etc/headscale/config.yaml:ro" \
   -v "$id-data:/data" aw-fleet-pilot:dev
 docker network connect --alias broker.test "$b" "$broker"
@@ -49,6 +49,7 @@ docker run --rm -d --name "$id-mock" --network none -v "$id-mock:/mock" \
   --entrypoint python aw-fleet-pilot:dev -c '
 import socketserver,http.server
 class Handler(http.server.BaseHTTPRequestHandler):
+ def log_message(self,*args): pass
  def do_GET(self):
   body=b"OK" if self.path.endswith("/_ping") else b"[]"
   self.send_response(200)
@@ -57,7 +58,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
   if self.command=="GET": self.wfile.write(body)
  do_HEAD=do_GET
 socketserver.UnixStreamServer("/mock/docker.sock",Handler).serve_forever()'
-api(){ local node=$1 path=$2; shift 2; docker exec "$node" curl -fsS --max-time 18 "http://localhost:8080/api/v1/$path" "$@"; }
+api(){ local node=$1 path=$2; shift 2; docker exec "$node" curl --fail-with-body -sS --max-time 18 "http://localhost:8080/api/v1/$path" "$@"; }
 managed(){
   local node=$1
   api "$node" fleet/vpn/managed -H "X-Fleet-Approval: $(cat "$work/$node.approval")" -H 'Content-Type: application/json' -d "$2"
@@ -75,8 +76,8 @@ for node in "$a" "$b"; do
     -v "$work/hs/ca.pem:/ca.pem:ro" -v "$work/pilot/cert.pem:/broker.pem:ro" \
     -v "$work/$node.json:/run/secrets/fleet.json:ro" -v "$work/$node.config:/config.json:ro" \
     -v "$id-mock:/mock" --entrypoint sh "${MANAGER_IMAGE:-aw-fleet-manager:dev}" \
-    -c 'mkdir -p /etc/airwaves; ln -s /mock/docker.sock /var/run/docker.sock; test -e /etc/airwaves/config.json || cp /config.json /etc/airwaves/config.json; exec sh /usr/local/bin/fleet-entrypoint.sh'
-  retry api "$node" fleet >/dev/null
+    -c 'mkdir -p /etc/airwaves; until test -S /mock/docker.sock; do sleep 1; done; ln -sf /mock/docker.sock /var/run/docker.sock; test -e /etc/airwaves/config.json || cp /config.json /etc/airwaves/config.json; exec sh /usr/local/bin/fleet-entrypoint.sh'
+  retry api "$node" fleet | jq -e --arg role "$role" ' .managed_role == $role'
 done
 if api "$a" fleet/vpn/managed -H 'Content-Type: application/json' -d '{"action":"primary"}'; then exit 1; fi
 managed "$a" '{"action":"primary"}' | jq -e .accepted
@@ -88,7 +89,23 @@ retry ready "$b"
 paired(){ api "$a" fleet | jq -e --arg b "$b" 'any(.peers[]; .id==$b and .status=="online")' >/dev/null; }
 retry paired
 echo 'Managed pairing passed'
-docker restart "$broker" "$a" "$b"
+# Queue events with the primary offline. Verify a real receiver restart
+# recovers the snapshot before bringing the primary back.
+api "$b" forwarding/config -X PUT -H 'Content-Type: application/json' \
+  -d '{"enabled":true,"target_ip":"fleet-vpn","target_port":9443,"mode":"all","decoders":[],"persist_queue":true}' >/dev/null
+docker stop -t 1 "$a"
+docker run --rm --network "container:$b" --entrypoint python aw-fleet-pilot:dev -c '
+import socket,json
+socket.socket(socket.AF_INET,socket.SOCK_DGRAM).sendto(json.dumps({"label":"H1","text":"pilot-buffer"}).encode(),("127.0.0.1",5555))'
+queued(){ api "$b" fleet | jq -e '.vpn.queued > 0' >/dev/null; }
+retry queued
+retry docker exec "$b" test -s /etc/airwaves/fleet-vpn/outbox.json
+docker restart -t 1 "$broker" "$b"
+retry queued
+docker start "$a"
+delivered(){ api "$a" messages | jq -e --arg b "$b" 'any(.[]; .source_node==$b and .metadata.text=="pilot-buffer")' >/dev/null; }
+retry delivered
+echo 'Recovered queued telemetry after restart'
 retry paired
 node=$(api "$b" fleet | jq -er .vpn.node_id)
 managed "$a" "{\"action\":\"revoke\",\"node\":\"$node\"}" | jq -e .accepted

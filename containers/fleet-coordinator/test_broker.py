@@ -35,6 +35,16 @@ class Pair(TestCase):
         with self.assertRaises(KeyError):
             broker.issue(self.ticket(), False, 300)
 
+    def test_authority(self):
+        self.ticket()
+        with mock.patch.object(broker, "headscale", return_value=[
+                {"id": 1, "user": {"id": 1}}, {"id": 12, "user": {"id": 2}}]) as hs:
+            for number in ["1", "23", "-1"]:
+                with self.assertRaises(ValueError):
+                    broker.issue(dict(action="revoke", primary="p", node=number), True, 2)
+            broker.issue(dict(action="revoke", primary="p", node="12"), True, 3)
+            hs.assert_called_with("nodes", "delete", "--force", "--identifier", "12")
+
     def test_roles(self):
         for action in ["primary", "invite", "revoke"]:
             with self.assertRaises(ValueError):

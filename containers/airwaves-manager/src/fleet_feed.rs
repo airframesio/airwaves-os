@@ -23,6 +23,9 @@ pub const TARGET: &str = "fleet-vpn";
 #[derive(Default)]
 struct Outbox {
     enabled: bool,
+    persist: bool,
+    generation: u64,
+    selected: Option<Vec<String>>,
     queue: VecDeque<DecodedMessage>,
     dropped: u64,
 }
@@ -33,7 +36,11 @@ pub fn backlog() -> (usize, u64) {
 }
 pub fn local(msg: &DecodedMessage) {
     let mut q = OUTBOX.lock().unwrap_or_else(|e| e.into_inner());
-    if q.enabled {
+    if q.enabled
+        && q.selected
+            .as_ref()
+            .is_none_or(|ids| ids.contains(&msg.decoder))
+    {
         if q.queue.len() >= 1000 {
             q.queue.pop_front();
             q.dropped += 1
@@ -44,12 +51,23 @@ pub fn local(msg: &DecodedMessage) {
 fn active(f: &ForwardingConfig) -> bool {
     f.enabled && f.target_ip == TARGET && f.mode != ForwardingMode::Disabled
 }
+mod checkpoint;
+pub use checkpoint::restore;
 pub fn stop() {
-    *OUTBOX.lock().unwrap_or_else(|e| e.into_inner()) = Outbox::default();
+    let mut q = OUTBOX.lock().unwrap_or_else(|e| e.into_inner());
+    *q = Outbox {
+        generation: q.generation.wrapping_add(1),
+        ..Outbox::default()
+    };
+    checkpoint::clear();
 }
 pub fn configure(f: &ForwardingConfig) {
     let mut q = OUTBOX.lock().unwrap_or_else(|e| e.into_inner());
-    q.enabled = active(f);
+    q.generation = q.generation.wrapping_add(1);
+    q.enabled = active(f) && !fleet_vpn::paused();
+    q.persist = q.enabled && f.persist_queue;
+    q.selected = (f.mode == ForwardingMode::Selective).then(|| f.decoders.clone());
+    checkpoint::clear();
     q.queue.clear();
 }
 #[derive(Deserialize)]
@@ -63,12 +81,14 @@ pub struct Batch {
 
 impl Outbox {
     fn batch(&mut self, f: &ForwardingConfig, after: Option<&str>) -> (Batch, u64) {
-        if !active(f) {
+        if !active(f) || fleet_vpn::paused() {
             self.queue.clear();
             self.enabled = false;
             return (Batch { messages: vec![] }, 0);
         }
         self.enabled = true;
+        self.persist = f.persist_queue;
+        self.selected = (f.mode == ForwardingMode::Selective).then(|| f.decoders.clone());
         self.queue
             .retain(|m| f.mode == ForwardingMode::All || f.decoders.contains(&m.decoder));
         let count = after
@@ -174,6 +194,7 @@ mod tests {
     fn ack_only_after_delivery_and_fail_closed() {
         let mut q = Outbox::default();
         let mut f = ForwardingConfig {
+            persist_queue: false,
             enabled: true,
             target_ip: TARGET.into(),
             target_port: 9443,

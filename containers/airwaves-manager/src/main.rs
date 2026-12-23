@@ -339,6 +339,7 @@ fn spawn_apps_network_join(docker: Arc<adapters::DockerAdapter>) {
     sdr::raise_usbfs_limit();
     spawn_apps_network_join(state.docker.clone());
 
+    fleet_feed::restore(&state).await;
     // Spawn message forwarding service
     forwarding::spawn_forwarding_service(
         state.docker.clone(),

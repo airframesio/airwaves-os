@@ -93,6 +93,7 @@ pub async fn get_forwarding_config(
         .get("forwarding")
         .and_then(|v| serde_json::from_value(v.clone()).ok())
         .unwrap_or(ForwardingConfig {
+            persist_queue: false,
             enabled: false,
             target_ip: String::new(),
             target_port: 8080,

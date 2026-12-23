@@ -36,7 +36,7 @@ def issue(body, owner, now):
     for digest, (_, expiry) in list(pending.items()):
         if expiry <= now:
             del pending[digest]
-    if action == "join":
+    if action == "join" and not owner:
         digest = hashlib.sha256(body["code"].encode()).digest()
         nonce, _ = pending.pop(digest)
         return dict(primary=receipt.read_text().strip(), key=key(2), nonce=nonce)
@@ -61,12 +61,12 @@ def issue(body, owner, now):
         pending[hashlib.sha256(code.encode()).digest()] = (nonce, now + 300)
         return dict(code=code)
     if action == "revoke":
-        # Match the claim-derived hostname, never an arbitrary administrator ID.
-        name = body["hostname"]
-        if not re.fullmatch(r"aw-[0-9a-f]{20}", name):
+        # Use the stable Headscale ID. A peer can change its own hostname.
+        identifier = body["node"]
+        if not re.fullmatch(r"[1-9][0-9]{0,19}", identifier):
             raise ValueError()
         node, = [n for n in headscale("nodes", "list")
-                 if n["name"] == name and str(n["user"]["id"]) == "2"]
+                 if str(n["id"]) == identifier and str(n["user"]["id"]) == "2"]
         headscale("nodes", "delete", "--force", "--identifier", str(int(node["id"])))
         return dict(revoked=True)
     raise ValueError()
@@ -93,13 +93,16 @@ class Handler(BaseHTTPRequestHandler):
             with lock:
                 response = issue(data, owner, time.monotonic())
             self.send_response(200)
-        except Exception:
+        except Exception as error:
+            print("Refused", type(error).__name__, flush=True)
             response = {"error": "Request refused or expired"}
             self.send_response(400)
+        payload = json.dumps(response).encode()
+        self.send_header("Content-Length", str(len(payload)))
         self.send_header("Cache-Control", "no-store")
         self.send_header("Content-Type", "application/json")
         self.end_headers()
-        self.wfile.write(json.dumps(response).encode())
+        self.wfile.write(payload)
 
 
 if __name__ == "__main__":

@@ -81,3 +81,14 @@ a public service. Production needs authenticated device provisioning, durable
 coordinator state and recovery, tenant separation, quotas, key rotation and a
 trusted HTTPS path to the device. A lost initial enrollment response currently
 requires operator recovery. Never reset an issuance receipt on a live fleet.
+
+## Optional restart recovery
+
+On a secondary with message forwarding enabled, opt in to saving undelivered
+events. Every 30 seconds the receiver attempts to checkpoint the current
+queue to a mode-0600 file inside the backup-excluded Fleet directory. The
+file is unencrypted. Use only on devices where local storage of decoded
+messages is acceptable. Up to 1,000 events fit in memory. Snapshots above
+8 MiB are skipped. A restart can replay recently acknowledged events or lose
+events since the last snapshot. Restore requires the same primary identity
+and reapplies decoder selection. Pausing or changing sharing clears the queue.
