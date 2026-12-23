@@ -199,8 +199,8 @@ jobs:
           images: ${{ env.IMAGE_PREFIX }}/airwaves-gateway
           tags: |
             type=sha
-            type=semver,pattern={{major}}.{{minor}},enable=${{ startsWith(github.ref, 'refs/tags/v') }}
-            type=raw,value=${{ steps.ctrlver.outputs.version }},enable=${{ needs.setup.outputs.is_stable == 'true' && steps.ctrlver.outputs.version != 'unknown' }}
+            type=semver,pattern={{major}}.{{minor}},priority=150,enable=${{ startsWith(github.ref, 'refs/tags/v') }}
+            type=raw,value=${{ steps.ctrlver.outputs.version }},priority=900,enable=${{ needs.setup.outputs.is_stable == 'true' && steps.ctrlver.outputs.version != 'unknown' }}
             type=raw,value=${{ steps.ctrlver.outputs.version }}-${{ needs.setup.outputs.channel }}.${{ github.run_number }},enable=${{ needs.setup.outputs.is_stable != 'true' && steps.ctrlver.outputs.version != 'unknown' }}
             type=raw,value=${{ needs.setup.outputs.channel }},enable=${{ needs.setup.outputs.is_stable != 'true' }}
             type=raw,value=stable,enable=${{ needs.setup.outputs.is_stable == 'true' }}
@@ -276,8 +276,8 @@ jobs:
           images: ${{ env.IMAGE_PREFIX }}/airwaves-manager
           tags: |
             type=sha
-            type=semver,pattern={{major}}.{{minor}},enable=${{ startsWith(github.ref, 'refs/tags/v') }}
-            type=raw,value=${{ steps.mgrver.outputs.version }},enable=${{ needs.setup.outputs.is_stable == 'true' && steps.mgrver.outputs.version != 'unknown' }}
+            type=semver,pattern={{major}}.{{minor}},priority=150,enable=${{ startsWith(github.ref, 'refs/tags/v') }}
+            type=raw,value=${{ steps.mgrver.outputs.version }},priority=900,enable=${{ needs.setup.outputs.is_stable == 'true' && steps.mgrver.outputs.version != 'unknown' }}
             type=raw,value=${{ steps.mgrver.outputs.version }}-${{ needs.setup.outputs.channel }}.${{ github.run_number }},enable=${{ needs.setup.outputs.is_stable != 'true' && steps.mgrver.outputs.version != 'unknown' }}
             type=raw,value=${{ needs.setup.outputs.channel }},enable=${{ needs.setup.outputs.is_stable != 'true' }}
             type=raw,value=stable,enable=${{ needs.setup.outputs.is_stable == 'true' }}
