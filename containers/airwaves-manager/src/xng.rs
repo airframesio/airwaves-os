@@ -1825,9 +1825,12 @@ pub async fn prepare(
     // configured feeder. The user can switch that feeder to another source.
     // A restored mixed plan must still decode locally. Its new station
     // file omits Beast, so it cannot continue forwarding synthesized frames.
+    // The same XNG_MODES can still plan differently (a radio added or gone),
+    // so a plan that drops an output the running station has is checked too.
     let prior = crate::handlers::apps::recorded_app_env(config, APP_ID);
-    if prior.get(MODES_KEY) != env.get(MODES_KEY) {
-        let (beast, sbs) = (planned_beast(&sessions), planned_sbs(&sessions));
+    let (beast, sbs) = (planned_beast(&sessions), planned_sbs(&sessions));
+    let running = adsb_state();
+    if prior.get(MODES_KEY) != env.get(MODES_KEY) || (running.beast && !beast) || (running.sbs && !sbs) {
         for id in crate::adsb_networks::feeder_apps() {
             let settings = crate::handlers::apps::recorded_app_env(config, id);
             let on_xng = |k: &str| settings.get(k).is_some_and(|host| crate::app_sources::xng_host(host));

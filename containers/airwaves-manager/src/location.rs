@@ -166,19 +166,24 @@ pub fn fill_position(app: &mut CatalogApp, config: &AirwavesConfig) {
     let digits = if level == ShareLevel::Precise { 6 } else { 4 };
     let lat_key = blank_key(&app.env, LAT_KEYS);
     let lon_key = blank_key(&app.env, LON_KEYS);
-    if let (Some(lk), Some(ok)) = (lat_key, lon_key) {
+    let filled = if let (Some(lk), Some(ok)) = (lat_key, lon_key) {
         app.env.insert(lk.to_string(), format!("{lat:.digits$}"));
         app.env.insert(ok.to_string(), format!("{lon:.digits$}"));
-        let needed = crate::adsb_networks::needs_altitude(&app.id);
-        if (level == ShareLevel::Precise || needed) && s.altitude_m != 0 {
-            if let Some(ak) = blank_key(&app.env, ALT_KEYS) {
-                let alt = if crate::adsb_networks::plain_altitude(&app.id) {
-                    s.altitude_m.to_string()
-                } else {
-                    format!("{}m", s.altitude_m)
-                };
-                app.env.insert(ak.to_string(), alt);
-            }
+        true
+    } else {
+        false
+    };
+    // Clients that won't start without an altitude get it even when the
+    // owner typed the coordinates; others only with precise coordinates.
+    let needed = crate::adsb_networks::needs_altitude(&app.id);
+    if (needed || (filled && level == ShareLevel::Precise)) && s.altitude_m != 0 {
+        if let Some(ak) = blank_key(&app.env, ALT_KEYS) {
+            let alt = if crate::adsb_networks::plain_altitude(&app.id) {
+                s.altitude_m.to_string()
+            } else {
+                format!("{}m", s.altitude_m)
+            };
+            app.env.insert(ak.to_string(), alt);
         }
     }
 }
@@ -792,6 +797,15 @@ mod tests {
         );
         fill_position(&mut app, &c);
         assert_eq!(app.env["LAT"], "1.5");
+        // A client that needs an altitude gets it with typed coordinates too.
+        let mut app = test_app(
+            "opensky-network",
+            "feeder",
+            &[("LAT", "47.45"), ("LONG", "-122.3"), ("ALT", "")],
+        );
+        fill_position(&mut app, &c);
+        assert_eq!(app.env["LAT"], "47.45");
+        assert_ne!(app.env["ALT"], "");
     }
 
     #[test]

@@ -385,7 +385,11 @@ async fn read_relay(
     let plan = adsb_networks::relay_plan(env);
     let now = Utc::now().timestamp();
     let (prom, mlat) = if running {
-        let prom = exec(state, RELAY_APP, &["cat", "/run/readsb/stats.prom"]).await.map(|t| parse_prom(&t));
+        // No stats file yet (or a failed read) is unknown, not "every network down".
+        let prom = exec(state, RELAY_APP, &["cat", "/run/readsb/stats.prom"])
+            .await
+            .filter(|t| t.contains("readsb_"))
+            .map(|t| parse_prom(&t));
         let mlat = exec(
             state,
             RELAY_APP,
@@ -459,6 +463,10 @@ async fn read_client(
     let app = n.app();
     let get = |k: &str| env.get(k).map(|v| v.trim().to_string()).unwrap_or_default();
     let mut r = Reading::default();
+    // A stopped client sends nothing, whatever a network's status cache says.
+    if !running {
+        return r;
+    }
     match (app, n.client_status.as_deref()) {
         ("plane-watch", _) => {
             let key = get(crate::planewatch::API_KEY);
@@ -494,7 +502,6 @@ async fn read_client(
                 r.identity.push(fact("Feeder ID", uuid));
             }
         }
-        (_, _) if !running => {}
         (_, Some("fr24")) => {
             if let Some(text) = exec(state, app, &["cat", "/dev/shm/decoder.txt"]).await {
                 let kv = parse_kv(&text);

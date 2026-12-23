@@ -91,10 +91,11 @@ impl History {
         let mut sums = vec![(0u32, 0u32, 0f64, 0u32); BUCKETS as usize];
         let (mut up_all, mut known_all) = (0u32, 0u32);
         for p in self.points.get(id).into_iter().flatten() {
-            let i = (p.t - start) / width;
-            if !(0..BUCKETS).contains(&i) {
+            // A sample taken this second belongs to the last bucket.
+            if p.t < start || p.t > now {
                 continue;
             }
+            let i = ((p.t - start) / width).min(BUCKETS - 1);
             let s = &mut sums[i as usize];
             if let Some(up) = p.up {
                 s.1 += 1;
@@ -148,14 +149,24 @@ pub async fn exec(state: &AppState, container: &str, cmd: &[&str]) -> Option<Str
     state.docker.exec_output(container, cmd, EXEC_TIMEOUT).await.ok()
 }
 
+/// The container's last log lines; empty when Docker doesn't answer in time
+/// (a stalled read must not hold up the sampler).
 pub async fn logs(state: &AppState, container: &str, tail: usize) -> String {
     use crate::ports::DockerPort;
-    state.docker.get_logs(container, tail).await.unwrap_or_default()
+    tokio::time::timeout(EXEC_TIMEOUT, state.docker.get_logs(container, tail))
+        .await
+        .ok()
+        .and_then(Result::ok)
+        .unwrap_or_default()
 }
 
 /// Total bytes a container has sent.
 pub async fn bytes_sent(state: &AppState, container: &str) -> Option<u64> {
-    state.docker.network_bytes(container).await.ok().map(|(_, tx)| tx)
+    tokio::time::timeout(EXEC_TIMEOUT, state.docker.network_bytes(container))
+        .await
+        .ok()?
+        .ok()
+        .map(|(_, tx)| tx)
 }
 
 /// Write a value a client made for itself (a station key, a serial) into
@@ -206,7 +217,7 @@ mod tests {
     fn history_buckets_and_uptime() {
         let now = 1_766_000_000;
         let mut h = History::default();
-        h.record("x", now - KEEP_SECS + 5, Some(false), None);
+        h.record("x", now - KEEP_SECS - 5, Some(false), None);
         for i in (0..120).rev() {
             h.record("x", now - 60 * i, Some(i % 4 != 0), Some(100.0));
         }
@@ -220,6 +231,18 @@ mod tests {
         assert_eq!(none, None);
         h.retain(|id| id != "x");
         assert_eq!(h.buckets("x", now).1, None);
+    }
+
+    #[test]
+    fn history_window_edges() {
+        let now = 1_766_000_000;
+        let mut h = History::default();
+        h.record("x", now - KEEP_SECS - 1, Some(false), None);
+        h.record("x", now, Some(true), None);
+        let (b, uptime) = h.buckets("x", now);
+        assert_eq!(uptime, Some(1.0), "a sample just before the window is left out");
+        assert_eq!(b.last().unwrap().uptime, Some(1.0), "a sample taken now is in the last bucket");
+        assert_eq!(b[0].uptime, None);
     }
 
     #[test]
