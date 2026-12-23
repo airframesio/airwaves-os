@@ -207,7 +207,7 @@ pub fn feeder_ids(raw: &str) -> BTreeMap<String, String> {
         .collect()
 }
 
-fn format_ids(ids: &BTreeMap<String, String>) -> String {
+pub(crate) fn format_ids(ids: &BTreeMap<String, String>) -> String {
     ids.iter()
         .map(|(k, v)| format!("{k}={v}"))
         .collect::<Vec<_>>()

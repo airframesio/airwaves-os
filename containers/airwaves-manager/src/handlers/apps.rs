@@ -260,10 +260,10 @@ async fn install(state: AppState, req: InstallRequest) -> Result<Json<ContainerI
     // Reinstall can submit the same placeholders as a settings edit.
     // Resolve only requested secrets and only for the same recorded app.
     let mut overrides = req.env;
-    if overrides.iter().any(|(k, v)| super::config::is_sensitive_key(k) && v == super::config::REDACTED) {
-        let config = state.config.read_config().await?;
-        resolve_install_keys(&mut overrides, &recorded_app_env(&config, &app.id))?;
-    }
+    let mut config = state.config.read_config().await?;
+    let saved = recorded_app_env(&config, &app.id);
+    resolve_install_keys(&mut overrides, &saved)?;
+    super::config::aussie::restore(&app.id, &mut overrides, &saved)?;
     apply_app_overrides(&mut app, overrides, req.image_tag);
     if app.id == crate::xng::APP_ID {
         crate::xng::clear_session_records(&mut app.env);
@@ -271,7 +271,6 @@ async fn install(state: AppState, req: InstallRequest) -> Result<Json<ContainerI
         return Err(AppError::BadRequest("Only xng can take radios from other apps.".into()));
     }
 
-    let mut config = state.config.read_config().await?;
     if let Some(expected) = req.receiver_revision.as_deref() {
         let client = crate::routes::receiver::find(&state, &app.id).await?;
         crate::routes::receiver::check(&config, &app.id, client.as_ref(), expected, true)?;
@@ -460,6 +459,8 @@ async fn reapply_with_reclaim(
     let pinned = is_pinned_tag(&app, image_tag.as_deref());
     // Restore sends the entire recorded map. Treat identical settings
     // like an automatic reapply, not a new source selection.
+    let mut env = env;
+    super::config::aussie::restore(requested_id, &mut env, &app.env)?;
     let changed = env.iter().any(|(key, value)| app.env.get(key) != Some(value));
     apply_app_overrides(&mut app, env, image_tag);
     if app.id == crate::xng::APP_ID {

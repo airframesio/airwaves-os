@@ -19,6 +19,7 @@
 use std::collections::HashMap;
 use std::time::{Duration, Instant};
 
+use axum::http::header::{HeaderName, CACHE_CONTROL};
 use axum::Json;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -42,16 +43,22 @@ fn client_version() -> String {
     concat!("airwaves-os/", env!("CARGO_PKG_VERSION")).to_string()
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Deserialize)]
 pub struct RegisterRequest {
+    #[serde(default)]
+    pub consent: bool,
+    #[serde(default)]
+    pub mlat: bool,
     pub suburb: String,
     pub postcode: String,
     pub name: String,
     pub email: String,
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Deserialize)]
 pub struct LookupRequest {
+    #[serde(default)]
+    pub consent: bool,
     pub key: String,
 }
 
@@ -72,8 +79,15 @@ fn plain(v: &str, max: usize) -> Option<String> {
         .then(|| v.to_string())
 }
 
+fn require_consent(consent: bool) -> Result<(), String> {
+    consent.then_some(()).ok_or_else(|| {
+        "Confirm that you want to send these details to AussieADSB over unencrypted TCP.".into()
+    })
+}
+
 /// Check the details and build the registration message.
 fn register_message(req: &RegisterRequest, mac: &str) -> Result<Value, String> {
+    require_consent(req.consent)?;
     let suburb = plain(&req.suburb, 60).ok_or("Enter the suburb the antenna is in.")?;
     let postcode = req.postcode.trim();
     if postcode.len() != 4 || !postcode.bytes().all(|b| b.is_ascii_digit()) {
@@ -98,7 +112,7 @@ fn register_message(req: &RegisterRequest, mac: &str) -> Result<Value, String> {
             "Suburb": format!("{suburb} {postcode}"),
             "Email": email,
             "Name": name,
-            "IsMlatEnabled": true,
+            "IsMlatEnabled": req.mlat,
         }
     }))
 }
@@ -225,6 +239,11 @@ async fn ask_status(key: &str, fresh: bool) -> Result<Station, String> {
     });
     let mut cache = STATUS.lock().await;
     let cache = cache.get_or_insert_with(HashMap::new);
+    cache.retain(|_, (at, old)| still_good(at.elapsed(), old));
+    // A station typically has one key. Bound retention on repeated lookups.
+    if cache.len() >= 32 && !cache.contains_key(key) {
+        cache.clear();
+    }
     let kept = cache.get(key).map(|(at, old)| (at.elapsed(), old));
     if replaces(kept, &r) {
         cache.insert(key.to_string(), (Instant::now(), r.clone()));
@@ -238,23 +257,31 @@ fn replaces(kept: Option<(Duration, &Result<Station, String>)>, new: &Result<Sta
     new.is_ok() || !kept.is_some_and(|(age, old)| old.is_ok() && still_good(age, old))
 }
 
+/// A key is shown on registration or echoed after explicit lookup, never cached by HTTP.
+type StationResponse = ([(HeaderName, &'static str); 1], Json<Station>);
+
+fn station_response(station: Station) -> StationResponse {
+    ([(CACHE_CONTROL, "no-store")], Json(station))
+}
+
 /// `POST /api/v1/adsb-networks/aussieadsb/register`
-pub async fn post_register(Json(req): Json<RegisterRequest>) -> Result<Json<Station>, AppError> {
+pub async fn post_register(Json(req): Json<RegisterRequest>) -> Result<StationResponse, AppError> {
     let mac = crate::netinstall::primary_mac().await.unwrap_or_default();
     let msg = register_message(&req, &mac).map_err(AppError::BadRequest)?;
     let reply = exchange(&msg).await.map_err(AppError::BadRequest)?;
     let station = parse_register(&reply).ok_or_else(|| {
         AppError::BadRequest("AussieADSB didn't register the station. Try again later.".into())
     })?;
-    tracing::info!("Registered with AussieADSB as {} (port {})", station.name, station.port);
-    Ok(Json(station))
+    tracing::info!("Registered with AussieADSB");
+    Ok(station_response(station))
 }
 
 /// `POST /api/v1/adsb-networks/aussieadsb/lookup`: an existing key's port.
 /// Always asks AussieADSB, so a retry after an outage isn't answered from
 /// the kept failure.
-pub async fn post_lookup(Json(req): Json<LookupRequest>) -> Result<Json<Station>, AppError> {
-    ask_status(&req.key, true).await.map(Json).map_err(AppError::BadRequest)
+pub async fn post_lookup(Json(req): Json<LookupRequest>) -> Result<StationResponse, AppError> {
+    require_consent(req.consent).map_err(AppError::BadRequest)?;
+    ask_status(&req.key, true).await.map(station_response).map_err(AppError::BadRequest)
 }
 
 #[cfg(test)]
@@ -263,6 +290,8 @@ mod tests {
 
     fn request(postcode: &str, email: &str) -> RegisterRequest {
         RegisterRequest {
+            consent: true,
+            mlat: true,
             suburb: " Toowoomba ".into(),
             postcode: postcode.into(),
             name: "Sam Lee".into(),
@@ -280,6 +309,19 @@ mod tests {
         assert_eq!(m["Data"]["IsMlatEnabled"], true);
         assert_eq!(m["Data"]["MacAddress"], "02:42:ac:11:00:02");
         assert!(m["ClientVersion"].as_str().unwrap().starts_with("airwaves-os/"));
+    }
+
+    #[test]
+    fn registration_requires_consent_and_defaults_to_no_mlat() {
+        let mut req: RegisterRequest = serde_json::from_value(json!({
+            "name": "Sam", "email": "sam@example.com", "suburb": "Toowoomba", "postcode": "4350"
+        })).unwrap();
+        assert!(register_message(&req, "").is_err());
+        req.consent = true;
+        let msg = register_message(&req, "").unwrap();
+        assert_eq!(msg["Data"]["IsMlatEnabled"], false);
+        let lookup: LookupRequest = serde_json::from_value(json!({"key":"example-key"})).unwrap();
+        assert!(require_consent(lookup.consent).is_err());
     }
 
     #[test]

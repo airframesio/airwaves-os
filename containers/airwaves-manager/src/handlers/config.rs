@@ -1,3 +1,5 @@
+pub(super) mod aussie;
+
 use axum::extract::State;
 use axum::Json;
 use serde::{Deserialize, Serialize};
@@ -22,7 +24,9 @@ pub async fn update_config(
 ) -> Result<Json<serde_json::Value>, AppError> {
     let _route_edit = crate::routes::EDIT.lock().await;
     state.config.replace_config(config, |next, current| {
-        restore_redacted(&mut next.apps, current.map(|c| &c.apps).unwrap_or(&Value::Null));
+        let previous = current.map(|c| &c.apps).unwrap_or(&Value::Null);
+        restore_redacted(&mut next.apps, previous);
+        aussie::restore_apps(&mut next.apps, previous)?;
         let old = current.map(|c| &c.aggregators).unwrap_or(&Value::Null);
         super::feeds::merge_keys(&mut next.aggregators, old, false)?;
         crate::routes::validate(current, next)
@@ -68,6 +72,7 @@ impl LogFilter {
         let mut values = Vec::new();
         for app in config.apps.as_array().into_iter().flatten() {
             if let Some(env) = app["env"].as_object() {
+                aussie::log_keys(env, &mut values);
                 for (key, value) in env {
                     if is_sensitive_key(key) {
                         if let Some(secret) = value.as_str().filter(|s| !s.is_empty()) {
@@ -92,7 +97,8 @@ impl LogFilter {
         for line in logs.split_inclusive('\n') {
             let lower = line.to_ascii_lowercase();
             if ["authorization:", "api_key", "api-key", "apikey", "password", "bearer ",
-                "token=", "aprs_pass", "passcode", "smtp_pass", "/api/v1/feeders/"].iter().any(|s| lower.contains(s))
+                "token=", "aprs_pass", "passcode", "smtp_pass", "/api/v1/feeders/",
+                "aussieadsb=", "aussieadsb_key", "aussieadsb.com,"].iter().any(|s| lower.contains(s))
                 || (line.contains("://") && line.contains(['@', '?']))
                 || self.0.iter().any(|secret| line.contains(secret) && (
                     !short_code(secret) || [" pass ", "pass=", "auth ", "login ", "key="]
@@ -133,6 +139,7 @@ impl LogFilter {
 fn redact_secrets(value: &mut Value) {
     match value {
         Value::Object(map) => {
+            aussie::hide(map);
             for (k, v) in map.iter_mut() {
                 if is_sensitive_key(k) && !v.is_null() && v != "" {
                     *v = Value::String(REDACTED.to_string());
@@ -204,11 +211,13 @@ pub async fn export_backup(
     super::feeds::hide_keys(&mut config_value["aggregators"]);
     redact_secrets(&mut config_value);
 
-    let catalog = tokio::fs::read_to_string("/etc/airwaves/catalog.json")
+    let mut catalog = tokio::fs::read_to_string("/etc/airwaves/catalog.json")
         .await
         .ok()
         .and_then(|s| serde_json::from_str(&s).ok())
         .unwrap_or(serde_json::Value::Array(vec![]));
+
+    redact_secrets(&mut catalog);
 
     Ok(Json(SystemBackup {
         version: "1".to_string(),
@@ -238,6 +247,9 @@ pub async fn import_backup(
         super::feeds::merge_keys(feeds, &current.aggregators, true)?;
     }
     restore_redacted(&mut uploaded, &current_value);
+    if let Some(apps) = uploaded.get_mut("apps") {
+        aussie::restore_apps(apps, &current_value["apps"])?;
+    }
 
     let config: AirwavesConfig = serde_json::from_value(uploaded)
         .map_err(|e| AppError::BadRequest(format!("Invalid config in backup: {}", e)))?;
