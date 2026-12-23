@@ -429,6 +429,9 @@ async fn read_relay(
     }
     for id in &plan.networks {
         let Some(n) = adsb_networks::by_id(id) else { continue };
+        if station_problem(n, &plan).is_some() {
+            continue;
+        }
         let mut r = Reading::default();
         if let (Some(p), Some(b)) = (&prom, adsb_networks::beast_endpoint(n, &plan)) {
             let secs = p.connectors.get(&(b.host.clone(), b.port.to_string())).copied();
@@ -740,13 +743,6 @@ async fn take(state: &AppState) -> Result<Snapshot, AppError> {
         if app == RELAY_APP {
             out.relay.installed = true;
             out.relay.sent_bytes_per_s = sent_bps;
-            let plan = adsb_networks::relay_plan(&env);
-            out.relay.networks = plan.networks.clone();
-            out.relay.mlat_networks = plan.mlat.clone();
-            out.relay.feeder_name = env.get("MLAT_USER").filter(|n| !n.is_empty()).cloned();
-            if !plan.mlat.is_empty() && crate::location::uses_station(&env) {
-                out.relay.mlat_problems = crate::location::mlat_problems(&config.station);
-            }
             read_relay(state, &env, running, &mut out).await;
             continue;
         }
@@ -901,14 +897,30 @@ async fn network_check(url: &'static str) -> NetworkCheck {
     check
 }
 
-/// AussieADSB says whether it hears a station, by the station's key.
-async fn aussieadsb_check(key: &str) -> NetworkCheck {
+/// A saved registration alone is not evidence of a route on this device.
+/// Incomplete or older backups may have lost the assigned port.
+fn station_problem(n: &Network, plan: &adsb_networks::RelayPlan) -> Option<&'static str> {
+    if adsb_networks::registered(n) && plan.networks.contains(&n.id)
+        && (adsb_networks::beast_endpoint(n, plan).is_none()
+            || !plan.ids.get(&n.id).is_some_and(|key| adsb_networks::valid_feeder_id(key)))
+    {
+        return Some("Station key or feed port missing. Look up the key again under Choose networks.");
+    }
+    None
+}
+
+/// Report the time of the actual check, including when it's cached.
+fn aussieadsb_check(answer: crate::aussieadsb::StatusAnswer, port: u16) -> NetworkCheck {
     let mut check = NetworkCheck {
-        checked_at: Utc::now().to_rfc3339(),
+        checked_at: answer.checked_at,
         ..Default::default()
     };
-    match crate::aussieadsb::status(key).await {
-        Ok(s) => check.feed = s.connected,
+    match answer.result {
+        Ok(s) if s.port == port => check.feed = s.connected,
+        Ok(_) => {
+            check.feed = Some(false);
+            check.error = Some("The station's assigned port has changed. Look up the key again.".into());
+        }
         Err(e) => check.error = Some(e),
     }
     check
@@ -962,10 +974,11 @@ fn build(
     for n in adsb_networks::networks() {
         let app = n.app();
         let app_installed = installed.iter().any(|a| a == app);
-        let enabled = app_installed && (!n.is_relay() || plan.networks.contains(&n.id));
+        let problem = station_problem(n, &plan).filter(|_| app_installed);
+        let enabled = app_installed && problem.is_none() && (!n.is_relay() || plan.networks.contains(&n.id));
         let state = snap.states.get(app);
         let r = snap.readings.get(&n.id).filter(|_| enabled);
-        let check = checks.get(&n.id);
+        let check = checks.get(&n.id).filter(|_| enabled);
         let (status, status_text) = status_of(enabled, state, r, check, now);
         let mlat_enabled = enabled
             && if n.is_relay() {
@@ -985,6 +998,9 @@ fn build(
             (Vec::new(), None)
         };
         let mut problems = r.map(|r| r.problems.clone()).unwrap_or_default();
+        if let Some(problem) = problem {
+            problems.push(problem.into());
+        }
         if let Some(e) = check.and_then(|c| c.error.clone()) {
             problems.push(e);
         }
@@ -1019,6 +1035,17 @@ fn build(
     }
     let mut relay = snap.relay.clone();
     relay.installed = relay_installed;
+    // Settings can change between samples. Use the current registration,
+    // even if an older snapshot still contains a connected station.
+    let configured = |id: &&String| {
+        relay_installed && adsb_networks::by_id(id).is_some_and(|n| station_problem(n, &plan).is_none())
+    };
+    relay.networks = plan.networks.iter().filter(configured).cloned().collect();
+    relay.mlat_networks = plan.mlat.iter().filter(configured).cloned().collect();
+    relay.feeder_name = relay_env.get("MLAT_USER").filter(|n| !n.is_empty()).cloned();
+    if !relay.mlat_networks.is_empty() && crate::location::uses_station(&relay_env) {
+        relay.mlat_problems = crate::location::mlat_problems(&config.station);
+    }
     let sent: f64 = snap.readings.values().filter_map(|r| r.sent_bps).sum::<f64>()
         + relay.sent_bytes_per_s.unwrap_or(0.0);
     totals.sent_bytes_per_s = (totals.enabled > 0).then_some(sent);
@@ -1057,8 +1084,13 @@ pub async fn get_overview(State(state): State<AppState>) -> Result<Json<Overview
             continue;
         }
         if n.network_status.as_deref() == Some(crate::aussieadsb::NETWORK) {
-            if let Some(key) = plan.ids.get(&n.id) {
-                checks.insert(n.id.clone(), aussieadsb_check(key).await);
+            if station_problem(n, &plan).is_some() {
+                continue;
+            }
+            if let (Some(key), Some(port)) = (plan.ids.get(&n.id), plan.ports.get(&n.id)) {
+                if let Some(answer) = crate::aussieadsb::status(key).await {
+                    checks.insert(n.id.clone(), aussieadsb_check(answer, *port));
+                }
             }
         } else if let Some(url) = n.network_status.as_deref().and_then(check_url) {
             checks.insert(n.id.clone(), network_check(url).await);
@@ -1203,6 +1235,51 @@ mod tests {
         assert!(links_for(n, Some(&r))
             .iter()
             .any(|l| l.url == "https://www.airnavradar.com/stations/EXTRPI000001"));
+    }
+
+    #[test]
+    fn aussieadsb_checks_preserve_the_actual_timestamp_and_require_matching_port() {
+        let mut answer = crate::aussieadsb::StatusAnswer::new(Ok(crate::aussieadsb::Station {
+            key: "example-key".into(), port: 41234, name: "Mock".into(), connected: Some(true),
+        }));
+        answer.checked_at = "2026-12-01T01:02:03Z".into();
+        let check = aussieadsb_check(answer.clone(), 41234);
+        assert_eq!(check.checked_at, answer.checked_at);
+        assert_eq!(check.feed, Some(true));
+        let mismatched = aussieadsb_check(answer, 39000);
+        assert_eq!(mismatched.feed, Some(false));
+        assert!(mismatched.error.is_some());
+    }
+
+    #[test]
+    fn aussieadsb_missing_port_overrides_a_previous_connection_and_mlat() {
+        let id = crate::aussieadsb::NETWORK;
+        let config: crate::domain::AirwavesConfig = serde_json::from_value(serde_json::json!({
+            "version":1, "device":{"id":"n","name":"s","hostname":"h"},
+            "station":{"latitude":0.0,"longitude":0.0,"altitude_m":0,"operator":""},
+            "network":{"mode":"dhcp"},
+            "services":{"gateway":{"enabled":true},"manager":{"enabled":true}},
+            "apps":[{"id":RELAY_APP,"env":{"AIRWAVES_NETWORKS":id,"AIRWAVES_MLAT_NETWORKS":id,
+                     "AIRWAVES_FEEDER_IDS":"aussieadsb=example-key"}}],
+            "aggregators":{}
+        })).unwrap();
+        let mut snap = Snapshot::default();
+        snap.states.insert(RELAY_APP.into(), ("running".into(), 0));
+        snap.relay.networks.push(id.into());
+        snap.relay.mlat_networks.push(id.into());
+        snap.readings.insert(id.into(), Reading {
+            up: Some(true), mlat: Some(MlatView { connected: true, ..Default::default() }),
+            ..Default::default()
+        });
+        let checks = HashMap::from([(id.into(), NetworkCheck { feed: Some(true), ..Default::default() })]);
+        let view = build(&snap, &History::default(), &config, &checks);
+        let row = view.networks.iter().find(|n| n.network.id == id).unwrap();
+        assert!(!row.enabled && !row.mlat_enabled);
+        assert_eq!(row.status, "off");
+        assert!(row.network_check.is_none() && row.mlat_state.is_none());
+        assert!(row.problems.iter().any(|p| p.contains("port")));
+        assert!(view.relay.networks.is_empty() && view.relay.mlat_networks.is_empty());
+        assert_eq!((view.totals.enabled, view.totals.connected, view.totals.mlat_in_sync), (0, 0, 0));
     }
 
     #[test]
