@@ -183,6 +183,15 @@ fn planned_nmea(sessions: &[Session]) -> bool {
     sessions.iter().any(|s| s.mode == "ais")
 }
 
+/// Whether an xng change must be checked against the feeders that read its
+/// outputs: when XNG_MODES changed, or when the plan drops an output the
+/// running station has (the same modes plan differently once a radio is
+/// added, removed or taken by another app). `planned` is (beast, sbs, nmea).
+fn sources_need_check(modes_changed: bool, running: AdsbState, ais: AisState, planned: (bool, bool, bool)) -> bool {
+    let (beast, sbs, nmea) = planned;
+    modes_changed || (running.beast && !beast) || (running.sbs && !sbs) || (ais.ais && !nmea)
+}
+
 /// What the station file the manager last wrote says about AIS: whether a
 /// radio is on AIS, and whether the NMEA output is on (files written before
 /// the AIS Networks Feeder have none; re-applying xng adds it).
@@ -1969,8 +1978,12 @@ pub async fn prepare(
     // so a plan that drops an output the running station has is checked too.
     let prior = crate::handlers::apps::recorded_app_env(config, APP_ID);
     let (beast, sbs) = (planned_beast(&sessions), planned_sbs(&sessions));
-    let running = adsb_state();
-    if prior.get(MODES_KEY) != env.get(MODES_KEY) || (running.beast && !beast) || (running.sbs && !sbs) {
+    if sources_need_check(
+        prior.get(MODES_KEY) != env.get(MODES_KEY),
+        adsb_state(),
+        ais_state(),
+        (beast, sbs, planned_nmea(&sessions)),
+    ) {
         for id in crate::adsb_networks::feeder_apps() {
             let settings = crate::handlers::apps::recorded_app_env(config, id);
             let on_xng = |k: &str| settings.get(k).is_some_and(|host| crate::app_sources::xng_host(host));
@@ -3127,6 +3140,25 @@ mod tests {
         assert_eq!(v["outputs"]["sbs"].as_str(), Some("0.0.0.0:30003"));
         assert_eq!(adsb_state_of(&out), AdsbState { adsb: true, beast: true, unsafe_source: false, sbs: true, only_adsb: true });
         assert_eq!(adsb_state_of("not toml ["), AdsbState::default());
+    }
+
+    #[test]
+    fn feeder_sources_are_checked_when_a_running_output_goes() {
+        let none = AdsbState::default();
+        let no_ais = AisState::default();
+        let ais = AisState { ais: true, nmea: true };
+        // Same modes, same outputs: nothing to check.
+        assert!(!sources_need_check(false, none, ais, (false, false, true)));
+        // A changed XNG_MODES is always checked.
+        assert!(sources_need_check(true, none, no_ais, (false, false, false)));
+        // Same modes, but the AIS radio is gone from the plan.
+        assert!(sources_need_check(false, none, ais, (false, false, false)));
+        // Old station files without the NMEA output still had an AIS radio.
+        assert!(sources_need_check(false, none, AisState { ais: true, nmea: false }, (false, false, false)));
+        let adsb = AdsbState { beast: true, sbs: true, ..AdsbState::default() };
+        assert!(sources_need_check(false, adsb, no_ais, (false, true, false)));
+        assert!(sources_need_check(false, adsb, no_ais, (true, false, false)));
+        assert!(!sources_need_check(false, adsb, no_ais, (true, true, false)));
     }
 
     #[test]
