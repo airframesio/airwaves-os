@@ -215,7 +215,7 @@
       "privacy_url": "https://www.tryflightdeck.com/feeder-privacy",
       "data_use": "Feeding grants FlightDeck a perpetual license to use the data in its products.",
       "claim_url": "https://www.tryflightdeck.com/map/feeder",
-      "claim_note": "FlightDeck Pro needs the feeder ID FlightDeck gives you: sign in on FlightDeck, choose Get my feeder ID and paste it under Choose networks. Without it your feed is still sent, but it can't earn Pro."
+      "claim_note": "FlightDeck Pro needs the feeder ID FlightDeck gives you: sign in on FlightDeck and choose Get my feeder ID. Without it your feed is still sent, but it can't earn Pro."
     },
     {
       "id": "hpradar",
@@ -334,7 +334,7 @@
       "check_url": "https://planetrack.ai/myip?uuid={uuid}",
       "data_use": "Shown on the PlaneTrack map.",
       "claim_url": "https://planetrack.ai/provider-setup.html",
-      "claim_note": "To credit your feed to a PlaneTrack account, paste the feeder ID from PlaneTrack's setup page under Choose networks, or link this card's feeder ID there."
+      "claim_note": "To credit your feed to a PlaneTrack account, use the feeder ID from PlaneTrack's setup page, or link the ID Airwaves OS sends there."
     },
     {
       "id": "skydex",
