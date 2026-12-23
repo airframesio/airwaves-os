@@ -3639,7 +3639,7 @@
         "kind": "text",
         "default": "",
         "required": false,
-        "help": "One feeder ID per network, as id=ID separated by semicolons. Leave blank and an ID is made for each network and kept; paste an earlier ID (or the one Skydex gives you) to use it."
+        "help": "One feeder ID per network, as id=ID separated by semicolons. Leave blank and an ID is made for each network and kept; paste an earlier ID (or the one Skydex, FlightDeck or PlaneTrack gives you) to use it."
       },
       {
         "key": "LAT",
