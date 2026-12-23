@@ -22,10 +22,7 @@ impl Runtime for DockerAdapter {
 
 pub(super) fn supported(p: &Plan) -> bool {
     p.current.route.adapter == "dedicated"
-        && matches!(
-            p.current.route.destination.as_str(),
-            "plane-watch" | "airplanes-live"
-        )
+        && crate::adsb_networks::is_client_app(&p.current.route.destination)
         && p.current.same_owner.is_empty()
         && p.action != Action::Remove
 }
@@ -63,9 +60,17 @@ fn identify(
     }
     if resume {
         let runtime = cfg.env.unwrap_or_default();
+        // A value the client made for itself and the manager recorded later
+        // was blank when this container was made.
+        let learned_since = |k: &str| {
+            crate::adsb_networks::learned_setting(app) == Some(k)
+                && !runtime.iter().any(|e| e.strip_prefix(&format!("{k}=")).is_some_and(|v| !v.is_empty()))
+        };
         if env.is_empty()
             || env.iter().any(|(k, v)| {
-                !crate::sdr::is_internal_sdr_env_key(k) && !runtime.contains(&format!("{k}={v}"))
+                !crate::sdr::is_internal_sdr_env_key(k)
+                    && !learned_since(k)
+                    && !runtime.contains(&format!("{k}={v}"))
             })
         {
             return Err(invalid());
@@ -262,6 +267,28 @@ mod tests {
         .unwrap();
         assert!(!sender.running);
         assert_eq!(sender.status, "created");
+    }
+
+    #[test]
+    fn a_key_the_client_made_later_does_not_block_resume() {
+        let info = |env: &[&str]| -> ContainerInspectResponse {
+            serde_json::from_value(json!({
+                "Id":"client",
+                "Name":"/airwaves-airnav-radar",
+                "Config":{"Labels":{"managed-by":"airwaves","airwaves-app-id":"airnav-radar"},"Env":env},
+                "HostConfig":{"RestartPolicy":{"Name":"unless-stopped"}},
+                "State":{"Status":"exited"}
+            }))
+            .unwrap()
+        };
+        let env: Env = [("BEASTHOST", "airwaves-readsb"), ("SHARING_KEY", "0123456789abcdef")]
+            .into_iter()
+            .map(|(k, v)| (k.to_string(), v.to_string()))
+            .collect();
+        let made_blank = info(&["BEASTHOST=airwaves-readsb", "SHARING_KEY="]);
+        assert!(identify(made_blank, "airnav-radar", &env, true).is_ok());
+        let other_key = info(&["BEASTHOST=airwaves-readsb", "SHARING_KEY=fedcba9876543210"]);
+        assert!(identify(other_key, "airnav-radar", &env, true).is_err());
     }
 
     #[tokio::test]

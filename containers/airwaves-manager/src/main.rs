@@ -9,7 +9,12 @@ use tracing_subscriber::{layer::SubscriberExt, util::SubscriberInitExt};
 
 mod adapters;
 mod airframes;
+mod adsb_networks;
+mod adsb_stats;
+mod ais_networks;
+mod ais_stats;
 mod airplaneslive;
+mod datalink_networks;
 mod airspy_probe;
 mod app_sources;
 mod link;
@@ -23,6 +28,7 @@ mod fleet_feed;
 mod device_analytics;
 mod domain;
 mod event_id;
+mod feeder_stats;
 mod error;
 mod forwarding;
 mod handlers;
@@ -139,6 +145,9 @@ fn api_router(state: AppState) -> Router {
         .route("/api/v1/apps/xng/airframes", axum::routing::get(xng_gateway::get_gateway))
         .route("/api/v1/apps/plane-watch/status", axum::routing::get(planewatch::get_status))
         .route("/api/v1/apps/airplanes-live/status", axum::routing::get(airplaneslive::get_status))
+        .route("/api/v1/adsb-networks", axum::routing::get(adsb_stats::get_overview))
+        .route("/api/v1/ais-networks", axum::routing::get(ais_stats::get_overview))
+        .route("/api/v1/datalink-networks", axum::routing::get(datalink_networks::get_overview))
         .route("/api/v1/apps/radiosonde-auto-rx/status", axum::routing::get(autorx::get_status))
         .route("/api/v1/apps/{id}/sources", axum::routing::get(app_sources::get_sources))
         .route(
@@ -319,6 +328,8 @@ fn spawn_apps_network_join(docker: Arc<adapters::DockerAdapter>) {
     // Opt-in hardware profiling: does nothing until the owner turns it on.
     profiling::spawn(state.clone());
     military::spawn(state.clone());
+    adsb_stats::spawn_sampler(state.clone());
+    ais_stats::spawn_sampler(state.clone());
     // Follow radiosonde_auto_rx when it is installed: its sondes on the Map,
     // its frames on Live messages.
     autorx::spawn(state.clone());
@@ -495,9 +506,20 @@ fn spawn_app_reconciler(state: AppState) {
                     } else {
                         None
                     };
+                    // So does the AIS relay's file (it may be gone after a restore).
+                    let relay_cfg = match ais_networks::write_config_for(&app).await {
+                        Ok(c) => c,
+                        Err(e) => {
+                            tracing::warn!("Reconcile: not re-creating {}: {}", cname, e);
+                            continue;
+                        }
+                    };
                     match state.docker.install_app(&app).await {
                         Ok(_) => {
                             if let Some(c) = station_cfg {
+                                c.commit();
+                            }
+                            if let Some(c) = relay_cfg {
                                 c.commit();
                             }
                         }

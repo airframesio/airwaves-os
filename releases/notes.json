@@ -5,8 +5,8 @@
     {
       "version": "1.0.81",
       "released": "2026-12-23",
-      "title": "Share ADS-B and ships with more networks",
-      "summary": "Feed 38 flight tracking networks and 22 ship tracking networks from Feeds, see each network's status, and send ACARS, VDL2 and HFDL to ADSB Italia.",
+      "title": "Share ADS-B and ships with more networks, and XNG 0.44.0",
+      "summary": "Feed 38 flight tracking networks and 22 ship tracking networks from Feeds, send ACARS, VDL2 and HFDL to ADSB Italia, use Airspy HF+ receivers with XNG 0.44.0 again and correct radios that tune slightly off.",
       "changes": [
         {
           "area": "control",
@@ -27,6 +27,18 @@
         {
           "area": "control",
           "text": "Import a feed plan from ADSB.world on the Feeds page to review the Airplanes.live and Plane.Watch setup it suggests, or save a station file for its planner. Nothing is uploaded unless you choose to."
+        },
+        {
+          "area": "catalog",
+          "text": "XNG 0.44.0 includes the Airspy HF+ driver, so HF+ and HF+ Discovery receivers can be used with XNG again. Airband on a radio shared with ACARS or VDL2 uses less CPU."
+        },
+        {
+          "area": "control",
+          "text": "Radios has a Frequency correction setting (ppm) for receivers that tune slightly off frequency. It works on RTL-SDR, SDRplay, HackRF and Airspy R2 and Mini. Airspy needs XNG 0.44.0."
+        },
+        {
+          "area": "manager",
+          "text": "The correction is saved with each radio's other settings and applied when XNG starts. An older XNG that cannot apply it runs the radio without it."
         }
       ]
     },

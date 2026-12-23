@@ -85,7 +85,11 @@ string (`bias=1,bandwidth=6M,gain.IFGR=40,antenna=Antenna B,set.rfnotch_ctrl=tru
 `bandwidth=` only for xng 0.40+). A frequency converter in front of a radio
 (`offset_mhz`, SpyVerter 120 / Ham It Up 125, negative for a downconverter)
 is kept for any model, becomes `offset=120M` (xng 0.38+, native Airspy 0.41+)
-and shifts the radio's tuning range for the mode planner. `XNG_SDR_n` keys are
+and shifts the radio's tuning range for the mode planner. A frequency
+correction (`ppm`, up to 200 either way) is kept for any model but the Airspy
+HF+ and becomes `ppm=N` where the xng image applies it (SoapySDR radios
+always, HackRF 0.43+, Airspy R2 / Mini 0.44+); an older image runs the radio
+without it. `XNG_SDR_n` keys are
 the manager's records, rewritten on every apply: an offset typed onto one is
 moved into the radio's settings (`offsets_from_records`). SDRplay's API can't be shipped: after the
 user accepts its license (`PUT /hardware/sdrplay-license`,
@@ -155,6 +159,45 @@ once and build `ULTRAFEEDER_CONFIG` from `ENABLE_MLAT`;
 `GET /api/v1/apps/airplanes-live/status` adds what
 `api.airplanes.live/feed-status` sees for the device's public address. No
 control app page yet.
+
+ADS-B networks (`src/adsb_networks.rs`, `data/adsb-networks.json`; docs/ADSB-NETWORKS.md):
+38 networks in one registry. Beast-only networks are fed by one app, the
+ADS-B Networks Feeder (catalog id `adsb-networks`, Ultrafeeder with no radio):
+`AIRWAVES_NETWORKS`, `AIRWAVES_MLAT_NETWORKS` and `AIRWAVES_FEEDER_IDS`
+become `ULTRAFEEDER_CONFIG` on every install and re-apply (`prepare`), with a
+feeder UUID per network kept while it is off. Networks with their own client
+(Flightradar24, FlightAware, Plane Finder, AirNav Radar, OpenSky, ADSBHub,
+RadarVirtuel, 1090MHz UK, sdrmap, Plane.Watch, Airplanes.live) have catalog
+apps whose keys `prepare` checks. ADSBHub reads SBS (`requires` kind `sbs`;
+xng serves SBS only while ADS-B is its only mode). `src/adsb_stats.rs` samples
+every feeder each minute (readsb stats.prom and mlat-client files in the
+feeder, each client's status file or log, adsb.lol/adsb.fi feed checks) for
+`GET /api/v1/adsb-networks` (status, MLAT, 24 h uptime, feeder IDs, links;
+keys never shown whole) and records AirNav/OpenSky IDs the clients make.
+`src/feeder_stats.rs` holds the parts other network lists reuse. Control app:
+Feeds, ADS-B networks tab (`/feeds/adsb`).
+
+AIS networks (`src/ais_networks.rs`, `data/ais-networks.json`; docs/AIS-NETWORKS.md):
+22 ship tracking networks, all fed by one app, the AIS Networks Feeder
+(catalog id `ais-networks`, AIS-catcher with no radio), which reads NMEA over
+TCP (`requires` kind `nmea`, port 10110: xng while a radio is on AIS, the
+AIS-catcher app with `-S 10110`, or a LAN receiver). `AIRWAVES_AIS_NETWORKS`
+plus `AIS_<ID>_<FIELD>` settings (ports, hosts, station names; `_KEY` is
+secret) become AIS-catcher's own config file `ais-networks.json` in the app
+directory (0600, mounted read-only, commit/rollback like auto_rx; written again
+by reconcile), so keys stay out of the container env. Airframes is refused when
+the source is xng (xng feeds it natively). `src/ais_stats.rs` reads the
+feeder's `/api/output_stats.json` (outputs labelled by network id) each minute
+for `GET /api/v1/ais-networks` (same row shape as ADS-B; keys never shown).
+Control app: the AIS tab of Feeds (`/feeds/ais`).
+
+Datalink networks (`src/datalink_networks.rs`, `data/datalink-networks.json`;
+docs/DATALINK-NETWORKS.md): networks besides Airframes that take ACARS, VDL2
+and HFDL (ADSB Italia). `XNG_DATALINK_NETWORKS` on xng makes the manager write
+`[outputs.airframes.<mode>] targets` (Airframes' ingest, then each network);
+with Feed Airframes off only the networks, `transport = "ports"` and
+`XNG_STATION_SYNC=off`. `GET /api/v1/datalink-networks` reads the station
+file back. Control app: Feeds overview.
 
 ## App catalog
 

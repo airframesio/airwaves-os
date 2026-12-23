@@ -37,12 +37,14 @@ pub const REDACTED: &str = "__REDACTED__";
 
 /// Whether a JSON key names a secret (API keys, feeder sharing keys, WiFi
 /// PSKs/passwords, tokens) rather than benign data like `hostname` or `id`.
-pub(super) fn is_sensitive_key(key: &str) -> bool {
+pub(crate) fn is_sensitive_key(key: &str) -> bool {
     let k = key.to_ascii_lowercase();
     if k.contains("public") {
         return false;
     }
     k == "key"
+        // ADS-B network clients: Flightradar24, Plane Finder, ADSBHub.
+        || matches!(k.as_str(), "fr24key" | "fr24key_uat" | "sharecode" | "clientkey")
         || k == "psk"
         || k == "apikey"
         || k.ends_with("_pass")
