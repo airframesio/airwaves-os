@@ -98,7 +98,7 @@ by reconcile), so keys stay out of the container env. Airframes is refused when
 the source is xng (xng feeds it natively). `src/ais_stats.rs` reads the
 feeder's `/api/output_stats.json` (outputs labelled by network id) each minute
 for `GET /api/v1/ais-networks` (same row shape as ADS-B; keys never shown).
-Control app: AIS networks page.
+Control app: the AIS tab of Feeds (`/feeds/ais`).
 
 ## App catalog
 

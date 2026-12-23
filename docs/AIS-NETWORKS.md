@@ -49,7 +49,9 @@ receiver on your LAN  ──┘                                (one output per n
 `details`, `identity` (keys masked), `links`, `uptime_24h`, 48 half-hour
 `history` buckets and `problems`, plus the relay (`source` reachability,
 messages received per minute, vessels, data sent) and totals. It mirrors
-`GET /api/v1/adsb-networks`, so the control app can share components.
+`GET /api/v1/adsb-networks`, so the control app can share components. The
+control app shows it on the AIS tab of Feeds (`/feeds/ais`), next to the
+ADS-B tab, where the networks are picked too.
 
 The numbers come from the feeder's own web server (app network only):
 `/api/output_stats.json` gives each output's counters under its network id
@@ -86,7 +88,7 @@ once a minute and keeps 24 hours in memory (`src/ais_stats.rs`, using
 | OARC AIS (`oarc`) | UDP to ais.oarc.uk:your port | Yes | port |
 | Chaos Consulting AIS (`chaos-consulting`) | HTTP upload to ais.chaos-consulting.de | Yes | station, password |
 
-Fields marked optional on the AIS Networks page: aiscatcher.org's sharing
+Fields marked optional on the AIS tab of Feeds: aiscatcher.org's sharing
 key (without one the station shares anonymously, with no station page) and
 MarineTraffic's address (only if it gave you one other than the default).
 

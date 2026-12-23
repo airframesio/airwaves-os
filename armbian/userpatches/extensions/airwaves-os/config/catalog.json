@@ -3192,7 +3192,7 @@
     "id": "ais-networks",
     "name": "AIS Networks Feeder",
     "description": "Shares the ships your AIS receiver hears with any of 21 ship tracking networks at once (aiscatcher.org, Airframes, MarineTraffic, VesselFinder, AISHub and more), each with its own settings.",
-    "long_description": "Ship tracking networks mostly take the same thing: the AIS messages your receiver decodes, sent as NMEA over UDP to a port the network gives you, as an HTTP upload with a station name and key, or (aiscatcher.org) over AIS-catcher's community hub. This app reads AIS from one source (xng with a radio on AIS, the AIS-catcher app, or a receiver elsewhere on your network) and sends every network you pick on the AIS Networks page its own copy. Some networks take data from anyone; most hand out a port or key when you add your station on their site, and the AIS Networks page links to each sign-up. The page shows, for every network, whether data is going out, how much, any errors, and 24 hours of history. It runs the AIS-catcher image with no radio; its settings, keys included, are kept in a file only the app reads.",
+    "long_description": "Ship tracking networks mostly take the same thing: the AIS messages your receiver decodes, sent as NMEA over UDP to a port the network gives you, as an HTTP upload with a station name and key, or (aiscatcher.org) over AIS-catcher's community hub. This app reads AIS from one source (xng with a radio on AIS, the AIS-catcher app, or a receiver elsewhere on your network) and sends every network you pick on the AIS tab of Feeds its own copy. Some networks take data from anyone; most hand out a port or key when you add your station on their site, and the AIS tab links to each sign-up. It shows, for every network, whether data is going out, how much, any errors, and 24 hours of history. It runs the AIS-catcher image with no radio; its settings, keys included, are kept in a file only the app reads.",
     "version": "v0.71",
     "category": "feeder",
     "image": "ghcr.io/jvde-github/ais-catcher:v0.71",
@@ -3229,7 +3229,7 @@
         "kind": "text",
         "default": "",
         "required": false,
-        "help": "The networks to feed, by id, separated by commas (for example aiscatcher,marinetraffic). The AIS Networks page sets this and each network's port or key for you."
+        "help": "The networks to feed, by id, separated by commas (for example aiscatcher,marinetraffic). The AIS tab of Feeds sets this and each network's port or key for you."
       },
       {
         "key": "TZ",
@@ -3270,7 +3270,7 @@
     ],
     "install_notes": [
       "Needs an AIS source: xng with a radio on AIS (recommended), the AIS-catcher app, or a receiver elsewhere on your network that serves NMEA over TCP.",
-      "Pick the networks on the AIS Networks page. aiscatcher.org, ShipFinder, BoatBeacon, MLAT UK and OpenWaters need no sign up; the others give you a port or key when you add your station on their site.",
+      "Pick the networks on the AIS tab of Feeds. aiscatcher.org, ShipFinder, BoatBeacon, MLAT UK and OpenWaters need no sign up; the others give you a port or key when you add your station on their site.",
       "Airframes is offered here only when the source isn't xng: xng feeds Airframes itself from the Feed Airframes page.",
       "Keys and passwords are kept in the app's own settings file, not in its container settings, and are never shown again once saved."
     ],

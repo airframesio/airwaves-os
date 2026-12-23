@@ -359,7 +359,7 @@ async fn take(state: &AppState, last: &mut HashMap<String, Counters>) -> Result<
     *last = seen;
     for n in &plan {
         out.readings.entry(n.id.clone()).or_insert_with(|| Reading {
-            problems: vec!["The feeder isn't sending to this network. Re-apply the app on the AIS Networks page.".into()],
+            problems: vec!["The feeder isn't sending to this network. Save the networks again under Feeds, AIS.".into()],
             ..Default::default()
         });
     }

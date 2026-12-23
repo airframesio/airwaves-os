@@ -282,7 +282,7 @@ pub fn prepare(app: &mut CatalogApp) -> Result<(), AppError> {
     }
     if requested.is_empty() {
         return Err(AppError::BadRequest(
-            "Pick at least one network to feed on the AIS Networks page.".into(),
+            "Pick at least one network to feed under Feeds, AIS.".into(),
         ));
     }
     let from_xng = crate::app_sources::xng_host(value(&app.env, HOST_KEY));
@@ -427,7 +427,7 @@ pub fn render(env: &HashMap<String, String>) -> Result<String, String> {
         }],
     };
     for n in plan(env) {
-        let missing = || format!("{} is missing a setting. Open it on the AIS Networks page.", n.name);
+        let missing = || format!("{} is missing a setting. Open it under Feeds, AIS.", n.name);
         match n.output.kind.as_str() {
             "udp" => {
                 let host = Some(field_value(env, &n.id, "host"))
