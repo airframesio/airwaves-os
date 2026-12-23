@@ -321,7 +321,12 @@ async fn take(state: &AppState, last: &mut HashMap<String, Counters>) -> Result<
             .and_then(|p| p.trim().parse().ok())
             .unwrap_or(ais_networks::NMEA_PORT);
         out.relay.source = Some(SourceStatus {
-            app_id: host.strip_prefix("airwaves-").map(str::to_string),
+            app_id: host
+                .trim()
+                .trim_end_matches('.')
+                .to_ascii_lowercase()
+                .strip_prefix("airwaves-")
+                .map(str::to_string),
             reachable: crate::planewatch::reachable(&host, port).await,
             host,
             port,
