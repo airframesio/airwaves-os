@@ -2,8 +2,9 @@
 # The VPN has its own identity and never changes host DNS, routes or SSH.
 set -eu
 dir="${AIRWAVES_CONFIG_DIR:-/etc/airwaves}/fleet-vpn"
-if [ -d "$dir" ]; then
+if [ -d "$dir" ] || [ -f /run/secrets/fleet.json ]; then
   (
+    while [ ! -d "$dir" ]; do sleep 2; done
     umask 077
     chmod 700 "$dir"
     mkdir -p "${RUNTIME_DIRECTORY:-/run/tailscale}"

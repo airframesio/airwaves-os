@@ -22,7 +22,7 @@ struct Ticket {
 fn now() -> i64 {
     chrono::Utc::now().timestamp()
 }
-fn alias(id: Uuid) -> String {
+pub(crate) fn alias(id: Uuid) -> String {
     use sha2::{Digest, Sha256};
     format!("aw-{:x}", Sha256::digest(id.as_bytes()))[..23].to_owned()
 }
@@ -45,7 +45,7 @@ fn valid(t: &Ticket) -> bool {
                     && u.fragment().is_none()
             }))
 }
-fn secret(path: std::path::PathBuf, value: &str) -> std::io::Result<()> {
+pub(crate) fn secret(path: std::path::PathBuf, value: &str) -> std::io::Result<()> {
     use std::io::Write;
     let mut f = fs::OpenOptions::new()
         .create_new(true)

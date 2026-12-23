@@ -47,3 +47,37 @@ A secondary shares system info, health and message statistics with its designate
 ## Verification
 
 Run `bash containers/airwaves-manager/tests/fleet.sh` on a disposable Linux runner with a locally built manager image tagged `fleet-test`. The test creates two private Docker networks, a temporary Headscale coordinator and a local relay. It uses synthetic telemetry and no production accounts.
+
+## Managed pairing pilot
+
+This is a disposable, single-fleet lab. It is disabled on normal installations.
+Run the following from the repository root with Docker, Bash, jq and OpenSSL.
+
+```sh
+docker build -t aw-fleet-pilot:dev containers/fleet-coordinator
+docker build -t aw-fleet-manager:dev containers/airwaves-manager
+bash containers/fleet-coordinator/pilot.sh
+```
+
+The harness creates two private networks, a mock Docker endpoint, an isolated
+Headscale database and a TLS enrollment service. It publishes no ports and
+removes test credentials, volumes and networks on exit. Never share its
+administrative socket or use the test certificates outside the lab.
+
+The manager reads its role, broker origin, coordinator origin, role credential,
+local approval secret and optional private CA path from a read-only
+`/run/secrets/fleet.json` mount. The harness generates fresh values. In a
+provisioned pilot use the local Control app over HTTPS. In **Fleet → Pair a
+device**, approve the primary, create a code and enter it on the secondary
+with that device’s own approval secret. The QR contains the same code. A new
+code replaces the old one. Codes last five minutes and are consumed on use.
+No coordinator enrollment key goes to the browser. Sharing messages remains
+a separate choice. Revoke a managed receiver before removing its Fleet entry.
+
+The lab assumes a fresh Headscale database with primary user 1 and secondary
+user 2. Its policy grants only primary-to-secondary TCP 9443. Provision
+separate coordinator instances for separate labs. Do not expose this pilot as
+a public service. Production needs authenticated device provisioning, durable
+coordinator state and recovery, tenant separation, quotas, key rotation and a
+trusted HTTPS path to the device. A lost initial enrollment response currently
+requires operator recovery. Never reset an issuance receipt on a live fleet.

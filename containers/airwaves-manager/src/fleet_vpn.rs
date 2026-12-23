@@ -192,6 +192,19 @@ impl axum::serve::Listener for Restricted {
 }
 
 pub fn serve(state: AppState) {
+    if policy().is_none() && crate::fleet_managed::role().is_some() {
+        tokio::spawn(async move {
+            while policy().is_none() {
+                tokio::time::sleep(Duration::from_secs(2)).await;
+            }
+            start(state);
+        });
+    } else {
+        start(state);
+    }
+}
+
+fn start(state: AppState) {
     if policy().as_deref() == Some("self") {
         tokio::spawn(crate::fleet_feed::run(state));
         return;

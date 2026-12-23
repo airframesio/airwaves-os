@@ -35,6 +35,7 @@ pub struct FleetNode {
 
 #[derive(Debug, Serialize)]
 pub struct FleetStatus {
+    pub managed_role: Option<String>,
     pub vpn: Option<fleet_vpn::Network>,
     pub local_node: FleetNode,
     pub peers: Vec<FleetNode>,
@@ -87,6 +88,7 @@ pub async fn get_fleet(State(state): State<AppState>) -> Result<Json<FleetStatus
         futures::future::join_all(peers.into_iter().map(|p| refresh_peer(p, vpn.as_ref()))).await;
 
     Ok(Json(FleetStatus {
+        managed_role: crate::fleet_managed::role(),
         vpn,
         local_node,
         peers: live_peers,
