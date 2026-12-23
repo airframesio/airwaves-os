@@ -197,6 +197,13 @@ channel's manifest.
 
 ### How channels map to images (CI)
 
+For a version tag, **Release** calls **Build Containers** once. Its
+**Verify both images** job checks the manager and gateway before the
+tarballs and board images use the new version. The channel manifests at
+the tagged commit still refer to the previous release until promotion.
+For a standalone board build the selected channel manifest remains the
+source of both image tags.
+
 The **Build Containers** workflow tags images by git ref so each channel has
 its own moving image tag, plus an immutable version tag and a `sha-` tag:
 

@@ -29,7 +29,19 @@ env:
 
 jobs:
 
+  # A tagged release builds both architectures once, using the matching
+  # Control tag and version checks. Only manual builds use the
+  # original dispatch jobs below.
+  containers:
+    if: github.event_name == 'push'
+    uses: ./.github/workflows/build-containers.yml
+    permissions:
+      contents: write
+      packages: write
+    secrets: inherit
+
   build-manager:
+    if: github.event_name == 'workflow_dispatch'
     name: Build manager container
     runs-on: ubuntu-latest
     permissions:
@@ -63,6 +75,7 @@ jobs:
           cache-to: type=gha,mode=max
 
   build-gateway:
+    if: github.event_name == 'workflow_dispatch'
     name: Build gateway container
     runs-on: ubuntu-latest
     permissions:
@@ -104,7 +117,8 @@ jobs:
 
   export-tarballs:
     name: Export tarballs (${{ matrix.arch }})
-    needs: [build-manager, build-gateway]
+    needs: [containers, build-manager, build-gateway]
+    if: ${{ !cancelled() && (needs.containers.result == 'success' || (needs.build-manager.result == 'success' && needs.build-gateway.result == 'success')) }}
     runs-on: ubuntu-latest
     strategy:
       matrix:
@@ -117,8 +131,12 @@ jobs:
           password: ${{ secrets.GITHUB_TOKEN }}
       - name: Export images
         run: |
+          tag=latest
+          if [[ "$GITHUB_EVENT_NAME" == push && "$GITHUB_REF" == refs/tags/v* ]]; then tag="${GITHUB_REF#refs/tags/v}"; fi
           for image in airwaves-gateway airwaves-manager; do
-            docker pull --platform "linux/${{ matrix.arch }}" "${{ env.IMAGE_PREFIX }}/${image}:latest"
+            ref="${{ env.IMAGE_PREFIX }}/${image}"
+            docker pull --platform "linux/${{ matrix.arch }}" "$ref:$tag"
+            if [[ "$tag" != latest ]]; then docker tag "$ref:$tag" "$ref:latest"; fi
             # The runner's containerd image store only holds this platform's
             # layers, so a plain save of the multi-arch tag fails on arm64
             # ("content digest ... not found", v1.0.38). Save just this platform.
@@ -140,8 +158,8 @@ jobs:
 
   create-release:
     name: Create release
-    needs: [build-manager, build-gateway, export-tarballs]
-    if: ${{ !failure() && !cancelled() }}
+    needs: export-tarballs
+    if: ${{ !cancelled() && needs.export-tarballs.result == 'success' }}
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -180,8 +198,8 @@ jobs:
   # Other boards are still built by hand with "Build OS Image (Simple)".
   images:
     name: Image ${{ matrix.board }} (${{ matrix.release }})
-    needs: [build-manager, build-gateway]
-    if: ${{ github.event.inputs.skipImages != 'yes' }}
+    needs: [containers, build-manager, build-gateway]
+    if: ${{ !cancelled() && github.event.inputs.skipImages != 'yes' && (needs.containers.result == 'success' || (needs.build-manager.result == 'success' && needs.build-gateway.result == 'success')) }}
     strategy:
       fail-fast: false
       matrix:
@@ -207,7 +225,7 @@ jobs:
   attach-images:
     name: Attach images
     needs: [create-release, images]
-    if: ${{ !failure() && !cancelled() }}
+    if: ${{ !cancelled() && needs.create-release.result == 'success' && needs.images.result == 'success' }}
     permissions:
       contents: write
       actions: read
