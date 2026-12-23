@@ -3567,7 +3567,7 @@
   {
     "id": "adsb-networks",
     "name": "ADS-B Networks Feeder",
-    "description": "Feeds ADS-B aircraft data to any of 33 community flight tracking networks at once (adsb.lol, adsb.fi, ADS-B Exchange and more), with optional MLAT. No accounts needed for most.",
+    "description": "Feeds ADS-B aircraft data to any of 34 community flight tracking networks at once (adsb.lol, adsb.fi, ADS-B Exchange and more), with optional MLAT. No accounts needed for most.",
     "long_description": "Most community flight trackers take the same thing: a Beast stream of the aircraft your receiver hears, and optionally MLAT timing. This app sends one ADS-B source (xng is recommended; readsb, Ultrafeeder or a receiver elsewhere on your network also work) to every network you pick on the ADS-B networks tab in Feeds, each over its own connection with its own feeder ID, so networks can't link your feeds to each other. MLAT is a separate choice per network and needs an exact antenna location. The ADS-B networks tab in Feeds shows, for every network, whether the connection is up, whether MLAT is in sync and with how many peers, how much data goes out, and 24 hours of uptime. Networks that need their own client software (Flightradar24, FlightAware and others) are separate apps. It runs the Ultrafeeder image with no radio and its map turned off.",
     "version": "latest-build-1007",
     "category": "feeder",
@@ -3582,6 +3582,7 @@
       "AIRWAVES_NETWORKS": "",
       "AIRWAVES_MLAT_NETWORKS": "",
       "AIRWAVES_FEEDER_IDS": "",
+      "AIRWAVES_FEED_PORTS": "",
       "MLAT_USER": "",
       "LAT": "",
       "LONG": "",
@@ -3640,6 +3641,14 @@
         "default": "",
         "required": false,
         "help": "One feeder ID per network, as id=ID separated by semicolons. Use a registered ID for Skydex, SkyTrack Insights and Yonder. Other networks get a persistent ID automatically unless you supply one."
+      },
+      {
+        "key": "AIRWAVES_FEED_PORTS",
+        "label": "Assigned feed ports",
+        "kind": "text",
+        "default": "",
+        "required": false,
+        "help": "Ports a network gave this station when it registered, as id=port (AussieADSB). Registering or looking up a key under Choose networks sets this."
       },
       {
         "key": "LAT",

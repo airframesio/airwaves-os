@@ -430,10 +430,17 @@ async fn read_relay(
     for id in &plan.networks {
         let Some(n) = adsb_networks::by_id(id) else { continue };
         let mut r = Reading::default();
-        if let (Some(p), Some(b)) = (&prom, &n.beast) {
-            let secs = p.connectors.get(&(b.host.clone(), b.port.to_string())).copied();
-            r.up = Some(secs.is_some_and(|s| s > 0));
-            r.connected_for_s = secs.filter(|s| *s > 0);
+        match (&prom, adsb_networks::beast_endpoint(n, &plan)) {
+            (Some(p), Some(b)) => {
+                let secs = p.connectors.get(&(b.host.clone(), b.port.to_string())).copied();
+                r.up = Some(secs.is_some_and(|s| s > 0));
+                r.connected_for_s = secs.filter(|s| *s > 0);
+            }
+            // A registered station whose feed port is missing (a restored
+            // backup without it) isn't fed by the relay, whatever the
+            // network says about the key.
+            (Some(_), None) if adsb_networks::registered(n) => r.up = Some(false),
+            _ => {}
         }
         if plan.mlat.contains(id) {
             if let Some(m) = &n.mlat {
@@ -444,11 +451,22 @@ async fn read_relay(
                 );
             }
         }
-        if let Some(uuid) = plan.ids.get(id) {
-            r.identity.push(fact("Feeder ID", uuid.clone()));
-            r.values.insert("uuid", uuid.clone());
+        if let Some(feeder_id) = plan.ids.get(id) {
+            relay_identity(n, feeder_id, &mut r);
         }
         out.readings.insert(id.clone(), r);
+    }
+}
+
+/// How the overview names a relay network's feeder ID. A registered
+/// station's key is a credential, so only its ends are shown; the status
+/// lookup and the feeder config read the whole key from the plan.
+fn relay_identity(n: &Network, feeder_id: &str, r: &mut Reading) {
+    if adsb_networks::registered(n) {
+        r.identity.push(fact("Station key", masked(feeder_id)));
+    } else {
+        r.identity.push(fact("Feeder ID", feeder_id.to_string()));
+        r.values.insert("uuid", feeder_id.to_string());
     }
 }
 
@@ -890,6 +908,20 @@ async fn network_check(url: &'static str) -> NetworkCheck {
     check
 }
 
+/// AussieADSB says whether it hears a station, by the station's key.
+async fn aussieadsb_check(key: &str) -> NetworkCheck {
+    let answer = crate::aussieadsb::status(key).await;
+    let mut check = NetworkCheck {
+        checked_at: answer.checked_at.to_rfc3339(),
+        ..Default::default()
+    };
+    match answer.result {
+        Ok(s) => check.feed = s.connected,
+        Err(e) => check.error = Some(e),
+    }
+    check
+}
+
 fn check_url(kind: &str) -> Option<&'static str> {
     match kind {
         "adsb_lol" => Some("https://api.adsb.lol/0/me"),
@@ -1032,7 +1064,11 @@ pub async fn get_overview(State(state): State<AppState>) -> Result<Json<Overview
         if !(relay_installed && plan.networks.contains(&n.id)) {
             continue;
         }
-        if let Some(url) = n.network_status.as_deref().and_then(check_url) {
+        if n.network_status.as_deref() == Some(crate::aussieadsb::NETWORK) {
+            if let Some(key) = plan.ids.get(&n.id) {
+                checks.insert(n.id.clone(), aussieadsb_check(key).await);
+            }
+        } else if let Some(url) = n.network_status.as_deref().and_then(check_url) {
             checks.insert(n.id.clone(), network_check(url).await);
         }
     }
@@ -1146,6 +1182,24 @@ mod tests {
         assert_eq!(status_of(true, Some(&running), Some(&r), None, now).0, "unknown");
         let check = NetworkCheck { feed: Some(true), ..Default::default() };
         assert_eq!(status_of(true, Some(&running), Some(&r), Some(&check), now).0, "connected");
+    }
+
+    #[test]
+    fn registered_station_keys_are_masked() {
+        let key = "a1b2c3d4e5f60718293a4b5c6d7e8f90";
+        let mut r = Reading::default();
+        relay_identity(adsb_networks::by_id("aussieadsb").unwrap(), key, &mut r);
+        assert_eq!(r.identity.len(), 1);
+        assert_eq!(r.identity[0].label, "Station key");
+        assert_eq!(r.identity[0].value, "a1b2…8f90");
+        assert!(!r.values.contains_key("uuid"));
+
+        let uuid = "11111111-2222-3333-4444-555555555555";
+        let mut r = Reading::default();
+        relay_identity(adsb_networks::by_id("adsb-lol").unwrap(), uuid, &mut r);
+        assert_eq!(r.identity[0].label, "Feeder ID");
+        assert_eq!(r.identity[0].value, uuid);
+        assert_eq!(r.values["uuid"], uuid);
     }
 
     #[test]
