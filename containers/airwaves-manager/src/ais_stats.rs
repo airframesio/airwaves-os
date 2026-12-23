@@ -395,12 +395,24 @@ async fn sample(state: &AppState) -> Result<Snapshot, AppError> {
     let receiving = snap.relay.messages_per_min.is_some_and(|m| m > 0.0);
     let mut store = STORE.lock().await;
     store.last = last;
-    for (id, r) in &snap.readings {
-        store.history.record(id, now, reading_up(r, receiving), r.sent_bps);
-    }
-    store.history.retain(|id| snap.readings.contains_key(id));
+    record_history(&mut store.history, &snap, now, receiving);
     store.snapshot = snap.clone();
     Ok(snap)
+}
+
+/// One point per network the feeder is set to feed. A stopped or missing
+/// feeder sends nothing, so it counts as down; when its statistics couldn't
+/// be read the point is unknown. History is kept by the networks chosen,
+/// not by the readings, so a stop or a failed read doesn't erase the day.
+fn record_history(history: &mut History, snap: &Snapshot, now: i64, receiving: bool) {
+    let running = snap.relay.state.as_deref() == Some("running");
+    for id in &snap.relay.networks {
+        match snap.readings.get(id) {
+            Some(r) => history.record(id, now, reading_up(r, receiving), r.sent_bps),
+            None => history.record(id, now, if running { None } else { Some(false) }, None),
+        }
+    }
+    history.retain(|id| snap.relay.networks.iter().any(|n| n == id));
 }
 
 /// Every minute while the AIS Networks Feeder is installed.
@@ -593,6 +605,14 @@ pub async fn get_overview(State(state): State<AppState>) -> Result<Json<Overview
         let store = STORE.lock().await;
         store.snapshot.taken.is_some_and(|t| t.elapsed() < FRESH_FOR)
     };
+    if !installed {
+        // Nothing from a removed feeder stays on show (or comes back if it
+        // is installed again later).
+        let mut store = STORE.lock().await;
+        if store.snapshot.taken.is_some() {
+            *store = Store::default();
+        }
+    }
     if installed && !fresh {
         if let Err(e) = sample(&state).await {
             // With no sample yet there is nothing true to serve: an empty
@@ -620,6 +640,36 @@ mod tests {
 
     fn net(id: &str) -> &'static Network {
         ais_networks::by_id(id).unwrap()
+    }
+
+    #[test]
+    fn history_survives_a_stop_and_a_failed_read() {
+        let mut h = History::default();
+        let now = 1_000_000;
+        let snap = |state: &str, readings: &[(&str, Reading)]| Snapshot {
+            relay: RelayView {
+                installed: true,
+                state: Some(state.into()),
+                networks: vec!["marinetraffic".into(), "aistrail".into()],
+                ..Default::default()
+            },
+            readings: readings.iter().map(|(id, r)| (id.to_string(), r.clone())).collect(),
+            ..Default::default()
+        };
+        let up = Reading { up: Some(true), sent_bps: Some(50.0), ..Default::default() };
+        record_history(&mut h, &snap("running", &[("marinetraffic", up.clone()), ("aistrail", up)]), now, true);
+        // The statistics couldn't be read: unknown, and nothing is forgotten.
+        record_history(&mut h, &snap("running", &[]), now + 60, true);
+        assert_eq!(h.buckets("marinetraffic", now + 60).1, Some(1.0));
+        // A stopped feeder sends nothing: down.
+        record_history(&mut h, &snap("exited", &[]), now + 120, true);
+        assert_eq!(h.buckets("aistrail", now + 120).1, Some(0.5));
+        // A network taken off the list is forgotten.
+        let mut fewer = snap("running", &[]);
+        fewer.relay.networks.retain(|n| n == "aistrail");
+        record_history(&mut h, &fewer, now + 180, true);
+        assert_eq!(h.buckets("marinetraffic", now + 180).1, None);
+        assert_eq!(h.buckets("aistrail", now + 180).1, Some(0.5));
     }
 
     #[test]
