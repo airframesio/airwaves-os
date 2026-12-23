@@ -44,13 +44,26 @@ AussieADSB gives each station its own key and its own Beast port when it
 registers (`feeder_id: registered`, port 0 in the registry). The setup dialog
 registers the station from its suburb, postcode, the owner's name and email
 (`POST /api/v1/adsb-networks/aussieadsb/register`), or looks up the key of a
-station registered before (`POST .../aussieadsb/lookup`). Both talk to
-AussieADSB's registration server (one JSON object each way over TCP,
-`aussieadsb.com:5000`, `src/aussieadsb.rs`). The key goes with the other
-feeder IDs and is also the MLAT name; the port goes in `AIRWAVES_FEED_PORTS`
-(`aussieadsb=<port>`). The network overview shows the key by its ends only
-("Station key"), like other networks' keys. The name, email and suburb are
-sent to AussieADSB only and are not kept on the device. `MLAT_USER` is the
+station registered before (`POST .../aussieadsb/lookup`). Both require
+`consent: true`. Registration sends the four fields above plus the device's
+MAC address, OS and client versions, source port and MLAT choice. MLAT
+defaults to off unless `mlat: true` is supplied.
+
+AussieADSB uses **unencrypted TCP** at `aussieadsb.com:5000`
+(`src/aussieadsb.rs`). An observer on the connection could see registration
+details and station keys. Lookup and subsequent background status checks
+also send the station key. The station key doubles as the feeder ID and MLAT
+name. Local administrators can read it in the device's settings and in the
+active Ultrafeeder connector. Airwaves OS masks the key in configuration
+responses, backups, app logs and the network overview.
+
+Save `AUSSIEADSB_KEY` with the assigned `AIRWAVES_FEED_PORTS` entry
+(`aussieadsb=<port>`). A settings edit can send `__REDACTED__` to reuse the
+saved key with its original port. Replacing the key requires the new port in
+the same request. The manager migrates old packed IDs to the private setting.
+Registration details are not persisted in the device's settings.
+
+For other networks, `MLAT_USER` is the
 name shown on MLAT maps (`airwaves-<8 hex>` when left blank). The feeder's
 extra ADS-B Exchange stats upload is off, and ADSB Italia's registration is on
 only while ADSB Italia is fed. The feeder also serves SBS on port 30003 for

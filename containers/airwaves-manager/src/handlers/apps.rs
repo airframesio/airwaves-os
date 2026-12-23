@@ -262,8 +262,8 @@ async fn install(state: AppState, req: InstallRequest) -> Result<Json<ContainerI
     let mut overrides = req.env;
     let mut config = state.config.read_config().await?;
     let saved = recorded_app_env(&config, &app.id);
-    resolve_install_keys(&mut overrides, &saved)?;
     super::config::aussie::restore(&app.id, &mut overrides, &saved)?;
+    resolve_install_keys(&mut overrides, &saved)?;
     apply_app_overrides(&mut app, overrides, req.image_tag);
     if app.id == crate::xng::APP_ID {
         crate::xng::clear_session_records(&mut app.env);

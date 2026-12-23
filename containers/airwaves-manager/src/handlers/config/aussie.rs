@@ -1,5 +1,6 @@
 //! AussieADSB's receiver ID also authorizes changes to the registration.
-//! It appears in two compound settings, alongside unrelated public IDs.
+//! Older settings packed it alongside public IDs. Keep this migration and
+//! the assigned port check at the boundary where app settings are merged.
 use std::collections::HashMap;
 
 use serde_json::{Map, Value};
@@ -12,6 +13,7 @@ use crate::aussieadsb::NETWORK;
 use crate::AppError;
 
 const CONFIG: &str = "ULTRAFEEDER_CONFIG";
+const SECRET: &str = "AUSSIEADSB_KEY";
 type Env = HashMap<String, String>;
 
 fn connectors(config: &str) -> impl Iterator<Item = &str> {
@@ -24,22 +26,14 @@ fn connectors(config: &str) -> impl Iterator<Item = &str> {
     })
 }
 
-pub(super) fn hide(env: &mut Map<String, Value>) {
+/// Normalize an older config before the standard secret filters run.
+pub(super) fn migrate_view(env: &mut Map<String, Value>) {
     if let Some(raw) = env.get(IDS_KEY).and_then(Value::as_str) {
         let mut ids = feeder_ids(raw);
-        if let Some(key) = ids.get_mut(NETWORK) {
-            *key = REDACTED.to_string();
+        if let Some(key) = ids.remove(NETWORK) {
+            env.entry(SECRET).or_insert(Value::String(key));
             env.insert(IDS_KEY.into(), Value::String(format_ids(&ids)));
         }
-    }
-    // Generated connector records contain the same secret as both name and
-    // uuid. Also cover a manually configured Ultrafeeder.
-    if env
-        .get(CONFIG)
-        .and_then(Value::as_str)
-        .is_some_and(|s| connectors(s).next().is_some())
-    {
-        env.insert(CONFIG.into(), Value::String(REDACTED.to_string()));
     }
 }
 
@@ -49,11 +43,17 @@ pub(super) fn log_keys(env: &Map<String, Value>, values: &mut Vec<String>) {
             values.push(key);
         }
     }
+    connector_keys(env, values);
+}
+
+/// Cover manually entered Ultrafeeder rows and legacy station keys below
+/// the normal length threshold for embedded secret matching.
+pub(super) fn connector_keys(env: &Map<String, Value>, values: &mut Vec<String>) {
     if let Some(config) = env.get(CONFIG).and_then(Value::as_str) {
         for record in connectors(config) {
             for option in record.split(',').skip(3) {
                 if let Some((name, key)) = option.split_once('=') {
-                    if matches!(name.trim(), "uuid" | "name") && !key.trim().is_empty() {
+                    if matches!(name.trim(), "uuid" | "name") && valid_feeder_id(key.trim()) {
                         values.push(key.trim().to_string());
                     }
                 }
@@ -62,94 +62,109 @@ pub(super) fn log_keys(env: &Map<String, Value>, values: &mut Vec<String>) {
     }
 }
 
-/// Called before combining a settings edit with the saved app. A masked
-/// credential can only be used on the port assigned to that same station.
+/// Resolve a masked registration only against the same app's saved key.
+/// A changed key must carry its own port in the same request.
 pub(crate) fn restore(app: &str, edit: &mut Env, saved: &Env) -> Result<(), AppError> {
-    if app == RELAY_APP && edit.get(CONFIG).is_some_and(|v| v == REDACTED) {
-        // A relay's connectors are derived from the newly selected networks.
-        // They may be absent in the current app when the station is paused.
-        edit.remove(CONFIG);
-    } else if edit.get(CONFIG).is_some_and(|v| v == REDACTED) {
-        let cfg = saved
-            .get(CONFIG)
-            .filter(|v| connectors(v).next().is_some())
-            .ok_or_else(|| {
-                AppError::BadRequest("Re-enter the AussieADSB connector settings.".into())
-            })?;
-        edit.insert(CONFIG.into(), cfg.clone());
-    }
-    if app != RELAY_APP || !(edit.contains_key(IDS_KEY) || edit.contains_key(PORTS_KEY)) {
+    if app != RELAY_APP {
+        // A raw Ultrafeeder connector may also contain a registration key.
+        if let Some(config) = edit.get(CONFIG).filter(|v| v.contains(REDACTED)) {
+            let mut view = serde_json::to_value(saved)?;
+            super::redact_secrets(&mut view);
+            if view[CONFIG].as_str() != Some(config.as_str()) {
+                return Err(AppError::BadRequest(
+                    "Re-enter the modified Ultrafeeder connector settings.".into(),
+                ));
+            }
+            edit.insert(CONFIG.into(), saved[CONFIG].clone());
+        }
         return Ok(());
     }
-    let pairs = |env: &Env, key: &str| env.get(key).map(|s| feeder_ids(s)).unwrap_or_default();
-    let mut ids = pairs(edit, IDS_KEY);
-    let mut ports = pairs(edit, PORTS_KEY);
-    let old_id = pairs(saved, IDS_KEY).remove(NETWORK);
-    let missing = || AppError::BadRequest("Look up the AussieADSB station key again.".into());
-    if let Some(key) = ids.get(NETWORK).filter(|v| *v != REDACTED) {
-        // Replacing a registration needs its new port in the same edit.
-        if old_id.as_ref() != Some(key) {
-            if !valid_feeder_id(key)
-                || !ports
-                    .get(NETWORK)
-                    .is_some_and(|v| v.parse::<u16>().is_ok_and(|p| p > 0))
-            {
-                return Err(missing());
-            }
-            return Ok(());
+    if let Some(raw) = edit.get(IDS_KEY) {
+        let mut ids = feeder_ids(raw);
+        if let Some(key) = ids.remove(NETWORK) {
+            edit.entry(SECRET.into()).or_insert(key);
+            edit.insert(IDS_KEY.into(), format_ids(&ids));
         }
     }
-    let Some(key) = old_id.filter(|k| valid_feeder_id(k)) else {
-        if ids.contains_key(NETWORK) {
+    let prior = crate::adsb_networks::relay_plan(saved);
+    let old_key = prior.ids.get(NETWORK).filter(|v| valid_feeder_id(v));
+    let missing = || AppError::BadRequest("Look up the AussieADSB station key again.".into());
+    let key = match edit.get(SECRET).map(|s| s.trim()) {
+        Some(REDACTED) => old_key.ok_or_else(missing)?.clone(),
+        None => match old_key {
+            Some(k) => k.clone(),
+            None => return Ok(()),
+        },
+        Some(k) => k.to_owned(),
+    };
+    let mut ports = edit
+        .get(PORTS_KEY)
+        .map(|s| feeder_ids(s))
+        .unwrap_or_default();
+    let requested = ports
+        .get(NETWORK)
+        .map(|v| v.parse::<u16>())
+        .transpose()
+        .map_err(|_| missing())?;
+    let port = if key.is_empty() {
+        // Clearing a key must remove the old port too. An enabled network
+        // without credentials will also be refused by prepare_relay.
+        if requested.is_some()
+            || crate::adsb_networks::relay_plan(edit)
+                .networks
+                .iter()
+                .any(|id| id == NETWORK)
+        {
             return Err(missing());
         }
-        return Ok(());
+        None
+    } else if old_key == Some(&key)
+        && (requested.is_none() || edit.get(SECRET).is_none_or(|v| v == REDACTED))
+    {
+        // A fresh lookup may repair a lost or reassigned port, but only
+        // when the caller supplies the real credential again.
+        let saved_port = *prior.ports.get(NETWORK).ok_or_else(missing)?;
+        if requested.is_some_and(|p| p != saved_port) {
+            return Err(missing());
+        }
+        Some(saved_port)
+    } else {
+        if !valid_feeder_id(&key) {
+            return Err(missing());
+        }
+        Some(requested.filter(|p| *p > 0).ok_or_else(missing)?)
     };
-    let old_port = pairs(saved, PORTS_KEY)
-        .remove(NETWORK)
-        .ok_or_else(missing)?;
-    if ports.get(NETWORK).is_some_and(|v| v != &old_port) {
-        return Err(missing());
+    if let Some(port) = port {
+        ports.insert(NETWORK.into(), port.to_string());
     }
-    // Older settings dialogs may omit an off network. Keep the pair until
-    // the owner replaces it. The selection alone controls where data goes.
-    if edit.contains_key(IDS_KEY) {
-        ids.insert(NETWORK.into(), key);
-        edit.insert(IDS_KEY.into(), format_ids(&ids));
-    }
-    ports.insert(NETWORK.into(), old_port);
+    edit.insert(SECRET.into(), key);
     edit.insert(PORTS_KEY.into(), format_ids(&ports));
+    // The relay builds these from the selected networks. Never copy a
+    // stale or edited connector containing a placeholder into the app.
+    edit.remove(CONFIG);
     Ok(())
 }
 
-/// Full config and backup round trips resolve against the same app ID,
-/// never a neighbor in the array or another device.
+/// Full config and backup round trips resolve against the same app ID.
 pub(super) fn restore_apps(apps: &mut Value, current: &Value) -> Result<(), AppError> {
     for app in apps.as_array_mut().into_iter().flatten() {
-        let Some(id) = app.get("id").and_then(Value::as_str).map(str::to_owned) else {
+        if app["id"] != RELAY_APP {
             continue;
-        };
+        }
         let Some(env) = app.get_mut("env").filter(|e| e.is_object()) else {
             continue;
         };
-        if id != RELAY_APP && env[CONFIG] != REDACTED {
-            continue;
-        }
         let prior = current
             .as_array()
-            .and_then(|rows| rows.iter().find(|row| row["id"] == id))
+            .and_then(|rows| rows.iter().find(|row| row["id"] == RELAY_APP))
             .and_then(|row| row.get("env"))
             .and_then(|e| serde_json::from_value(e.clone()).ok())
             .unwrap_or_default();
         let mut edit = serde_json::from_value(env.clone())?;
-        restore(&id, &mut edit, &prior)?;
-        if id == RELAY_APP {
-            // A restored selection may differ from today's. Derive the
-            // connectors again rather than resurrecting a disabled feed.
+        restore(RELAY_APP, &mut edit, &prior)?;
+        if edit.contains_key(SECRET) {
             let plan = crate::adsb_networks::relay_plan(&edit);
-            if plan.ids.contains_key(NETWORK) {
-                edit.insert(CONFIG.into(), crate::adsb_networks::relay_config(&plan));
-            }
+            edit.insert(CONFIG.into(), crate::adsb_networks::relay_config(&plan));
         }
         *env = serde_json::to_value(edit)?;
     }
@@ -168,10 +183,8 @@ mod tests {
 
     fn settings() -> Env {
         let mut env = Env::from([
-            (
-                IDS_KEY.into(),
-                format!("adsb-fi=public-id;aussieadsb={KEY}"),
-            ),
+            (IDS_KEY.into(), "adsb-fi=public-id".into()),
+            (SECRET.into(), KEY.into()),
             (PORTS_KEY.into(), "aussieadsb=41234".into()),
             (NETWORKS_KEY.into(), "adsb-fi,aussieadsb".into()),
             (MLAT_KEY.into(), "aussieadsb".into()),
@@ -190,14 +203,71 @@ mod tests {
         redact_secrets(&mut view);
         assert!(!view.to_string().contains(KEY));
         let env = &view["apps"][0]["env"];
-        assert_eq!(env[IDS_KEY], "adsb-fi=public-id;aussieadsb=__REDACTED__");
-        assert_eq!(env[CONFIG], REDACTED);
+        assert_eq!(env[IDS_KEY], "adsb-fi=public-id");
+        assert_eq!(env[SECRET], REDACTED);
+        assert!(env[CONFIG].as_str().unwrap().contains("uuid=__REDACTED__"));
         assert_eq!(env[PORTS_KEY], "aussieadsb=41234");
         view["apps"].as_array_mut().unwrap().reverse();
-        restore_redacted(&mut view, &saved);
         restore_apps(&mut view["apps"], &saved["apps"]).unwrap();
+        restore_redacted(&mut view, &saved);
         assert_eq!(view["apps"][1], saved["apps"][0]);
         assert_eq!(view["apps"][0], saved["apps"][1]);
+    }
+
+    #[test]
+    fn older_packed_ids_migrate_to_a_private_setting_even_for_short_tokens() {
+        let mut legacy = settings();
+        legacy.remove(SECRET);
+        legacy.insert(
+            IDS_KEY.into(),
+            "adsb-fi=public-id;aussieadsb=oldkey99".into(),
+        );
+        legacy.insert(CONFIG.into(), relay_config(&relay_plan(&legacy)));
+        let stored = json!([{"id":RELAY_APP, "env":legacy}]);
+        let mut view = stored.clone();
+        redact_secrets(&mut view);
+        assert!(!view.to_string().contains("oldkey99"));
+        assert_eq!(view[0]["env"][SECRET], REDACTED);
+        assert_eq!(view[0]["env"][IDS_KEY], "adsb-fi=public-id");
+        restore_apps(&mut view, &stored).unwrap();
+        restore_redacted(&mut view, &stored);
+        assert_eq!(view[0]["env"][SECRET], "oldkey99");
+        assert_eq!(view[0]["env"][IDS_KEY], "adsb-fi=public-id");
+        assert_eq!(view[0]["env"][CONFIG], stored[0]["env"][CONFIG]);
+    }
+
+    #[test]
+    fn repairing_the_assigned_port_needs_the_original_key() {
+        let mut saved = settings();
+        saved.remove(PORTS_KEY);
+        let mut edit = Env::from([
+            (SECRET.into(), REDACTED.into()),
+            (PORTS_KEY.into(), "aussieadsb=34567".into()),
+        ]);
+        assert!(restore(RELAY_APP, &mut edit, &saved).is_err());
+        edit.insert(SECRET.into(), KEY.into());
+        restore(RELAY_APP, &mut edit, &saved).unwrap();
+        assert_eq!(edit[PORTS_KEY], "aussieadsb=34567");
+    }
+
+    #[test]
+    fn clearing_a_disabled_key_never_revives_a_legacy_id() {
+        let mut saved = settings();
+        saved.insert(IDS_KEY.into(), format!("aussieadsb={KEY}"));
+        let mut edit = Env::from([
+            (SECRET.into(), String::new()),
+            (NETWORKS_KEY.into(), "adsb-fi".into()),
+        ]);
+        restore(RELAY_APP, &mut edit, &saved).unwrap();
+        saved.extend(edit);
+        let mut app = crate::domain::CatalogApp {
+            id: RELAY_APP.into(),
+            env: saved,
+            ..Default::default()
+        };
+        crate::adsb_networks::prepare(&mut app).unwrap();
+        assert!(!app.env.values().any(|v| v.contains(KEY)));
+        assert!(!relay_plan(&app.env).ports.contains_key(NETWORK));
     }
 
     #[test]
@@ -221,10 +291,8 @@ mod tests {
         let saved = settings();
         let mut edit = Env::from([
             (NETWORKS_KEY.into(), "adsb-fi".into()),
-            (
-                IDS_KEY.into(),
-                "adsb-fi=new-public-id;aussieadsb=__REDACTED__".into(),
-            ),
+            (IDS_KEY.into(), "adsb-fi=new-public-id".into()),
+            (SECRET.into(), REDACTED.into()),
             (PORTS_KEY.into(), "aussieadsb=41234".into()),
         ]);
         restore(RELAY_APP, &mut edit, &saved).unwrap();
@@ -252,17 +320,17 @@ mod tests {
     #[test]
     fn missing_or_mismatched_credentials_cannot_retarget_a_station() {
         let mut edit = Env::from([
-            (IDS_KEY.into(), "aussieadsb=__REDACTED__".into()),
+            (SECRET.into(), REDACTED.into()),
             (PORTS_KEY.into(), "aussieadsb=12345".into()),
         ]);
         assert!(restore(RELAY_APP, &mut edit, &Env::new()).is_err());
         assert!(restore(RELAY_APP, &mut edit, &settings()).is_err());
-        edit.insert(IDS_KEY.into(), "aussieadsb=replacement-id".into());
+        edit.insert(SECRET.into(), "replacement-id".into());
         edit.remove(PORTS_KEY);
         assert!(restore(RELAY_APP, &mut edit, &settings()).is_err());
         edit.insert(PORTS_KEY.into(), "aussieadsb=12234".into());
         restore(RELAY_APP, &mut edit, &settings()).unwrap();
-        assert_eq!(edit[IDS_KEY], "aussieadsb=replacement-id");
+        assert_eq!(edit[SECRET], "replacement-id");
         assert!(!edit.values().any(|v| v.contains(KEY)));
     }
 
@@ -302,7 +370,7 @@ mod tests {
         log_keys(env.as_object().unwrap(), &mut values);
         assert!(values.iter().any(|v| v == KEY));
         redact_secrets(&mut env);
-        assert_eq!(env[CONFIG], REDACTED);
+        assert!(env[CONFIG].as_str().unwrap().contains("name=__REDACTED__"));
         let mut plain = json!({CONFIG:"adsb,feed.adsb.fi,30004,beast_reduce_plus_out"});
         let before = plain.clone();
         redact_secrets(&mut plain);

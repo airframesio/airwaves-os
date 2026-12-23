@@ -910,9 +910,9 @@ fn station_problem(n: &Network, plan: &adsb_networks::RelayPlan) -> Option<&'sta
 }
 
 /// Report the time of the actual check, including when it's cached.
-fn aussieadsb_check(answer: crate::aussieadsb::StatusAnswer, port: u16) -> NetworkCheck {
+fn aussieadsb_check(answer: crate::aussieadsb::Answer, port: u16) -> NetworkCheck {
     let mut check = NetworkCheck {
-        checked_at: answer.checked_at,
+        checked_at: answer.checked_at.to_rfc3339(),
         ..Default::default()
     };
     match answer.result {
@@ -1239,12 +1239,12 @@ mod tests {
 
     #[test]
     fn aussieadsb_checks_preserve_the_actual_timestamp_and_require_matching_port() {
-        let mut answer = crate::aussieadsb::StatusAnswer::new(Ok(crate::aussieadsb::Station {
+        let mut answer = crate::aussieadsb::Answer::now(Ok(crate::aussieadsb::Station {
             key: "example-key".into(), port: 41234, name: "Mock".into(), connected: Some(true),
         }));
-        answer.checked_at = "2026-12-01T01:02:03Z".into();
+        answer.checked_at = "2026-12-01T01:02:03Z".parse().unwrap();
         let check = aussieadsb_check(answer.clone(), 41234);
-        assert_eq!(check.checked_at, answer.checked_at);
+        assert_eq!(check.checked_at, answer.checked_at.to_rfc3339());
         assert_eq!(check.feed, Some(true));
         let mismatched = aussieadsb_check(answer, 39000);
         assert_eq!(mismatched.feed, Some(false));

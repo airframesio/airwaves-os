@@ -76,7 +76,7 @@ ADS-B Networks Feeder (catalog id `adsb-networks`, Ultrafeeder with no radio):
 become `ULTRAFEEDER_CONFIG` on every install and re-apply (`prepare`), with a
 feeder UUID per network kept while it is off. AussieADSB assigns each station
 a key and a Beast port when it registers (`src/aussieadsb.rs`, from the setup
-dialog; port in `AIRWAVES_FEED_PORTS`). Networks with their own client
+dialog; key in the secret `AUSSIEADSB_KEY`, port in `AIRWAVES_FEED_PORTS`). Networks with their own client
 (Flightradar24, FlightAware, Plane Finder, AirNav Radar, OpenSky, ADSBHub,
 RadarVirtuel, 1090MHz UK, sdrmap, Plane.Watch, Airplanes.live) have catalog
 apps whose keys `prepare` checks. ADSBHub reads SBS (`requires` kind `sbs`;

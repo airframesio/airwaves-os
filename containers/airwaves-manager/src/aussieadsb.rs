@@ -13,8 +13,8 @@
 //!   `Port` and `Connected`.
 //!
 //! The person's name, email and suburb go to AussieADSB only. The relay
-//! keeps the key (as the network's feeder ID, also its MLAT name) and the
-//! port (`AIRWAVES_FEED_PORTS`).
+//! keeps the key (the network's feeder ID, also its MLAT name) in the secret
+//! setting `AUSSIEADSB_KEY` and the port in `AIRWAVES_FEED_PORTS`.
 
 use std::collections::HashMap;
 use std::sync::LazyLock;
@@ -208,22 +208,22 @@ async fn exchange(msg: &Value) -> Result<Value, String> {
 /// TTLs use the monotonic clock. The public timestamp is when the answer
 /// arrived, never the time an overview happened to read it.
 #[derive(Clone)]
-pub struct StatusAnswer {
+pub struct Answer {
     at: Instant,
-    pub checked_at: String,
+    pub checked_at: chrono::DateTime<chrono::Utc>,
     pub result: Result<Station, String>,
 }
 
-impl StatusAnswer {
-    pub(crate) fn new(result: Result<Station, String>) -> Self {
-        Self { at: Instant::now(), checked_at: chrono::Utc::now().to_rfc3339(), result }
+impl Answer {
+    pub(crate) fn now(result: Result<Station, String>) -> Self {
+        Self { at: Instant::now(), checked_at: chrono::Utc::now(), result }
     }
 }
 
 #[derive(Default)]
 struct CacheEntry {
-    answer: Option<StatusAnswer>,
-    pending: Option<watch::Receiver<Option<StatusAnswer>>>,
+    answer: Option<Answer>,
+    pending: Option<watch::Receiver<Option<Answer>>>,
 }
 
 static STATUS: LazyLock<Mutex<HashMap<String, CacheEntry>>> = LazyLock::new(Mutex::default);
@@ -239,7 +239,7 @@ async fn fetch_status(key: String) -> Result<Station, String> {
 
 /// The overview never waits on an external request. An explicit lookup
 /// skips the previous answer but can join an already running refresh.
-pub async fn status(key: &str) -> Option<StatusAnswer> {
+pub async fn status(key: &str) -> Option<Answer> {
     ask_status(key, false, fetch_status).await
 }
 
@@ -247,13 +247,13 @@ async fn ask_status<F>(
     key: &str,
     fresh: bool,
     fetch: impl FnOnce(String) -> F + Send + 'static,
-) -> Option<StatusAnswer>
+) -> Option<Answer>
 where
     F: std::future::Future<Output = Result<Station, String>> + Send + 'static,
 {
     let key = key.trim();
     if !crate::adsb_networks::valid_feeder_id(key) {
-        return Some(StatusAnswer::new(Err("That isn't an AussieADSB key: it has 8 to 64 letters, digits and dashes.".into())));
+        return Some(Answer::now(Err("That isn't an AussieADSB key: it has 8 to 64 letters, digits and dashes.".into())));
     }
     let mut cache = STATUS.lock().await;
     cache.retain(|_, entry| {
@@ -269,7 +269,7 @@ where
             .min_by_key(|(_, e)| e.answer.as_ref().map(|a| a.at))
             .map(|(k, _)| k.clone());
         let Some(oldest) = oldest else {
-            return Some(StatusAnswer::new(Err("AussieADSB lookups are busy. Try again later.".into())));
+            return Some(Answer::now(Err("AussieADSB lookups are busy. Try again later.".into())));
         };
         cache.remove(&oldest);
     }
@@ -282,7 +282,7 @@ where
         let (tx, rx) = watch::channel(None);
         // The task owns the request even if the originating page closes.
         tokio::spawn(async move {
-            let answer = StatusAnswer::new(fetch(key.clone()).await);
+            let answer = Answer::now(fetch(key.clone()).await);
             let mut cache = STATUS.lock().await;
             if let Some(entry) = cache.get_mut(&key) {
                 let kept = entry.answer.as_ref().map(|a| (a.at.elapsed(), &a.result));
