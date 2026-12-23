@@ -8,6 +8,10 @@ use crate::{AppError, AppState};
 
 #[derive(Debug, Serialize, Deserialize, Clone)]
 pub struct FleetNode {
+    #[serde(skip_deserializing, skip_serializing_if = "Option::is_none")]
+    pub link: Option<fleet_vpn::Link>,
+    #[serde(skip_deserializing, skip_serializing_if = "Option::is_none")]
+    pub poll_ms: Option<u64>,
     pub id: String,
     pub name: String,
     pub hostname: String,
@@ -59,6 +63,8 @@ pub async fn get_fleet(State(state): State<AppState>) -> Result<Json<FleetStatus
     );
     let vpn = fleet_vpn::network().await;
     let local_node = FleetNode {
+        link: None,
+        poll_ms: None,
         id: config.device.id.clone(),
         name: config.device.name.clone(),
         hostname: sys_info.hostname.clone(),
@@ -137,6 +143,8 @@ pub async fn pair_node(
     }
 
     let new_peer = FleetNode {
+        link: None,
+        poll_ms: None,
         id: remote_info.device_id,
         name: req
             .name
@@ -600,6 +608,7 @@ async fn refresh_peer(mut peer: FleetNode, vpn: Option<&fleet_vpn::Network>) -> 
             let Some(target) = n.target(id) else {
                 return peer;
             };
+            peer.link = Some(target.link.clone());
             peer.ip = format!("{}:9443", target.ip);
             let Ok(client) = fleet_vpn::client() else {
                 return peer;
@@ -627,6 +636,7 @@ async fn refresh_peer(mut peer: FleetNode, vpn: Option<&fleet_vpn::Network>) -> 
             resp.json::<serde_json::Value>().await.ok()
         }
     };
+    let started = std::time::Instant::now();
     let (overview, stats) = futures::join!(
         get_json("/system/overview"),
         get_json("/messages/stats?minutes=60&bucket=5"),
@@ -636,6 +646,7 @@ async fn refresh_peer(mut peer: FleetNode, vpn: Option<&fleet_vpn::Network>) -> 
         overview.is_some() || stats.is_some() || (vpn.is_none() && probe_peer(&peer.ip).await);
     peer.status = if reachable { "online" } else { "offline" }.to_string();
     if reachable {
+        peer.poll_ms = Some(started.elapsed().as_millis() as u64);
         peer.last_seen = chrono::Utc::now()
             .format("%Y-%m-%d %H:%M:%S UTC")
             .to_string();

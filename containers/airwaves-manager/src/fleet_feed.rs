@@ -27,6 +27,10 @@ struct Outbox {
     dropped: u64,
 }
 static OUTBOX: LazyLock<Mutex<Outbox>> = LazyLock::new(Default::default);
+pub fn backlog() -> (usize, u64) {
+    let q = OUTBOX.lock().unwrap_or_else(|e| e.into_inner());
+    (q.queue.len(), q.dropped)
+}
 pub fn local(msg: &DecodedMessage) {
     let mut q = OUTBOX.lock().unwrap_or_else(|e| e.into_inner());
     if q.enabled {
