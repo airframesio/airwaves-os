@@ -503,6 +503,29 @@ pub fn image_applies_offset(image: &str, device_type: &SdrType) -> bool {
     }
 }
 
+/// First xng whose native HackRF backend applies `ppm=`.
+pub const PPM_HACKRF_XNG: (u32, u32, u32) = (0, 43, 0);
+/// First xng whose native Airspy R2 / Mini backend applies `ppm=` (xng #465).
+pub const PPM_AIRSPY_XNG: (u32, u32, u32) = (0, 44, 0);
+
+/// The first xng that applies a frequency correction on this kind of radio:
+/// `None` for a radio that has none (the Airspy HF+), 0.0.0 where SoapySDR
+/// has always taken it.
+pub fn ppm_min_xng(device_type: &SdrType) -> Option<(u32, u32, u32)> {
+    match device_type {
+        SdrType::AirspyHf => None,
+        SdrType::Airspy => Some(PPM_AIRSPY_XNG),
+        SdrType::HackRf => Some(PPM_HACKRF_XNG),
+        _ => Some((0, 0, 0)),
+    }
+}
+
+/// True when the xng image applies `ppm=` on this kind of radio. An image
+/// that would not is given no `ppm=` key: the radio still runs, uncorrected.
+pub fn image_applies_ppm(image: &str, device_type: &SdrType) -> bool {
+    ppm_min_xng(device_type).is_some_and(|min| image_at_least(image, min))
+}
+
 /// Container env that lets xng download SDRplay's API (the user accepted
 /// SDRplay's license on the Radios page).
 pub const SDRPLAY_LICENSE_ENV: &str = "XNG_SDRPLAY_LICENSE";
@@ -1780,6 +1803,14 @@ pub async fn prepare(
             }
             s.sdr.push_str(&rs.sdr_args(sdrplay_image));
             s.sdr.push_str(&rs.offset_arg());
+            if image_applies_ppm(&app.image, &d.device_type) {
+                s.sdr.push_str(&rs.ppm_arg());
+            } else if rs.ppm.is_some() {
+                tracing::warn!(
+                    "xng: {} runs without its frequency correction, which {} does not apply to this radio",
+                    s.device_id, app.image
+                );
+            }
         }
     }
     let mut radios_seen = std::collections::HashSet::new();
@@ -1986,6 +2017,12 @@ mod tests {
         assert!(image_applies_offset("ghcr.io/airframesio/xng:0.40.0", &SdrType::RtlSdr));
         assert!(!image_applies_offset("ghcr.io/airframesio/xng:0.40.0", &SdrType::Airspy));
         assert!(image_applies_offset("ghcr.io/airframesio/xng:0.41.0", &SdrType::Airspy));
+        assert!(image_applies_ppm("ghcr.io/airframesio/xng:0.36.0", &SdrType::RtlSdr));
+        assert!(!image_applies_ppm("ghcr.io/airframesio/xng:0.42.3", &SdrType::HackRf));
+        assert!(image_applies_ppm("ghcr.io/airframesio/xng:0.43.0", &SdrType::HackRf));
+        assert!(!image_applies_ppm("ghcr.io/airframesio/xng:0.43.2", &SdrType::Airspy));
+        assert!(image_applies_ppm("ghcr.io/airframesio/xng:0.44.0", &SdrType::Airspy));
+        assert!(!image_applies_ppm("ghcr.io/airframesio/xng:0.44.0", &SdrType::AirspyHf));
     }
 
     #[test]

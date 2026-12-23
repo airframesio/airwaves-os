@@ -3,6 +3,26 @@
   "_comment": "Plain-language notes for each Airwaves OS release, shown on the control panel's Updates page. Add an entry before pinning a release (scripts/pin-manifest.py checks). Areas: manager (System manager), control (Control panel), catalog (App catalog: app versions), system (host OS files and scripts).",
   "releases": [
     {
+      "version": "1.0.81",
+      "released": "2026-12-23",
+      "title": "XNG 0.44.0 and per-radio frequency correction",
+      "summary": "XNG 0.44.0 brings back Airspy HF+ receivers and lowers CPU use for airband on shared radios. Radios with a clock that runs off can now be corrected.",
+      "changes": [
+        {
+          "area": "catalog",
+          "text": "XNG 0.44.0 includes the Airspy HF+ driver, so HF+ and HF+ Discovery receivers can be used with XNG again. Airband on a radio shared with ACARS or VDL2 uses less CPU."
+        },
+        {
+          "area": "control",
+          "text": "Radios has a Frequency correction setting (ppm) for receivers that tune slightly off frequency. It works on RTL-SDR, SDRplay, HackRF and Airspy R2 and Mini. Airspy needs XNG 0.44.0."
+        },
+        {
+          "area": "manager",
+          "text": "The correction is saved with each radio's other settings and applied when XNG starts. An older XNG that cannot apply it runs the radio without it."
+        }
+      ]
+    },
+    {
       "version": "1.0.80",
       "released": "2026-12-21",
       "title": "Pair remote stations securely and preview app updates",
