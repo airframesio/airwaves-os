@@ -612,7 +612,9 @@ pub async fn get_overview(State(state): State<AppState>) -> Result<Json<Overview
     };
     if !installed {
         // Nothing from a removed feeder stays on show (or comes back if it
-        // is installed again later).
+        // is installed again later). Wait for a sample in flight, which
+        // would otherwise write its older snapshot back after the clear.
+        let _one = SAMPLING.lock().await;
         let mut store = STORE.lock().await;
         if store.snapshot.taken.is_some() {
             *store = Store::default();
