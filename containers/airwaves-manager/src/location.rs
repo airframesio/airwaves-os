@@ -46,8 +46,9 @@ use crate::AppState;
 pub const LAT_KEYS: &[&str] = &["READSB_LAT", "LAT", "ADSB_LAT", "LATITUDE"];
 pub const LON_KEYS: &[&str] = &["READSB_LON", "LONG", "LON", "ADSB_LON", "LONGITUDE"];
 /// Altitudes are written with a unit (`36m`), which readsb, ultrafeeder
-/// and the sdr-enthusiasts feeders all accept.
-pub const ALT_KEYS: &[&str] = &["READSB_ALT", "ALT"];
+/// and most sdr-enthusiasts feeders accept; the clients in
+/// [`crate::adsb_networks::plain_altitude`] get plain meters.
+pub const ALT_KEYS: &[&str] = &["READSB_ALT", "ALT", "ALT_M"];
 
 /// Positions worse than this (metres) are not precise enough for MLAT.
 pub const MLAT_MAX_ACCURACY_M: f64 = 100.0;
@@ -122,7 +123,8 @@ pub fn mlat_enabled(env: &HashMap<String, String>) -> bool {
     env.iter().any(|(k, v)| {
         let k = k.to_ascii_uppercase();
         match k.as_str() {
-            "ENABLE_MLAT" | "MLAT" | "MLAT_ENABLED" | "MLAT_ENABLE" => truthy(v),
+            // ALLOW_MLAT: PiAware.
+            "ENABLE_MLAT" | "MLAT" | "MLAT_ENABLED" | "MLAT_ENABLE" | "ALLOW_MLAT" => truthy(v),
             // ultrafeeder: `adsb,host,port,beast_reduce_plus_out;mlat,host,port,...`
             "ULTRAFEEDER_CONFIG" => v
                 .to_ascii_lowercase()
@@ -164,13 +166,24 @@ pub fn fill_position(app: &mut CatalogApp, config: &AirwavesConfig) {
     let digits = if level == ShareLevel::Precise { 6 } else { 4 };
     let lat_key = blank_key(&app.env, LAT_KEYS);
     let lon_key = blank_key(&app.env, LON_KEYS);
-    if let (Some(lk), Some(ok)) = (lat_key, lon_key) {
+    let filled = if let (Some(lk), Some(ok)) = (lat_key, lon_key) {
         app.env.insert(lk.to_string(), format!("{lat:.digits$}"));
         app.env.insert(ok.to_string(), format!("{lon:.digits$}"));
-        if level == ShareLevel::Precise && s.altitude_m != 0 {
-            if let Some(ak) = blank_key(&app.env, ALT_KEYS) {
-                app.env.insert(ak.to_string(), format!("{}m", s.altitude_m));
-            }
+        true
+    } else {
+        false
+    };
+    // Clients that won't start without an altitude get it even when the
+    // owner typed the coordinates; others only with precise coordinates.
+    let needed = crate::adsb_networks::needs_altitude(&app.id);
+    if (needed || (filled && level == ShareLevel::Precise)) && s.altitude_m != 0 {
+        if let Some(ak) = blank_key(&app.env, ALT_KEYS) {
+            let alt = if crate::adsb_networks::plain_altitude(&app.id) {
+                s.altitude_m.to_string()
+            } else {
+                format!("{}m", s.altitude_m)
+            };
+            app.env.insert(ak.to_string(), alt);
         }
     }
 }
@@ -236,10 +249,8 @@ fn uses_xng(app: &CatalogApp) -> bool {
 }
 
 pub fn migrate_xng_mlat(app: &mut CatalogApp) {
-    if matches!(app.id.as_str(), crate::planewatch::APP_ID | crate::airplaneslive::APP_ID)
-        && uses_xng(app)
-    {
-        app.env.insert("ENABLE_MLAT".into(), "false".into());
+    if crate::adsb_networks::is_feeder_app(&app.id) && uses_xng(app) {
+        crate::adsb_networks::mlat_off(app);
     }
 }
 
@@ -786,6 +797,15 @@ mod tests {
         );
         fill_position(&mut app, &c);
         assert_eq!(app.env["LAT"], "1.5");
+        // A client that needs an altitude gets it with typed coordinates too.
+        let mut app = test_app(
+            "opensky-network",
+            "feeder",
+            &[("LAT", "47.45"), ("LONG", "-122.3"), ("ALT", "")],
+        );
+        fill_position(&mut app, &c);
+        assert_eq!(app.env["LAT"], "47.45");
+        assert_ne!(app.env["ALT"], "");
     }
 
     #[test]

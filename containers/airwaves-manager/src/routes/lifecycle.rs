@@ -40,6 +40,7 @@ pub struct Detail {
 fn owner(row: &Route) -> Option<&str> {
     match row.adapter {
         "dedicated" => Some(&row.destination),
+        "relay" => Some(crate::adsb_networks::RELAY_APP),
         "native" if row.destination == "ultrafeeder" => Some("ultrafeeder"),
         "native" => row.source_app.as_deref(),
         _ => None,

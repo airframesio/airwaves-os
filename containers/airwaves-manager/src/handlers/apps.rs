@@ -304,9 +304,8 @@ async fn install(state: AppState, req: InstallRequest) -> Result<Json<ContainerI
     .await?;
 
     // Before the MLAT check: it settles whether this feeder sends MLAT.
-    if app.id == crate::airplaneslive::APP_ID {
-        crate::airplaneslive::prepare(&mut app);
-    }
+    crate::adsb_networks::prepare(&mut app)?;
+    crate::ais_networks::prepare(&mut app)?;
     crate::location::check_mlat_install(&app, &config)?;
     check_field_formats(&app)?;
     let source_facts = crate::app_sources::facts(&state, &config).await;
@@ -324,6 +323,8 @@ async fn install(state: AppState, req: InstallRequest) -> Result<Json<ContainerI
     } else {
         None
     };
+    // The AIS relay reads its networks and keys from a file of its own.
+    let relay_cfg = crate::ais_networks::write_config_for(&app).await?;
 
     if req.receiver_revision.is_some() {
         let container = install_receiver(&state, &config, &app, pinned, None).await?;
@@ -338,6 +339,9 @@ async fn install(state: AppState, req: InstallRequest) -> Result<Json<ContainerI
     // On an error the dropped station.cfg puts the previous one back.
     let container = installed?;
     if let Some(cfg) = station_cfg {
+        cfg.commit();
+    }
+    if let Some(cfg) = relay_cfg {
         cfg.commit();
     }
     // Record the install in config.json so the app set survives reboots and the
@@ -422,7 +426,7 @@ async fn reapply_with_reclaim(
 
     let mut config = state.config.read_config().await?;
     // Preserve a dedicated client's pause across location and image updates.
-    let client = if matches!(requested_id, "plane-watch" | "airplanes-live") {
+    let client = if crate::adsb_networks::is_feeder_app(requested_id) {
         crate::routes::receiver::find(state, requested_id).await?
     } else {
         None
@@ -492,9 +496,8 @@ async fn reapply_with_reclaim(
         crate::location::migrate_xng_mlat(&mut app);
     }
     // Before the MLAT check: it settles whether this feeder sends MLAT.
-    if app.id == crate::airplaneslive::APP_ID {
-        crate::airplaneslive::prepare(&mut app);
-    }
+    crate::adsb_networks::prepare(&mut app)?;
+    crate::ais_networks::prepare(&mut app)?;
     crate::location::check_mlat_install(&app, &config)?;
     check_field_formats(&app)?;
     let source_facts = crate::app_sources::facts(state, &config).await;
@@ -512,7 +515,10 @@ async fn reapply_with_reclaim(
     if !released.is_empty() {
         crate::routes::validate(Some(&before), &config)?;
     }
-    if changed || !released.is_empty() {
+    // A new image can add routes too (xng 0.37 starts sending to the
+    // datalink networks), so an image change is checked like a new setting.
+    let image_changed = recorded_app_image(&config, &app.id).is_some_and(|(image, _)| image != app.image);
+    if changed || image_changed || !released.is_empty() {
         crate::routes::check_apps(&config, &app, &bundled_apps)?;
     }
     crate::xng_radios::commit_reclaim(state, &before, &config, &released).await?;
@@ -524,6 +530,8 @@ async fn reapply_with_reclaim(
     } else {
         None
     };
+    // The AIS relay reads its networks and keys from a file of its own.
+    let relay_cfg = crate::ais_networks::write_config_for(&app).await?;
 
     if receiver_revision.is_some() {
         let container = install_receiver(state, &config, &app, pinned, client.as_ref()).await?;
@@ -538,6 +546,9 @@ async fn reapply_with_reclaim(
     // On an error the dropped station.cfg puts the previous one back.
     let container = installed?;
     if let Some(cfg) = station_cfg {
+        cfg.commit();
+    }
+    if let Some(cfg) = relay_cfg {
         cfg.commit();
     }
     if let Err(e) = record_installed_app(state, &app, pinned).await {

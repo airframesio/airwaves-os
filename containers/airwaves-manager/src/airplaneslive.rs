@@ -144,7 +144,7 @@ struct Cached {
 
 static CACHE: Mutex<Option<Cached>> = Mutex::const_new(None);
 
-async fn ask_airplanes_live() -> (Result<NetworkStatus, String>, String) {
+pub(crate) async fn ask_airplanes_live() -> (Result<NetworkStatus, String>, String) {
     let mut cache = CACHE.lock().await;
     if let Some(c) = cache.as_ref() {
         if c.at.elapsed() < CACHE_FOR {

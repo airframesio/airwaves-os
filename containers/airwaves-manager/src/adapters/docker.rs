@@ -1,4 +1,5 @@
 mod output;
+mod exec;
 mod receiver;
 use bollard::container::LogOutput;
 use bollard::models::{ContainerCreateBody, NetworkConnectRequest, NetworkCreateRequest};
@@ -60,6 +61,10 @@ fn runtime_env_for_app(app: &CatalogApp) -> HashMap<String, String> {
     // auto_rx reads its settings from station.cfg; its passwords stay there.
     if app.id == crate::autorx::APP_ID {
         crate::autorx::strip_secrets(&mut env);
+    }
+    // The AIS relay reads its file; its networks and keys stay out of the container.
+    if app.id == crate::ais_networks::RELAY_APP {
+        crate::ais_networks::runtime_env(&mut env);
     }
 
     env

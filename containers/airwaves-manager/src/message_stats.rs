@@ -24,6 +24,9 @@ struct Bucket {
     total: u64,
     by_decoder: BTreeMap<String, u64>,
     by_type: BTreeMap<String, u64>,
+    /// By decoder and message type together, so one decoder's share of a
+    /// type can be told apart (xng's ACARS next to acarsdec's).
+    by_decoder_type: BTreeMap<(String, String), u64>,
     /// Signal level (dB) by decoder: (sum, count).
     signal: BTreeMap<String, (f64, u32)>,
 }
@@ -73,6 +76,21 @@ pub fn counts_between(from_minute: i64, to_minute: i64) -> (Counts, BTreeMap<Str
         .lock()
         .unwrap_or_else(|e| e.into_inner())
         .between(from_minute, to_minute)
+}
+
+/// Messages of `message_type` from `decoder` in the last `minutes` minutes
+/// (the current one included).
+pub fn decoder_type_count(decoder: &str, message_type: &str, minutes: i64) -> u64 {
+    let now = chrono::Utc::now().timestamp().div_euclid(60);
+    let key = (decoder.to_string(), message_type.to_string());
+    STATS
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .buckets
+        .iter()
+        .filter(|b| b.minute > now - minutes)
+        .filter_map(|b| b.by_decoder_type.get(&key))
+        .sum()
 }
 
 /// The stats as served by the API: `minutes` of history in `bucket_minutes`
@@ -141,6 +159,9 @@ impl MessageStats {
         b.total += count;
         *b.by_decoder.entry(decoder.to_string()).or_default() += count;
         *b.by_type.entry(message_type.to_string()).or_default() += count;
+        *b.by_decoder_type
+            .entry((decoder.to_string(), message_type.to_string()))
+            .or_default() += count;
         while self
             .buckets
             .front()
