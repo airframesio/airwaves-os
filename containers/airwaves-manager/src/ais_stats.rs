@@ -301,7 +301,9 @@ async fn take(state: &AppState, last: &mut HashMap<String, Counters>) -> Result<
     }
     out.relay.installed = true;
     let container = format!("airwaves-{RELAY_APP}");
-    for c in state.docker.list_containers().await.unwrap_or_default() {
+    // A failed listing skips the sample rather than record the feeder as
+    // stopped.
+    for c in state.docker.list_containers().await? {
         if c.name.trim_start_matches('/') == container {
             out.relay_state = Some((c.state.clone(), c.created));
         }
@@ -379,7 +381,14 @@ async fn sample(state: &AppState) -> Result<Snapshot, AppError> {
     }
     let mut last = std::mem::take(&mut store.last);
     drop(store);
-    let mut snap = take(state, &mut last).await?;
+    let mut snap = match take(state, &mut last).await {
+        Ok(snap) => snap,
+        Err(e) => {
+            // Keep the counters for the next sample's deltas.
+            STORE.lock().await.last = last;
+            return Err(e);
+        }
+    };
     snap.at = Some(Utc::now());
     snap.taken = Some(Instant::now());
     let now = Utc::now().timestamp();
@@ -585,7 +594,14 @@ pub async fn get_overview(State(state): State<AppState>) -> Result<Json<Overview
         store.snapshot.taken.is_some_and(|t| t.elapsed() < FRESH_FOR)
     };
     if installed && !fresh {
-        sample(&state).await?;
+        if let Err(e) = sample(&state).await {
+            // With no sample yet there is nothing true to serve: an empty
+            // snapshot would show the feeder as stopped.
+            if STORE.lock().await.snapshot.taken.is_none() {
+                return Err(e);
+            }
+            tracing::debug!("AIS network sample failed, serving the last one: {e}");
+        }
     }
     let store = STORE.lock().await;
     Ok(Json(build(&store.snapshot, &store.history, &config)))
