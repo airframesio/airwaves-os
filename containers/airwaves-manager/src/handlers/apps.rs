@@ -304,9 +304,7 @@ async fn install(state: AppState, req: InstallRequest) -> Result<Json<ContainerI
     .await?;
 
     // Before the MLAT check: it settles whether this feeder sends MLAT.
-    if app.id == crate::airplaneslive::APP_ID {
-        crate::airplaneslive::prepare(&mut app);
-    }
+    crate::adsb_networks::prepare(&mut app)?;
     crate::location::check_mlat_install(&app, &config)?;
     check_field_formats(&app)?;
     let source_facts = crate::app_sources::facts(&state, &config).await;
@@ -422,7 +420,7 @@ async fn reapply_with_reclaim(
 
     let mut config = state.config.read_config().await?;
     // Preserve a dedicated client's pause across location and image updates.
-    let client = if matches!(requested_id, "plane-watch" | "airplanes-live") {
+    let client = if crate::adsb_networks::is_feeder_app(requested_id) {
         crate::routes::receiver::find(state, requested_id).await?
     } else {
         None
@@ -492,9 +490,7 @@ async fn reapply_with_reclaim(
         crate::location::migrate_xng_mlat(&mut app);
     }
     // Before the MLAT check: it settles whether this feeder sends MLAT.
-    if app.id == crate::airplaneslive::APP_ID {
-        crate::airplaneslive::prepare(&mut app);
-    }
+    crate::adsb_networks::prepare(&mut app)?;
     crate::location::check_mlat_install(&app, &config)?;
     check_field_formats(&app)?;
     let source_facts = crate::app_sources::facts(state, &config).await;

@@ -124,6 +124,10 @@ pub const CHANNELS_KEY: &str = "XNG_CHANNELS";
 /// xng's Beast output inside the app network (dump1090 style), for feeder
 /// apps that need an ADS-B source (`provides: beast` in the catalog).
 const BEAST_LISTEN: &str = "0.0.0.0:30005";
+/// xng's SBS (BaseStation) output inside the app network, for feeders that
+/// read SBS (ADSBHub). xng puts every mode's positions on it, so it is only
+/// on when ADS-B is xng's only mode.
+const SBS_LISTEN: &str = "0.0.0.0:30003";
 
 /// What the station file the manager last wrote says about ADS-B: whether a
 /// radio is on adsb, and whether the Beast output is on (files written by
@@ -133,6 +137,10 @@ pub struct AdsbState {
     pub adsb: bool,
     pub beast: bool,
     pub unsafe_source: bool,
+    /// The SBS output is on (Beast is safe and every radio is on ADS-B).
+    pub sbs: bool,
+    /// Every radio is on ADS-B, so an SBS output would carry nothing else.
+    pub only_adsb: bool,
 }
 
 /// The current Beast server shares a bus with display traffic. UAT and
@@ -140,7 +148,9 @@ pub struct AdsbState {
 /// Restrict the socket until a native per-receiver output is available.
 fn beast_source<'a>(sessions: impl Iterator<Item = (&'a str, &'a str)>) -> AdsbState {
     let mut state = AdsbState::default();
+    let mut only_adsb = true;
     for (mode, sdr) in sessions {
+        only_adsb &= mode == "adsb";
         if mode == "adsb" {
             state.unsafe_source |= state.adsb || !matches!(
                 sdr.split(',').next(),
@@ -153,11 +163,17 @@ fn beast_source<'a>(sessions: impl Iterator<Item = (&'a str, &'a str)>) -> AdsbS
     }
     state.unsafe_source &= state.adsb;
     state.beast = state.adsb && !state.unsafe_source;
+    state.only_adsb = state.adsb && only_adsb;
+    state.sbs = state.beast && only_adsb;
     state
 }
 
 fn planned_beast(sessions: &[Session]) -> bool {
     beast_source(sessions.iter().map(|s| (s.mode.as_str(), s.sdr.as_str()))).beast
+}
+
+fn planned_sbs(sessions: &[Session]) -> bool {
+    beast_source(sessions.iter().map(|s| (s.mode.as_str(), s.sdr.as_str()))).sbs
 }
 
 pub fn adsb_state_of(station_toml: &str) -> AdsbState {
@@ -171,12 +187,14 @@ pub fn adsb_state_of(station_toml: &str) -> AdsbState {
         s.get("mode").and_then(|m| m.as_str()).unwrap_or(""),
         s.get("sdr").and_then(|m| m.as_str()).unwrap_or(""),
     )));
-    let beast = v
-        .get("outputs")
-        .and_then(|o| o.get("beast"))
-        .and_then(|b| b.as_str())
-        .is_some_and(|b| !b.trim().is_empty());
-    state.beast &= beast;
+    let output = |name: &str| {
+        v.get("outputs")
+            .and_then(|o| o.get(name))
+            .and_then(|b| b.as_str())
+            .is_some_and(|b| !b.trim().is_empty())
+    };
+    state.beast &= output("beast");
+    state.sbs &= output("sbs");
     state
 }
 
@@ -947,6 +965,10 @@ struct Outputs {
     /// Plane.Watch, on the app network only; only with one unmixed 1090 source.
     #[serde(skip_serializing_if = "Option::is_none")]
     beast: Option<&'static str>,
+    /// SBS (BaseStation) TCP server for feeders such as ADSBHub; only when
+    /// ADS-B is the only mode, so other modes' positions stay off it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    sbs: Option<&'static str>,
 }
 
 /// `[outputs.sonde]`: radiosonde history and uploads.
@@ -1498,6 +1520,7 @@ fn render_station_full(
             airband: airband_outputs,
             sonde,
             beast: planned_beast(sessions).then_some(BEAST_LISTEN),
+            sbs: planned_sbs(sessions).then_some(SBS_LISTEN),
         },
         session: sessions
             .iter()
@@ -1803,12 +1826,19 @@ pub async fn prepare(
     // A restored mixed plan must still decode locally. Its new station
     // file omits Beast, so it cannot continue forwarding synthesized frames.
     let prior = crate::handlers::apps::recorded_app_env(config, APP_ID);
-    if !planned_beast(&sessions) && prior.get(MODES_KEY) != env.get(MODES_KEY) {
-        for id in [crate::planewatch::APP_ID, crate::airplaneslive::APP_ID] {
+    if prior.get(MODES_KEY) != env.get(MODES_KEY) {
+        let (beast, sbs) = (planned_beast(&sessions), planned_sbs(&sessions));
+        for id in crate::adsb_networks::feeder_apps() {
             let settings = crate::handlers::apps::recorded_app_env(config, id);
-            if settings.get("BEASTHOST").is_some_and(|host| crate::app_sources::xng_host(host)) {
+            let on_xng = |k: &str| settings.get(k).is_some_and(|host| crate::app_sources::xng_host(host));
+            if !beast && on_xng("BEASTHOST") {
                 return Err(AppError::BadRequest(format!(
                     "{id} uses xng for ADS-B. Keep one 1090 MHz radio without UAT or HFDL, or change the feeder source first."
+                )));
+            }
+            if !sbs && on_xng("SBSHOST") {
+                return Err(AppError::BadRequest(format!(
+                    "{id} uses xng's SBS output, which needs ADS-B to be xng's only mode. Change the feeder source first."
                 )));
             }
         }
@@ -2863,10 +2893,18 @@ mod tests {
         let out = render_station("XX", true, None, &s, &Airband::default());
         let v: toml::Value = toml::from_str(&out).unwrap();
         assert_eq!(v["outputs"]["beast"].as_str(), Some("0.0.0.0:30005"));
-        assert_eq!(adsb_state_of(&out), AdsbState { adsb: true, beast: true, unsafe_source: false });
+        // ACARS shares xng: its positions would reach an SBS output.
+        assert!(!out.contains("sbs ="));
+        assert_eq!(adsb_state_of(&out), AdsbState { adsb: true, beast: true, unsafe_source: false, sbs: false, only_adsb: false });
         // A file from an older manager: adsb radio, no Beast output.
         let old = out.replace("beast = \"0.0.0.0:30005\"\n", "");
-        assert_eq!(adsb_state_of(&old), AdsbState { adsb: true, beast: false, unsafe_source: false });
+        assert_eq!(adsb_state_of(&old), AdsbState { adsb: true, beast: false, unsafe_source: false, sbs: false, only_adsb: false });
+        // ADS-B alone: SBS too.
+        s.remove(0);
+        let out = render_station("XX", true, None, &s, &Airband::default());
+        let v: toml::Value = toml::from_str(&out).unwrap();
+        assert_eq!(v["outputs"]["sbs"].as_str(), Some("0.0.0.0:30003"));
+        assert_eq!(adsb_state_of(&out), AdsbState { adsb: true, beast: true, unsafe_source: false, sbs: true, only_adsb: true });
         assert_eq!(adsb_state_of("not toml ["), AdsbState::default());
     }
 }

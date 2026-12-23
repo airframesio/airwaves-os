@@ -22,10 +22,7 @@ impl Runtime for DockerAdapter {
 
 pub(super) fn supported(p: &Plan) -> bool {
     p.current.route.adapter == "dedicated"
-        && matches!(
-            p.current.route.destination.as_str(),
-            "plane-watch" | "airplanes-live"
-        )
+        && crate::adsb_networks::is_client_app(&p.current.route.destination)
         && p.current.same_owner.is_empty()
         && p.action != Action::Remove
 }

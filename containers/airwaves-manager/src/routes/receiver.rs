@@ -67,7 +67,7 @@ pub(crate) fn check(
                 !c.id.is_empty() && matches!(c.state.as_str(), "created" | "exited" | "running")
             })
     };
-    if !matches!(id, "plane-watch" | "airplanes-live")
+    if !crate::adsb_networks::is_feeder_app(id)
         || !valid
         || revision(config, id, client)? != expected
     {

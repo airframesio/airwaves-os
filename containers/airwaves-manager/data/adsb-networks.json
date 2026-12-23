@@ -1,0 +1,716 @@
+{
+  "version": 1,
+  "notes": "ADS-B networks Airwaves OS can share with. Relay networks take a Beast stream (and optionally MLAT) from the ADS-B Networks Feeder app; app networks run their own client app. Hosts and ports are the networks' published feed addresses. Keep docs/ADSB-NETWORKS.md in step.",
+  "networks": [
+    {
+      "id": "adsb-lol",
+      "name": "adsb.lol",
+      "website": "https://adsb.lol",
+      "summary": "Community tracker that publishes everything it receives as open data (ODbL), with a free API.",
+      "feed": "relay",
+      "beast": {
+        "host": "feed.adsb.lol",
+        "port": 30004
+      },
+      "mlat": {
+        "host": "feed.adsb.lol",
+        "port": 31090
+      },
+      "operator": "community",
+      "account": "none",
+      "region": "Worldwide",
+      "check_url": "https://my.adsb.lol",
+      "privacy_url": "https://adsb.lol/privacy-license/",
+      "data_use": "Your data is republished as open data under the ODbL license.",
+      "network_status": "adsb_lol"
+    },
+    {
+      "id": "adsb-fi",
+      "name": "adsb.fi",
+      "website": "https://adsb.fi",
+      "summary": "Unfiltered community tracker run by enthusiasts in Finland, with a free API for personal use.",
+      "feed": "relay",
+      "beast": {
+        "host": "feed.adsb.fi",
+        "port": 30004
+      },
+      "mlat": {
+        "host": "feed.adsb.fi",
+        "port": 31090
+      },
+      "operator": "community",
+      "account": "none",
+      "region": "Worldwide",
+      "check_url": "https://adsb.fi",
+      "data_use": "Shown unfiltered on the adsb.fi map and API.",
+      "network_status": "adsb_fi"
+    },
+    {
+      "id": "adsbexchange",
+      "name": "ADS-B Exchange",
+      "website": "https://www.adsbexchange.com",
+      "summary": "One of the largest unfiltered trackers. Owned by JetNet, a commercial aviation data company.",
+      "feed": "relay",
+      "beast": {
+        "host": "feed1.adsbexchange.com",
+        "port": 30004
+      },
+      "mlat": {
+        "host": "feed.adsbexchange.com",
+        "port": 31090
+      },
+      "operator": "commercial",
+      "account": "none",
+      "region": "Worldwide",
+      "check_url": "https://www.adsbexchange.com/myip/",
+      "stats_url": "https://www.adsbexchange.com/api/feeders/?feed={uuid}",
+      "data_use": "Shown on the public map and sold in commercial data products."
+    },
+    {
+      "id": "theairtraffic",
+      "name": "TheAirTraffic",
+      "website": "https://theairtraffic.com",
+      "summary": "Community tracker run by an aviation enthusiast, with a public map and MLAT.",
+      "feed": "relay",
+      "beast": {
+        "host": "feed.theairtraffic.com",
+        "port": 30004
+      },
+      "mlat": {
+        "host": "feed.theairtraffic.com",
+        "port": 31090
+      },
+      "operator": "community",
+      "account": "none",
+      "region": "Worldwide",
+      "check_url": "https://theairtraffic.com/myip/",
+      "data_use": "Shown on the TheAirTraffic map."
+    },
+    {
+      "id": "flyitalyadsb",
+      "name": "Fly Italy ADSB",
+      "website": "https://flyitalyadsb.com",
+      "summary": "Community network that started in Italy and now has receivers worldwide. Free map, MLAT and a personal receiver page.",
+      "feed": "relay",
+      "beast": {
+        "host": "dati.flyitalyadsb.com",
+        "port": 4905
+      },
+      "mlat": {
+        "host": "dati.flyitalyadsb.com",
+        "port": 30100
+      },
+      "operator": "community",
+      "account": "none",
+      "region": "Worldwide, strongest in Italy",
+      "check_url": "https://my.flyitalyadsb.com/am_i_feeding",
+      "data_use": "Shown on the Fly Italy ADSB map."
+    },
+    {
+      "id": "planespotters",
+      "name": "Planespotters.net",
+      "website": "https://www.planespotters.net",
+      "summary": "Aircraft photo and fleet database that runs its own live map from feeder data.",
+      "feed": "relay",
+      "beast": {
+        "host": "feed.planespotters.net",
+        "port": 30004
+      },
+      "mlat": {
+        "host": "mlat.planespotters.net",
+        "port": 31090
+      },
+      "operator": "community",
+      "account": "none",
+      "region": "Worldwide",
+      "check_url": "https://www.planespotters.net/feed/status",
+      "data_use": "Shown on the Planespotters.net live map and used for its fleet database."
+    },
+    {
+      "id": "dataero",
+      "name": "Dataero",
+      "website": "https://dataero.eu",
+      "summary": "European aviation data project collecting ADS-B from volunteer receivers.",
+      "feed": "relay",
+      "beast": {
+        "host": "adsb.dataero.eu",
+        "port": 30005
+      },
+      "mlat": {
+        "host": "adsb.dataero.eu",
+        "port": 31090
+      },
+      "operator": "community",
+      "account": "none",
+      "region": "Europe",
+      "data_use": "Used for Dataero's maps and research."
+    },
+    {
+      "id": "adsbiq",
+      "name": "ADSBiq",
+      "website": "https://www.adsbiq.com",
+      "summary": "Independent flight tracker built on volunteer receivers.",
+      "feed": "relay",
+      "beast": {
+        "host": "feed.adsbiq.com",
+        "port": 30004
+      },
+      "mlat": {
+        "host": "feed.adsbiq.com",
+        "port": 31090
+      },
+      "operator": "community",
+      "account": "none",
+      "region": "Worldwide",
+      "data_use": "Shown on the ADSBiq map."
+    },
+    {
+      "id": "flyoverhead",
+      "name": "FlyOverhead",
+      "website": "https://flyoverhead.com",
+      "summary": "App that shows the flights passing over you, built on community receivers.",
+      "feed": "relay",
+      "beast": {
+        "host": "feed.flyoverhead.com",
+        "port": 30004
+      },
+      "mlat": null,
+      "operator": "commercial",
+      "account": "none",
+      "region": "Worldwide",
+      "data_use": "Used in the FlyOverhead app."
+    },
+    {
+      "id": "realtraffic",
+      "name": "RealTraffic",
+      "website": "https://rtweb.flyrealtraffic.com",
+      "summary": "Live traffic for flight simulators. Feeders can link their feeder ID to an account for a free license upgrade.",
+      "feed": "relay",
+      "beast": {
+        "host": "feed.flyrealtraffic.com",
+        "port": 30004
+      },
+      "mlat": null,
+      "operator": "commercial",
+      "account": "optional",
+      "region": "Worldwide",
+      "data_use": "Sold to flight simulator users as live traffic.",
+      "claim_note": "Send RealTraffic your feeder ID to link it to your account."
+    },
+    {
+      "id": "flightdeck",
+      "name": "FlightDeck",
+      "website": "https://www.tryflightdeck.com",
+      "summary": "Flight tracking app; registration is optional and links your feeder ID to an account.",
+      "feed": "relay",
+      "beast": {
+        "host": "feed.tryflightdeck.com",
+        "port": 30004
+      },
+      "mlat": null,
+      "operator": "commercial",
+      "account": "optional",
+      "region": "Worldwide",
+      "privacy_url": "https://www.tryflightdeck.com/feeder-privacy",
+      "data_use": "Feeding grants FlightDeck a perpetual license to use the data in its products."
+    },
+    {
+      "id": "hpradar",
+      "name": "HPRadar",
+      "website": "https://hpradar.com",
+      "summary": "Independent flight tracker with a public map and MLAT.",
+      "feed": "relay",
+      "beast": {
+        "host": "skyfeed.hpradar.com",
+        "port": 30004
+      },
+      "mlat": {
+        "host": "skyfeed.hpradar.com",
+        "port": 31090
+      },
+      "operator": "community",
+      "account": "none",
+      "region": "Worldwide",
+      "data_use": "Shown on the HPRadar map."
+    },
+    {
+      "id": "avdelphi",
+      "name": "AVDelphi",
+      "website": "https://www.avdelphi.com",
+      "summary": "Non-profit aviation data science project. Claim your feed to see its statistics.",
+      "feed": "relay",
+      "beast": {
+        "host": "data.avdelphi.com",
+        "port": 24999
+      },
+      "mlat": null,
+      "operator": "nonprofit",
+      "account": "optional",
+      "region": "Worldwide",
+      "claim_url": "https://www.avdelphi.com/claim_feed.html",
+      "data_use": "Used for aviation research and statistics."
+    },
+    {
+      "id": "adsbitalia",
+      "name": "ADSB Italia",
+      "website": "https://www.adsbitalia.it",
+      "summary": "Italian community network with its own map and MLAT. The feeder registers its name and location with ADSB Italia when it starts.",
+      "feed": "relay",
+      "beast": {
+        "host": "feed.adsbitalia.it",
+        "port": 31108
+      },
+      "mlat": {
+        "host": "mlat.adsbitalia.it",
+        "port": 41113
+      },
+      "operator": "community",
+      "account": "none",
+      "region": "Italy and nearby",
+      "check_url": "https://adsbitalia.it/status.html",
+      "data_use": "Shown on the ADSB Italia map; your feeder name and location are registered with it."
+    },
+    {
+      "id": "mapflights",
+      "name": "map.flights",
+      "website": "https://map.flights",
+      "summary": "Independent flight tracker with its own receiver network, free for feeders.",
+      "feed": "relay",
+      "beast": {
+        "host": "feed.map.flights",
+        "port": 30004
+      },
+      "mlat": {
+        "host": "mlat.map.flights",
+        "port": 31090
+      },
+      "operator": "community",
+      "account": "none",
+      "region": "Worldwide",
+      "check_url": "https://map.flights/myfeed",
+      "data_use": "Shown on the map.flights map."
+    },
+    {
+      "id": "adsbwin",
+      "name": "adsb.win",
+      "website": "https://adsb.win",
+      "summary": "Community tracker with a public map, MLAT and a per-feeder status page.",
+      "feed": "relay",
+      "beast": {
+        "host": "feed.adsb.win",
+        "port": 30004
+      },
+      "mlat": {
+        "host": "mlat.adsb.win",
+        "port": 31090
+      },
+      "operator": "community",
+      "account": "none",
+      "region": "Worldwide",
+      "check_url": "https://adsb.win/my-feeder",
+      "data_use": "Shown on the adsb.win map."
+    },
+    {
+      "id": "planetrack",
+      "name": "PlaneTrack",
+      "website": "https://planetrack.ai",
+      "summary": "Independent flight tracker run by one aviation enthusiast.",
+      "feed": "relay",
+      "beast": {
+        "host": "feed.planetrack.ai",
+        "port": 30004
+      },
+      "mlat": {
+        "host": "feed.planetrack.ai",
+        "port": 31090
+      },
+      "operator": "commercial",
+      "account": "none",
+      "region": "Worldwide",
+      "check_url": "https://planetrack.ai/myip?uuid={uuid}",
+      "data_use": "Shown on the PlaneTrack map."
+    },
+    {
+      "id": "skydex",
+      "name": "Skydex",
+      "website": "https://skydex.online",
+      "summary": "Browser game played on live ADS-B. Feeding gives your antenna a public station page. Add your station on the Skydex site first and paste the feeder ID it gives you.",
+      "feed": "relay",
+      "beast": {
+        "host": "feed.skydex.online",
+        "port": 30004
+      },
+      "mlat": {
+        "host": "feed.skydex.online",
+        "port": 31090
+      },
+      "operator": "community",
+      "account": "required",
+      "feeder_id": "from_site",
+      "region": "Worldwide",
+      "check_url": "https://skydex.online/feed",
+      "privacy_url": "https://feed.skydex.online/privacy.html",
+      "data_use": "Used in the Skydex game and on your public station page."
+    },
+    {
+      "id": "avioadsb",
+      "name": "AvioADSB",
+      "website": "https://avioadsb.org",
+      "summary": "Community network with a free ADS-B and ACARS API for feeders. No sign up to feed; claim the station later with its feeder ID.",
+      "feed": "relay",
+      "beast": {
+        "host": "feed.avioadsb.org",
+        "port": 30004
+      },
+      "mlat": {
+        "host": "feed.avioadsb.org",
+        "port": 31004
+      },
+      "operator": "commercial",
+      "account": "optional",
+      "region": "Worldwide",
+      "check_url": "https://avioadsb.org/docs/getting-started",
+      "data_use": "Served through the AvioADSB map and API."
+    },
+    {
+      "id": "mlatuk",
+      "name": "mlat.uk",
+      "website": "https://mlat.uk",
+      "summary": "UK-focused community network concentrating on MLAT coverage.",
+      "feed": "relay",
+      "beast": {
+        "host": "feed.mlat.uk",
+        "port": 30004
+      },
+      "mlat": {
+        "host": "feed.mlat.uk",
+        "port": 31090
+      },
+      "operator": "community",
+      "account": "none",
+      "region": "United Kingdom",
+      "data_use": "Shown on the mlat.uk map."
+    },
+    {
+      "id": "ulsterradar",
+      "name": "Ulster Radar",
+      "website": "https://ulsterradar.com",
+      "summary": "Independent flight and ship tracker run by two people. Free for feeders, with optional paid memberships.",
+      "feed": "relay",
+      "beast": {
+        "host": "feed.ulsterradar.com",
+        "port": 30004
+      },
+      "mlat": {
+        "host": "mlat.ulsterradar.com",
+        "port": 31092
+      },
+      "operator": "commercial",
+      "account": "none",
+      "region": "Worldwide, strongest in Ireland and the UK",
+      "check_url": "https://ulsterradar.com/my-feeder.php",
+      "privacy_url": "https://ulsterradar.com/feed-policy.php",
+      "data_use": "Shown on the Ulster Radar map."
+    },
+    {
+      "id": "planedata",
+      "name": "planedata.io",
+      "website": "https://planedata.io",
+      "summary": "Independent ADS-B aggregator, free for feeders. No sign up to feed.",
+      "feed": "relay",
+      "beast": {
+        "host": "feed.planedata.io",
+        "port": 30004
+      },
+      "mlat": {
+        "host": "feed.planedata.io",
+        "port": 31090
+      },
+      "operator": "commercial",
+      "account": "none",
+      "region": "Worldwide",
+      "check_url": "https://planedata.io/contribute",
+      "data_use": "Served through the planedata.io map and API."
+    },
+    {
+      "id": "tailnav",
+      "name": "TailNav",
+      "website": "https://tailnav.com",
+      "summary": "Flight tracking app built on community receivers.",
+      "feed": "relay",
+      "beast": {
+        "host": "feed.tailnav.com",
+        "port": 30004
+      },
+      "mlat": null,
+      "operator": "commercial",
+      "account": "none",
+      "region": "Worldwide",
+      "check_url": "https://tailnav.com/feed/check",
+      "data_use": "Used in the TailNav app."
+    },
+    {
+      "id": "metaratlas",
+      "name": "Metar Atlas",
+      "website": "https://metaratlas.com",
+      "summary": "Aviation weather map that adds live traffic from community receivers.",
+      "feed": "relay",
+      "beast": {
+        "host": "feed.metaratlas.com",
+        "port": 30004
+      },
+      "mlat": null,
+      "operator": "commercial",
+      "account": "none",
+      "region": "Worldwide",
+      "check_url": "https://metaratlas.com/feed/status",
+      "privacy_url": "https://metaratlas.com/feed/privacy",
+      "data_use": "Shown as live traffic on the Metar Atlas map."
+    },
+    {
+      "id": "planescope",
+      "name": "Planescope",
+      "website": "https://planescope.app",
+      "summary": "Flight tracking app built on community receivers, with MLAT.",
+      "feed": "relay",
+      "beast": {
+        "host": "feed.planescope.app",
+        "port": 30004
+      },
+      "mlat": {
+        "host": "feed.planescope.app",
+        "port": 31090
+      },
+      "operator": "commercial",
+      "account": "none",
+      "region": "Worldwide",
+      "check_url": "https://planescope.app/feed",
+      "data_use": "Used in the Planescope app."
+    },
+    {
+      "id": "planelookout",
+      "name": "PlaneLookout",
+      "website": "https://planelookout.com",
+      "summary": "Flight spotting app built on community receivers, with MLAT.",
+      "feed": "relay",
+      "beast": {
+        "host": "feed.planelookout.com",
+        "port": 30004
+      },
+      "mlat": {
+        "host": "feed.planelookout.com",
+        "port": 31090
+      },
+      "operator": "commercial",
+      "account": "none",
+      "region": "Worldwide",
+      "check_url": "https://planelookout.com/feed",
+      "data_use": "Used in the PlaneLookout app."
+    },
+    {
+      "id": "squawk",
+      "name": "Squawk",
+      "website": "https://getsquawk.app",
+      "summary": "Independent iPhone flight tracker with an optional subscription. No account or key to feed.",
+      "feed": "relay",
+      "beast": {
+        "host": "feed.getsquawk.app",
+        "port": 30004
+      },
+      "mlat": null,
+      "operator": "commercial",
+      "account": "none",
+      "region": "Worldwide",
+      "check_url": "https://getsquawk.app/feed",
+      "data_use": "Used in the Squawk app."
+    },
+    {
+      "id": "airplanes-live",
+      "name": "Airplanes.live",
+      "website": "https://airplanes.live",
+      "summary": "Community-run, unfiltered flight tracker. No account; it knows a feeder by its ID and internet address.",
+      "feed": "app",
+      "app_id": "airplanes-live",
+      "beast": {
+        "host": "feed.airplanes.live",
+        "port": 30004
+      },
+      "mlat": {
+        "host": "feed.airplanes.live",
+        "port": 31090
+      },
+      "operator": "community",
+      "account": "none",
+      "region": "Worldwide",
+      "check_url": "https://airplanes.live/myfeed",
+      "data_use": "Shown unfiltered on the Airplanes.live map and API.",
+      "network_status": "airplanes_live"
+    },
+    {
+      "id": "plane-watch",
+      "name": "Plane.Watch",
+      "website": "https://plane.watch",
+      "summary": "Community tracker run by enthusiasts in Australia. Needs a free account and feeder API key.",
+      "feed": "app",
+      "app_id": "plane-watch",
+      "beast": {
+        "host": "feed.push.plane.watch",
+        "port": 12345
+      },
+      "mlat": null,
+      "operator": "community",
+      "account": "required",
+      "region": "Worldwide, strongest in Australia",
+      "check_url": "https://atc.plane.watch",
+      "data_use": "Shown on the Plane.Watch map.",
+      "network_status": "plane_watch"
+    },
+    {
+      "id": "flightradar24",
+      "name": "Flightradar24",
+      "website": "https://www.flightradar24.com",
+      "summary": "The largest commercial flight tracker. Feeders get a free Business subscription while they feed.",
+      "feed": "app",
+      "app_id": "flightradar24",
+      "beast": null,
+      "mlat": null,
+      "operator": "commercial",
+      "account": "required",
+      "region": "Worldwide",
+      "signup_url": "https://www.flightradar24.com/share-your-data",
+      "data_use": "Used in Flightradar24's apps and sold in its data products.",
+      "client_status": "fr24"
+    },
+    {
+      "id": "flightaware",
+      "name": "FlightAware",
+      "website": "https://flightaware.com",
+      "summary": "Commercial flight tracker. Feeders get a free Enterprise account and receiver statistics.",
+      "feed": "app",
+      "app_id": "flightaware",
+      "beast": null,
+      "mlat": null,
+      "operator": "commercial",
+      "account": "required",
+      "region": "Worldwide",
+      "signup_url": "https://flightaware.com/account/join/",
+      "claim_url": "https://flightaware.com/adsb/piaware/claim",
+      "data_use": "Used in FlightAware's apps and sold in its data products.",
+      "client_status": "piaware"
+    },
+    {
+      "id": "planefinder",
+      "name": "Plane Finder",
+      "website": "https://planefinder.net",
+      "summary": "Commercial flight tracker. Feeders get the Plane Finder apps' premium features.",
+      "feed": "app",
+      "app_id": "planefinder",
+      "beast": null,
+      "mlat": null,
+      "operator": "commercial",
+      "account": "required",
+      "region": "Worldwide",
+      "signup_url": "https://planefinder.net/sharing/create-sharecode",
+      "data_use": "Used in Plane Finder's apps and data products.",
+      "client_status": "planefinder"
+    },
+    {
+      "id": "airnav-radar",
+      "name": "AirNav Radar",
+      "website": "https://www.airnavradar.com",
+      "summary": "Commercial flight tracker (formerly RadarBox). Feeders get a free business account.",
+      "feed": "app",
+      "app_id": "airnav-radar",
+      "beast": null,
+      "mlat": null,
+      "operator": "commercial",
+      "account": "optional",
+      "region": "Worldwide",
+      "claim_url": "https://www.airnavradar.com/raspberry-pi/claim",
+      "stats_url": "https://www.airnavradar.com/stations/{serial}",
+      "data_use": "Used in AirNav Radar's apps and data products.",
+      "client_status": "airnav"
+    },
+    {
+      "id": "opensky-network",
+      "name": "OpenSky Network",
+      "website": "https://opensky-network.org",
+      "summary": "Non-profit research network that keeps a full history of air traffic for academic use. Needs a free account.",
+      "feed": "app",
+      "app_id": "opensky-network",
+      "beast": null,
+      "mlat": null,
+      "operator": "nonprofit",
+      "account": "required",
+      "region": "Worldwide",
+      "signup_url": "https://opensky-network.org/my-opensky",
+      "data_use": "Kept for research; available to researchers and for non-commercial use.",
+      "client_status": "opensky"
+    },
+    {
+      "id": "adsbhub",
+      "name": "ADSBHub",
+      "website": "https://www.adsbhub.org",
+      "summary": "Data exchange: feeders get the combined feed of every other station back. Needs a free account and a station key.",
+      "feed": "app",
+      "app_id": "adsbhub",
+      "beast": null,
+      "mlat": null,
+      "operator": "community",
+      "account": "required",
+      "region": "Worldwide",
+      "signup_url": "https://www.adsbhub.org/howtofeed.php",
+      "data_use": "Shared with every other ADSBHub feeder.",
+      "client_status": "adsbhub"
+    },
+    {
+      "id": "radarvirtuel",
+      "name": "RadarVirtuel",
+      "website": "https://www.radarvirtuel.com",
+      "summary": "French community tracker. Asks for a contributor name and email, and gives the station a claim link.",
+      "feed": "app",
+      "app_id": "radarvirtuel",
+      "beast": null,
+      "mlat": null,
+      "operator": "community",
+      "account": "optional",
+      "region": "Worldwide, strongest in France",
+      "stats_url": "https://www.radarvirtuel.com/station/{station}",
+      "data_use": "Shown on the RadarVirtuel map; your contributor name and email are sent to RadarVirtuel.",
+      "client_status": "radarvirtuel"
+    },
+    {
+      "id": "radar1090-uk",
+      "name": "1090MHz UK",
+      "website": "https://www.1090mhz.uk",
+      "summary": "UK and Ireland network run by a volunteer. Ask them for a sharing key with your station name and location.",
+      "feed": "app",
+      "app_id": "radar1090-uk",
+      "beast": null,
+      "mlat": null,
+      "operator": "community",
+      "account": "required",
+      "region": "United Kingdom, Ireland and nearby",
+      "stats_url": "https://www.1090mhz.uk/mystatus.php?key={key}",
+      "data_use": "Shown on the 1090MHz UK map.",
+      "client_status": "radar1090"
+    },
+    {
+      "id": "sdrmap",
+      "name": "sdrmap",
+      "website": "https://sdrmap.org",
+      "summary": "German community map for ADS-B and other radio data. Needs feeder credentials from sdrmap.",
+      "feed": "app",
+      "app_id": "sdrmap",
+      "beast": null,
+      "mlat": null,
+      "operator": "community",
+      "account": "required",
+      "region": "Worldwide, strongest in Germany",
+      "signup_url": "https://github.com/sdrmap/docs/wiki/2.1-Feeding",
+      "stats_url": "https://sdrmap.org/?station={user}",
+      "data_use": "Shown on the sdrmap map.",
+      "client_status": "sdrmap"
+    }
+  ]
+}

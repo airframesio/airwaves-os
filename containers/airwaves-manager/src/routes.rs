@@ -49,9 +49,12 @@ fn local<'a>(host: &'a str, installed: &[String]) -> Option<&'a str> {
 
 fn endpoint(host: &str, port: u16, protocol: &str) -> (String, &'static str) {
     let protocol = protocol.trim().to_ascii_lowercase();
+    if protocol == "tcp" {
+        if let Some(network) = crate::adsb_networks::network_at(host, port) {
+            return (network.to_string(), "adsb");
+        }
+    }
     let (network, class) = match (host, port, protocol.as_str()) {
-        ("feed.airplanes.live", 30004, "tcp") => ("airplanes-live", "adsb"),
-        ("feed.push.plane.watch", 12345, "tcp") => ("plane-watch", "adsb"),
         ("feed.airframes.io", 5550, "udp") => ("airframes", "acars"),
         ("feed.airframes.io", 5552, "udp") | ("feed.airframes.io", 5553, "tcp") => {
             ("airframes", "vdl2")
@@ -203,16 +206,40 @@ fn inventory(config: &AirwavesConfig) -> Vec<Route> {
         row.edge = local(&host, &installed).map(|target| (app, target.to_owned()));
         rows.push(row);
     }
-    for id in ["plane-watch", "airplanes-live"] {
+    for id in crate::adsb_networks::feeder_apps() {
+        if !installed.iter().any(|a| a == id) {
+            continue;
+        }
         let env = recorded_app_env(config, id);
-        let host = normalize(value(&env, "BEASTHOST"));
+        // ADSBHub reads SBS; every other feeder reads Beast.
+        let (host_key, port_key) = if value(&env, "SBSHOST").is_empty() {
+            ("BEASTHOST", "BEASTPORT")
+        } else {
+            ("SBSHOST", "SBSPORT")
+        };
+        let host = normalize(value(&env, host_key));
         if host.is_empty() {
             continue;
         }
         let upstream = local(&host, &installed);
         let radio = upstream
             .map(&source)
-            .unwrap_or_else(|| key(&[&host, value(&env, "BEASTPORT")]));
+            .unwrap_or_else(|| key(&[&host, value(&env, port_key)]));
+        if id == crate::adsb_networks::RELAY_APP {
+            // One connection per network, each under its own feeder ID.
+            let plan = crate::adsb_networks::relay_plan(&env);
+            for network in &plan.networks {
+                let slot = format!("{id}/{network}");
+                let mut row = Route::new(&node, "relay", &slot, &radio, "adsb", network.clone());
+                row.source_app = upstream.map(str::to_owned);
+                row.edge = upstream.map(|a| (a.to_owned(), id.to_owned()));
+                if let Some(feeder) = plan.ids.get(network) {
+                    row.account_ref = Some(key(&[network, feeder]));
+                }
+                rows.push(row);
+            }
+            continue;
+        }
         let mut row = Route::new(&node, "dedicated", id, &radio, "adsb", id.into());
         row.source_app = upstream.map(str::to_owned);
         row.edge = upstream.map(|a| (a.to_owned(), id.to_owned()));

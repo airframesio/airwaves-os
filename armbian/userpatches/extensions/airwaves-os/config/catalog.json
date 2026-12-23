@@ -383,6 +383,18 @@
         },
         "image_versions": ">=0.15.0",
         "port": 30005
+      },
+      {
+        "kind": "sbs",
+        "capability": {
+          "version": 1,
+          "transport": "tcp",
+          "radio": "1090mhz",
+          "mode": "adsb",
+          "origin": "decoder"
+        },
+        "image_versions": ">=0.15.0",
+        "port": 30003
       }
     ],
     "changelog": [
@@ -924,6 +936,17 @@
           "origin": "decoder"
         },
         "port": 30005
+      },
+      {
+        "kind": "sbs",
+        "capability": {
+          "version": 1,
+          "transport": "tcp",
+          "radio": "1090mhz",
+          "mode": "adsb",
+          "origin": "decoder"
+        },
+        "port": 30003
       }
     ]
   },
@@ -1139,6 +1162,17 @@
           "origin": "decoder"
         },
         "port": 30005
+      },
+      {
+        "kind": "sbs",
+        "capability": {
+          "version": 1,
+          "transport": "tcp",
+          "radio": "1090mhz",
+          "mode": "adsb",
+          "origin": "decoder"
+        },
+        "port": 30003
       }
     ]
   },
@@ -3454,6 +3488,1462 @@
       {
         "label": "Ultrafeeder image",
         "url": "https://github.com/sdr-enthusiasts/docker-adsb-ultrafeeder"
+      }
+    ]
+  },
+  {
+    "id": "adsb-networks",
+    "name": "ADS-B Networks Feeder",
+    "description": "Feeds ADS-B aircraft data to any of 27 community flight tracking networks at once (adsb.lol, adsb.fi, ADS-B Exchange and more), with optional MLAT. No accounts needed for most.",
+    "long_description": "Most community flight trackers take the same thing: a Beast stream of the aircraft your receiver hears, and optionally MLAT timing. This app sends one ADS-B source (xng is recommended; readsb, Ultrafeeder or a receiver elsewhere on your network also work) to every network you pick on the ADS-B Networks page, each over its own connection with its own feeder ID, so networks can't link your feeds to each other. MLAT is a separate choice per network and needs an exact antenna location. The ADS-B Networks page shows, for every network, whether the connection is up, whether MLAT is in sync and with how many peers, how much data goes out, and 24 hours of uptime. Networks that need their own client software (Flightradar24, FlightAware and others) are separate apps. It runs the Ultrafeeder image with no radio and its map turned off.",
+    "version": "latest-build-1007",
+    "category": "feeder",
+    "image": "ghcr.io/sdr-enthusiasts/docker-adsb-ultrafeeder:latest-build-1007",
+    "icon": null,
+    "ports": [],
+    "requires_sdr": false,
+    "sdr_types": [],
+    "env": {
+      "BEASTHOST": "",
+      "BEASTPORT": "30005",
+      "AIRWAVES_NETWORKS": "",
+      "AIRWAVES_MLAT_NETWORKS": "",
+      "AIRWAVES_FEEDER_IDS": "",
+      "MLAT_USER": "",
+      "LAT": "",
+      "LONG": "",
+      "ALT": "",
+      "ULTRAFEEDER_CONFIG": "",
+      "ADSBX_STATS": "disabled",
+      "TAR1090_DISABLE": "true",
+      "GRAPHS1090_DISABLE": "true",
+      "TZ": "UTC"
+    },
+    "config_fields": [
+      {
+        "key": "BEASTHOST",
+        "label": "ADS-B source",
+        "kind": "text",
+        "default": "",
+        "required": false,
+        "help": "Where the Beast data comes from: airwaves-xng, airwaves-readsb, airwaves-ultrafeeder, or the address of a receiver on your network. Set by the ADS-B Networks setup."
+      },
+      {
+        "key": "BEASTPORT",
+        "label": "ADS-B source port",
+        "kind": "number",
+        "default": "30005",
+        "required": false,
+        "help": "30005 for apps on this device."
+      },
+      {
+        "key": "AIRWAVES_NETWORKS",
+        "label": "Networks",
+        "kind": "text",
+        "default": "",
+        "required": false,
+        "help": "The networks to feed, by id, separated by commas (for example adsb-lol,adsb-fi). The ADS-B Networks page sets this for you and lists every id."
+      },
+      {
+        "key": "AIRWAVES_MLAT_NETWORKS",
+        "label": "MLAT networks",
+        "kind": "text",
+        "default": "",
+        "required": false,
+        "help": "Networks that also get MLAT timing, by id. Only networks in the list above that offer MLAT count. Leave blank for no MLAT."
+      },
+      {
+        "key": "MLAT_USER",
+        "label": "Feeder name",
+        "kind": "text",
+        "default": "",
+        "required": false,
+        "help": "Shown on the networks' MLAT maps and sync tables. Letters, digits, - and _ only; other characters become _. Leave blank for a generated name."
+      },
+      {
+        "key": "AIRWAVES_FEEDER_IDS",
+        "label": "Feeder IDs",
+        "kind": "text",
+        "default": "",
+        "required": false,
+        "help": "One feeder ID per network, as id=ID separated by semicolons. Leave blank and an ID is made for each network and kept; paste an earlier ID (or the one Skydex gives you) to use it."
+      },
+      {
+        "key": "LAT",
+        "label": "Latitude",
+        "kind": "text",
+        "default": "",
+        "required": false,
+        "help": "Antenna latitude in decimal degrees. Required for MLAT. Leave blank to use the location in Settings."
+      },
+      {
+        "key": "LONG",
+        "label": "Longitude",
+        "kind": "text",
+        "default": "",
+        "required": false,
+        "help": "Antenna longitude in decimal degrees. Required for MLAT. Leave blank to use the location in Settings."
+      },
+      {
+        "key": "ALT",
+        "label": "Antenna altitude",
+        "kind": "text",
+        "default": "",
+        "required": false,
+        "help": "Altitude above sea level with unit suffix, e.g. 100ft or 30m. Required for MLAT. Leave blank to use the location in Settings."
+      },
+      {
+        "key": "TZ",
+        "label": "Timezone",
+        "kind": "text",
+        "default": "UTC",
+        "required": false
+      }
+    ],
+    "install_notes": [
+      "Needs an ADS-B source: xng with a radio on ADS-B (recommended), readsb, Ultrafeeder, or a receiver elsewhere on your network.",
+      "Pick the networks on the ADS-B Networks page. Each gets its own connection and feeder ID; read each network's data use there before you turn it on.",
+      "No sign up for most networks. Skydex needs the feeder ID from adding your station on its site.",
+      "MLAT uses the location in Settings, which must be exact and include the antenna's altitude.",
+      "A network you already feed from the Ultrafeeder app or its own app is refused here, so it doesn't get the same aircraft twice."
+    ],
+    "outputs": [
+      {
+        "kind": "tracking",
+        "label": "Forwarded ADS-B data",
+        "description": "ADS-B positions and MLAT timing fed to the community networks you pick."
+      }
+    ],
+    "tmpfs": [
+      "/run:exec,size=256M",
+      "/var/log"
+    ],
+    "requires": [
+      {
+        "kind": "beast",
+        "capability": {
+          "version": 1,
+          "transport": "tcp",
+          "radio": "1090mhz",
+          "mode": "adsb",
+          "origin": "decoder"
+        },
+        "label": "ADS-B source",
+        "description": "Each network forwards aircraft decoded by another app. xng is recommended; readsb, Ultrafeeder or a receiver elsewhere on your network work too.",
+        "host_key": "BEASTHOST",
+        "port_key": "BEASTPORT",
+        "providers": [
+          "xng",
+          "readsb",
+          "ultrafeeder"
+        ],
+        "allow_custom": true
+      }
+    ],
+    "provides": [
+      {
+        "kind": "sbs",
+        "capability": {
+          "version": 1,
+          "transport": "tcp",
+          "radio": "1090mhz",
+          "mode": "adsb",
+          "origin": "decoder"
+        },
+        "port": 30003
+      }
+    ],
+    "bundled_features": [
+      {
+        "id": "adsb-networks-control-page",
+        "kind": "control_page",
+        "label": "ADS-B Networks",
+        "path": "/adsb-networks",
+        "entrypoint": "builtin:adsb-networks",
+        "description": "Adds ADS-B Networks to the sidebar: every network this device feeds, whether each one is receiving your data, MLAT, data sent and 24 hours of uptime."
+      }
+    ],
+    "links": [
+      {
+        "label": "Ultrafeeder image",
+        "url": "https://github.com/sdr-enthusiasts/docker-adsb-ultrafeeder"
+      }
+    ]
+  },
+  {
+    "id": "flightradar24",
+    "name": "Flightradar24 Feeder",
+    "description": "Feeds ADS-B aircraft data to Flightradar24 from an ADS-B source on this device. Needs a Flightradar24 sharing key; feeders get a free Business subscription.",
+    "long_description": "Flightradar24 is the largest commercial flight tracker. Its feeder program gives you a free Business subscription for as long as your receiver feeds. This app runs Flightradar24's own feeder client (fr24feed) on a Beast stream from a source you pick (xng is recommended; readsb, Ultrafeeder or a receiver elsewhere on your network also work). It needs a sharing key, which ties the receiver to your Flightradar24 account; each receiver needs its own key. Flightradar24 doesn't take MLAT from receivers fed this way, so MLAT stays off. The ADS-B Networks page reads the client's own status: whether it is connected, the feed alias Flightradar24 gave it, and how many aircraft it is tracking.",
+    "version": "latest-build-878",
+    "category": "feeder",
+    "image": "ghcr.io/sdr-enthusiasts/docker-flightradar24:latest-build-878",
+    "icon": null,
+    "ports": [],
+    "requires_sdr": false,
+    "sdr_types": [],
+    "env": {
+      "BEASTHOST": "",
+      "BEASTPORT": "30005",
+      "FR24KEY": "",
+      "MLAT": "no",
+      "TZ": "UTC"
+    },
+    "config_fields": [
+      {
+        "key": "FR24KEY",
+        "label": "Flightradar24 sharing key",
+        "kind": "text",
+        "default": "",
+        "required": true,
+        "help": "The 16-character key from Flightradar24 (letters a-f and digits). Sign up at https://www.flightradar24.com/share-your-data, or see the install notes to make one on this device."
+      },
+      {
+        "key": "BEASTHOST",
+        "label": "ADS-B source",
+        "kind": "text",
+        "default": "",
+        "required": false,
+        "help": "Where the Beast data comes from: airwaves-xng, airwaves-readsb, airwaves-ultrafeeder, or the address of a receiver on your network. Set by the Flightradar24 setup."
+      },
+      {
+        "key": "BEASTPORT",
+        "label": "ADS-B source port",
+        "kind": "number",
+        "default": "30005",
+        "required": false,
+        "help": "30005 for apps on this device."
+      },
+      {
+        "key": "TZ",
+        "label": "Timezone",
+        "kind": "text",
+        "default": "UTC",
+        "required": false
+      }
+    ],
+    "install_notes": [
+      "Needs an ADS-B source: xng with a radio on ADS-B (recommended), readsb, Ultrafeeder, or a receiver elsewhere on your network.",
+      "Get a sharing key at https://www.flightradar24.com/share-your-data (choose to build your own receiver). Flightradar24 emails the key.",
+      "Or make one on this device: over SSH run `docker run -it --rm --entrypoint /usr/bin/fr24feed ghcr.io/sdr-enthusiasts/docker-flightradar24:latest-build-878 --signup --configfile=/tmp/fr24.ini`, give your email, leave the sharing key blank, answer no to MLAT, choose receiver type 4 (ModeS Beast TCP) with host airwaves-xng and port 30005, and copy the key it prints.",
+      "Reusing a key from a receiver you have retired is fine; two receivers running on one key are not.",
+      "MLAT stays off: Flightradar24 only takes MLAT from its own receivers.",
+      "The ADS-B Networks page shows whether Flightradar24 is receiving your data, how much this device sends it, and 24 hours of uptime."
+    ],
+    "outputs": [
+      {
+        "kind": "tracking",
+        "label": "Forwarded ADS-B data",
+        "description": "ADS-B positions fed to Flightradar24."
+      }
+    ],
+    "tmpfs": [
+      "/run:exec,size=64M",
+      "/var/log"
+    ],
+    "requires": [
+      {
+        "kind": "beast",
+        "capability": {
+          "version": 1,
+          "transport": "tcp",
+          "radio": "1090mhz",
+          "mode": "adsb",
+          "origin": "decoder"
+        },
+        "label": "ADS-B source",
+        "description": "Flightradar24 forwards aircraft decoded by another app. xng is recommended; readsb, Ultrafeeder or a receiver elsewhere on your network work too.",
+        "host_key": "BEASTHOST",
+        "port_key": "BEASTPORT",
+        "providers": [
+          "xng",
+          "readsb",
+          "ultrafeeder"
+        ],
+        "allow_custom": true
+      }
+    ],
+    "bundled_features": [
+      {
+        "id": "adsb-networks-control-page",
+        "kind": "control_page",
+        "label": "ADS-B Networks",
+        "path": "/adsb-networks",
+        "entrypoint": "builtin:adsb-networks",
+        "description": "Adds ADS-B Networks to the sidebar: every network this device feeds, whether each one is receiving your data, MLAT, data sent and 24 hours of uptime."
+      }
+    ],
+    "links": [
+      {
+        "label": "Share data with Flightradar24",
+        "url": "https://www.flightradar24.com/share-your-data"
+      },
+      {
+        "label": "docker-flightradar24 source",
+        "url": "https://github.com/sdr-enthusiasts/docker-flightradar24"
+      }
+    ]
+  },
+  {
+    "id": "flightaware",
+    "name": "FlightAware Feeder",
+    "description": "Feeds ADS-B aircraft data to FlightAware with PiAware, from an ADS-B source on this device, with optional MLAT. Feeders get a free Enterprise account.",
+    "long_description": "FlightAware is a commercial flight tracker. Its feeder program gives you a free Enterprise account and detailed statistics for your receiver. This app runs FlightAware's PiAware client on a Beast stream from a source you pick (xng is recommended; readsb, Ultrafeeder or a receiver elsewhere on your network also work). On first start PiAware gets a feeder ID from FlightAware and keeps it in a volume, so reinstalling doesn't make a second station; claim it to your FlightAware account from the same network. With MLAT on, it sends timing so FlightAware can place aircraft without ADS-B positions. The ADS-B Networks page reads PiAware's own status: the connection to FlightAware, MLAT, and the feeder ID to claim.",
+    "version": "latest-build-685",
+    "category": "feeder",
+    "image": "ghcr.io/sdr-enthusiasts/docker-piaware:latest-build-685",
+    "icon": null,
+    "ports": [],
+    "requires_sdr": false,
+    "sdr_types": [],
+    "env": {
+      "BEASTHOST": "",
+      "BEASTPORT": "30005",
+      "RECEIVER_TYPE": "relay",
+      "FEEDER_ID": "",
+      "LAT": "",
+      "LONG": "",
+      "ALLOW_MLAT": "no",
+      "MLAT_RESULTS": "no",
+      "TZ": "UTC"
+    },
+    "config_fields": [
+      {
+        "key": "FEEDER_ID",
+        "label": "Feeder ID",
+        "kind": "text",
+        "default": "",
+        "required": false,
+        "format": "uuid",
+        "help": "Leave blank for a new FlightAware feeder: PiAware gets an ID on first start and it is kept. Paste the ID of an earlier PiAware to carry its statistics over."
+      },
+      {
+        "key": "BEASTHOST",
+        "label": "ADS-B source",
+        "kind": "text",
+        "default": "",
+        "required": false,
+        "help": "Where the Beast data comes from: airwaves-xng, airwaves-readsb, airwaves-ultrafeeder, or the address of a receiver on your network. Set by the FlightAware setup."
+      },
+      {
+        "key": "BEASTPORT",
+        "label": "ADS-B source port",
+        "kind": "number",
+        "default": "30005",
+        "required": false,
+        "help": "30005 for apps on this device."
+      },
+      {
+        "key": "ALLOW_MLAT",
+        "label": "Enable MLAT",
+        "kind": "select",
+        "default": "no",
+        "required": false,
+        "options": [
+          "no",
+          "yes"
+        ],
+        "help": "Multilateration timing for FlightAware. Needs an exact location here and on your FlightAware stats page, and a source other than xng."
+      },
+      {
+        "key": "LAT",
+        "label": "Latitude",
+        "kind": "text",
+        "default": "",
+        "required": false,
+        "help": "Antenna latitude in decimal degrees. Required for MLAT. Leave blank to use the location in Settings."
+      },
+      {
+        "key": "LONG",
+        "label": "Longitude",
+        "kind": "text",
+        "default": "",
+        "required": false,
+        "help": "Antenna longitude in decimal degrees. Required for MLAT. Leave blank to use the location in Settings."
+      },
+      {
+        "key": "TZ",
+        "label": "Timezone",
+        "kind": "text",
+        "default": "UTC",
+        "required": false
+      }
+    ],
+    "install_notes": [
+      "Needs an ADS-B source: xng with a radio on ADS-B (recommended), readsb, Ultrafeeder, or a receiver elsewhere on your network.",
+      "No key needed to start. After it runs, claim the feeder at https://flightaware.com/adsb/piaware/claim from the same network (sign up first at https://flightaware.com/account/join/).",
+      "The feeder ID is kept across reinstalls. Moving from another PiAware? Paste its feeder ID.",
+      "For MLAT, also set the receiver location on your FlightAware stats page.",
+      "The ADS-B Networks page shows whether FlightAware is receiving your data, how much this device sends it, and 24 hours of uptime."
+    ],
+    "outputs": [
+      {
+        "kind": "tracking",
+        "label": "Forwarded ADS-B data",
+        "description": "ADS-B positions fed to FlightAware."
+      }
+    ],
+    "volumes": [
+      "airwaves-flightaware-cache:/var/cache/piaware"
+    ],
+    "tmpfs": [
+      "/run:exec,size=64M",
+      "/var/log"
+    ],
+    "requires": [
+      {
+        "kind": "beast",
+        "capability": {
+          "version": 1,
+          "transport": "tcp",
+          "radio": "1090mhz",
+          "mode": "adsb",
+          "origin": "decoder"
+        },
+        "label": "ADS-B source",
+        "description": "FlightAware forwards aircraft decoded by another app. xng is recommended; readsb, Ultrafeeder or a receiver elsewhere on your network work too.",
+        "host_key": "BEASTHOST",
+        "port_key": "BEASTPORT",
+        "providers": [
+          "xng",
+          "readsb",
+          "ultrafeeder"
+        ],
+        "allow_custom": true
+      }
+    ],
+    "bundled_features": [
+      {
+        "id": "adsb-networks-control-page",
+        "kind": "control_page",
+        "label": "ADS-B Networks",
+        "path": "/adsb-networks",
+        "entrypoint": "builtin:adsb-networks",
+        "description": "Adds ADS-B Networks to the sidebar: every network this device feeds, whether each one is receiving your data, MLAT, data sent and 24 hours of uptime."
+      }
+    ],
+    "links": [
+      {
+        "label": "Claim a PiAware feeder",
+        "url": "https://flightaware.com/adsb/piaware/claim"
+      },
+      {
+        "label": "docker-piaware source",
+        "url": "https://github.com/sdr-enthusiasts/docker-piaware"
+      }
+    ]
+  },
+  {
+    "id": "planefinder",
+    "name": "Plane Finder Feeder",
+    "description": "Feeds ADS-B aircraft data to Plane Finder from an ADS-B source on this device. Needs a Plane Finder share code.",
+    "long_description": "Plane Finder is a commercial flight tracker; feeders get the premium features of its apps. This app runs Plane Finder's client (pfclient) on a Beast stream from a source you pick (xng is recommended; readsb, Ultrafeeder or a receiver elsewhere on your network also work). It needs a share code, made on Plane Finder's site for your receiver's location. Plane Finder does its own MLAT from the data, so there is no MLAT setting. The ADS-B Networks page reads the client's own statistics: messages received and the data it sends to Plane Finder.",
+    "version": "latest-build-561",
+    "category": "feeder",
+    "image": "ghcr.io/sdr-enthusiasts/docker-planefinder:latest-build-561",
+    "icon": null,
+    "ports": [],
+    "requires_sdr": false,
+    "sdr_types": [],
+    "env": {
+      "BEASTHOST": "",
+      "BEASTPORT": "30005",
+      "SHARECODE": "",
+      "LAT": "",
+      "LONG": "",
+      "TZ": "UTC"
+    },
+    "config_fields": [
+      {
+        "key": "SHARECODE",
+        "label": "Plane Finder share code",
+        "kind": "text",
+        "default": "",
+        "required": true,
+        "help": "Make one at https://planefinder.net/sharing/create-sharecode (you sign in, then place the receiver on the map)."
+      },
+      {
+        "key": "BEASTHOST",
+        "label": "ADS-B source",
+        "kind": "text",
+        "default": "",
+        "required": false,
+        "help": "Where the Beast data comes from: airwaves-xng, airwaves-readsb, airwaves-ultrafeeder, or the address of a receiver on your network. Set by the Plane Finder setup."
+      },
+      {
+        "key": "BEASTPORT",
+        "label": "ADS-B source port",
+        "kind": "number",
+        "default": "30005",
+        "required": false,
+        "help": "30005 for apps on this device."
+      },
+      {
+        "key": "LAT",
+        "label": "Latitude",
+        "kind": "text",
+        "default": "",
+        "required": false,
+        "help": "Antenna latitude in decimal degrees. Leave blank to use the location in Settings."
+      },
+      {
+        "key": "LONG",
+        "label": "Longitude",
+        "kind": "text",
+        "default": "",
+        "required": false,
+        "help": "Antenna longitude in decimal degrees. Leave blank to use the location in Settings."
+      },
+      {
+        "key": "TZ",
+        "label": "Timezone",
+        "kind": "text",
+        "default": "UTC",
+        "required": false
+      }
+    ],
+    "install_notes": [
+      "Needs an ADS-B source: xng with a radio on ADS-B (recommended), readsb, Ultrafeeder, or a receiver elsewhere on your network.",
+      "Make a share code at https://planefinder.net/sharing/create-sharecode. Use the antenna's location there.",
+      "The ADS-B Networks page shows whether Plane Finder is receiving your data, how much this device sends it, and 24 hours of uptime."
+    ],
+    "outputs": [
+      {
+        "kind": "tracking",
+        "label": "Forwarded ADS-B data",
+        "description": "ADS-B positions fed to Plane Finder."
+      }
+    ],
+    "requires": [
+      {
+        "kind": "beast",
+        "capability": {
+          "version": 1,
+          "transport": "tcp",
+          "radio": "1090mhz",
+          "mode": "adsb",
+          "origin": "decoder"
+        },
+        "label": "ADS-B source",
+        "description": "Plane Finder forwards aircraft decoded by another app. xng is recommended; readsb, Ultrafeeder or a receiver elsewhere on your network work too.",
+        "host_key": "BEASTHOST",
+        "port_key": "BEASTPORT",
+        "providers": [
+          "xng",
+          "readsb",
+          "ultrafeeder"
+        ],
+        "allow_custom": true
+      }
+    ],
+    "bundled_features": [
+      {
+        "id": "adsb-networks-control-page",
+        "kind": "control_page",
+        "label": "ADS-B Networks",
+        "path": "/adsb-networks",
+        "entrypoint": "builtin:adsb-networks",
+        "description": "Adds ADS-B Networks to the sidebar: every network this device feeds, whether each one is receiving your data, MLAT, data sent and 24 hours of uptime."
+      }
+    ],
+    "links": [
+      {
+        "label": "Create a share code",
+        "url": "https://planefinder.net/sharing/create-sharecode"
+      },
+      {
+        "label": "docker-planefinder source",
+        "url": "https://github.com/sdr-enthusiasts/docker-planefinder"
+      }
+    ]
+  },
+  {
+    "id": "airnav-radar",
+    "name": "AirNav Radar Feeder",
+    "description": "Feeds ADS-B aircraft data to AirNav Radar (formerly RadarBox) from an ADS-B source on this device, with optional MLAT. Feeders get a free business account.",
+    "long_description": "AirNav Radar is a commercial flight tracker, formerly called RadarBox. Feeders get a free business account. This app runs AirNav's client (rbfeeder) on a Beast stream from a source you pick (xng is recommended; readsb, Ultrafeeder or a receiver elsewhere on your network also work). Leave the sharing key blank and AirNav makes one on first start; Airwaves OS reads it from the client and keeps it, so the station stays the same after reinstalls and updates. Claim the station with that key. The ADS-B Networks page shows the station serial, the packets sent each minute and a link to the station's page.",
+    "version": "latest-build-908",
+    "category": "feeder",
+    "image": "ghcr.io/sdr-enthusiasts/docker-airnavradar:latest-build-908",
+    "icon": null,
+    "ports": [],
+    "requires_sdr": false,
+    "sdr_types": [],
+    "env": {
+      "BEASTHOST": "",
+      "BEASTPORT": "30005",
+      "SHARING_KEY": "",
+      "LAT": "",
+      "LONG": "",
+      "ALT": "",
+      "ENABLE_MLAT": "false",
+      "TZ": "UTC"
+    },
+    "config_fields": [
+      {
+        "key": "SHARING_KEY",
+        "label": "AirNav sharing key",
+        "kind": "text",
+        "default": "",
+        "required": false,
+        "help": "Leave blank for a new station: one is made on first start and kept. Paste the key of an earlier AirNav station to carry it over."
+      },
+      {
+        "key": "BEASTHOST",
+        "label": "ADS-B source",
+        "kind": "text",
+        "default": "",
+        "required": false,
+        "help": "Where the Beast data comes from: airwaves-xng, airwaves-readsb, airwaves-ultrafeeder, or the address of a receiver on your network. Set by the AirNav Radar setup."
+      },
+      {
+        "key": "BEASTPORT",
+        "label": "ADS-B source port",
+        "kind": "number",
+        "default": "30005",
+        "required": false,
+        "help": "30005 for apps on this device."
+      },
+      {
+        "key": "ENABLE_MLAT",
+        "label": "Enable MLAT",
+        "kind": "select",
+        "default": "false",
+        "required": false,
+        "options": [
+          "false",
+          "true"
+        ],
+        "help": "Multilateration timing for AirNav Radar. Needs an exact location and a source other than xng."
+      },
+      {
+        "key": "LAT",
+        "label": "Latitude",
+        "kind": "text",
+        "default": "",
+        "required": false,
+        "help": "Antenna latitude in decimal degrees. Required for MLAT. Leave blank to use the location in Settings."
+      },
+      {
+        "key": "LONG",
+        "label": "Longitude",
+        "kind": "text",
+        "default": "",
+        "required": false,
+        "help": "Antenna longitude in decimal degrees. Required for MLAT. Leave blank to use the location in Settings."
+      },
+      {
+        "key": "ALT",
+        "label": "Antenna altitude",
+        "kind": "text",
+        "default": "",
+        "required": false,
+        "help": "Antenna height above sea level in meters, as a plain number (for example 35). Leave blank to use the location in Settings."
+      },
+      {
+        "key": "TZ",
+        "label": "Timezone",
+        "kind": "text",
+        "default": "UTC",
+        "required": false
+      }
+    ],
+    "install_notes": [
+      "Needs an ADS-B source: xng with a radio on ADS-B (recommended), readsb, Ultrafeeder, or a receiver elsewhere on your network.",
+      "No key needed to start. Once it runs, copy the sharing key from the ADS-B Networks page and claim the station at https://www.airnavradar.com/raspberry-pi/claim.",
+      "AirNav's client is built for 32-bit ARM. It runs on x86 through emulation and on ARM boards with 4 KB memory pages; kernels with 16 KB pages (some Raspberry Pi 5 setups) can't run it.",
+      "The ADS-B Networks page shows whether AirNav Radar is receiving your data, how much this device sends it, and 24 hours of uptime."
+    ],
+    "outputs": [
+      {
+        "kind": "tracking",
+        "label": "Forwarded ADS-B data",
+        "description": "ADS-B positions fed to AirNav Radar."
+      }
+    ],
+    "requires": [
+      {
+        "kind": "beast",
+        "capability": {
+          "version": 1,
+          "transport": "tcp",
+          "radio": "1090mhz",
+          "mode": "adsb",
+          "origin": "decoder"
+        },
+        "label": "ADS-B source",
+        "description": "AirNav Radar forwards aircraft decoded by another app. xng is recommended; readsb, Ultrafeeder or a receiver elsewhere on your network work too.",
+        "host_key": "BEASTHOST",
+        "port_key": "BEASTPORT",
+        "providers": [
+          "xng",
+          "readsb",
+          "ultrafeeder"
+        ],
+        "allow_custom": true
+      }
+    ],
+    "bundled_features": [
+      {
+        "id": "adsb-networks-control-page",
+        "kind": "control_page",
+        "label": "ADS-B Networks",
+        "path": "/adsb-networks",
+        "entrypoint": "builtin:adsb-networks",
+        "description": "Adds ADS-B Networks to the sidebar: every network this device feeds, whether each one is receiving your data, MLAT, data sent and 24 hours of uptime."
+      }
+    ],
+    "links": [
+      {
+        "label": "Claim an AirNav station",
+        "url": "https://www.airnavradar.com/raspberry-pi/claim"
+      },
+      {
+        "label": "docker-airnavradar source",
+        "url": "https://github.com/sdr-enthusiasts/docker-airnavradar"
+      }
+    ]
+  },
+  {
+    "id": "opensky-network",
+    "name": "OpenSky Network Feeder",
+    "description": "Feeds ADS-B aircraft data to the OpenSky Network research archive from an ADS-B source on this device. Needs a free OpenSky account.",
+    "long_description": "The OpenSky Network is a non-profit that keeps a complete history of air traffic for researchers. This app runs OpenSky's feeder on a Beast stream from a source you pick (xng is recommended; readsb, Ultrafeeder or a receiver elsewhere on your network also work), under your OpenSky user name. OpenSky gives the receiver a serial number on first start; Airwaves OS reads it and keeps it, so the receiver isn't counted again after a reinstall. OpenSky needs the antenna's altitude. The ADS-B Networks page shows the serial and the messages per minute OpenSky's statistics report for it.",
+    "version": "latest-build-865",
+    "category": "feeder",
+    "image": "ghcr.io/sdr-enthusiasts/docker-opensky-network:latest-build-865",
+    "icon": null,
+    "ports": [],
+    "requires_sdr": false,
+    "sdr_types": [],
+    "env": {
+      "BEASTHOST": "",
+      "BEASTPORT": "30005",
+      "OPENSKY_USERNAME": "",
+      "OPENSKY_SERIAL": "",
+      "LAT": "",
+      "LONG": "",
+      "ALT": "",
+      "ENABLE_MLAT": "false",
+      "MLAT_PRIVACY": "false",
+      "TZ": "UTC"
+    },
+    "config_fields": [
+      {
+        "key": "OPENSKY_USERNAME",
+        "label": "OpenSky user name",
+        "kind": "text",
+        "default": "",
+        "required": true,
+        "help": "Your OpenSky Network user name. Sign up at https://opensky-network.org."
+      },
+      {
+        "key": "OPENSKY_SERIAL",
+        "label": "Receiver serial",
+        "kind": "text",
+        "default": "",
+        "required": false,
+        "help": "Leave blank: OpenSky issues one on first start and it is kept. Paste an earlier receiver's serial to carry it over."
+      },
+      {
+        "key": "BEASTHOST",
+        "label": "ADS-B source",
+        "kind": "text",
+        "default": "",
+        "required": false,
+        "help": "Where the Beast data comes from: airwaves-xng, airwaves-readsb, airwaves-ultrafeeder, or the address of a receiver on your network. Set by the OpenSky setup."
+      },
+      {
+        "key": "BEASTPORT",
+        "label": "ADS-B source port",
+        "kind": "number",
+        "default": "30005",
+        "required": false,
+        "help": "30005 for apps on this device."
+      },
+      {
+        "key": "ENABLE_MLAT",
+        "label": "Enable MLAT",
+        "kind": "select",
+        "default": "false",
+        "required": false,
+        "options": [
+          "false",
+          "true"
+        ],
+        "help": "Multilateration timing for OpenSky. Needs an exact location with altitude and a source other than xng."
+      },
+      {
+        "key": "LAT",
+        "label": "Latitude",
+        "kind": "text",
+        "default": "",
+        "required": false,
+        "help": "Antenna latitude in decimal degrees. Required for MLAT. Leave blank to use the location in Settings."
+      },
+      {
+        "key": "LONG",
+        "label": "Longitude",
+        "kind": "text",
+        "default": "",
+        "required": false,
+        "help": "Antenna longitude in decimal degrees. Required for MLAT. Leave blank to use the location in Settings."
+      },
+      {
+        "key": "ALT",
+        "label": "Antenna altitude",
+        "kind": "text",
+        "default": "",
+        "required": false,
+        "help": "Antenna height above sea level in meters, as a plain number (for example 35). Leave blank to use the location in Settings."
+      },
+      {
+        "key": "TZ",
+        "label": "Timezone",
+        "kind": "text",
+        "default": "UTC",
+        "required": false
+      }
+    ],
+    "install_notes": [
+      "Needs an ADS-B source: xng with a radio on ADS-B (recommended), readsb, Ultrafeeder, or a receiver elsewhere on your network.",
+      "Sign up for a free account at https://opensky-network.org and use your user name.",
+      "Set the antenna's altitude in Settings: OpenSky won't start without it.",
+      "Your receiver appears under My OpenSky once the first data arrives.",
+      "The ADS-B Networks page shows whether OpenSky Network is receiving your data, how much this device sends it, and 24 hours of uptime."
+    ],
+    "outputs": [
+      {
+        "kind": "tracking",
+        "label": "Forwarded ADS-B data",
+        "description": "ADS-B positions fed to OpenSky Network."
+      }
+    ],
+    "tmpfs": [
+      "/run:exec,size=64M",
+      "/var/log"
+    ],
+    "requires": [
+      {
+        "kind": "beast",
+        "capability": {
+          "version": 1,
+          "transport": "tcp",
+          "radio": "1090mhz",
+          "mode": "adsb",
+          "origin": "decoder"
+        },
+        "label": "ADS-B source",
+        "description": "OpenSky Network forwards aircraft decoded by another app. xng is recommended; readsb, Ultrafeeder or a receiver elsewhere on your network work too.",
+        "host_key": "BEASTHOST",
+        "port_key": "BEASTPORT",
+        "providers": [
+          "xng",
+          "readsb",
+          "ultrafeeder"
+        ],
+        "allow_custom": true
+      }
+    ],
+    "bundled_features": [
+      {
+        "id": "adsb-networks-control-page",
+        "kind": "control_page",
+        "label": "ADS-B Networks",
+        "path": "/adsb-networks",
+        "entrypoint": "builtin:adsb-networks",
+        "description": "Adds ADS-B Networks to the sidebar: every network this device feeds, whether each one is receiving your data, MLAT, data sent and 24 hours of uptime."
+      }
+    ],
+    "links": [
+      {
+        "label": "OpenSky Network",
+        "url": "https://opensky-network.org"
+      },
+      {
+        "label": "docker-opensky-network source",
+        "url": "https://github.com/sdr-enthusiasts/docker-opensky-network"
+      }
+    ]
+  },
+  {
+    "id": "adsbhub",
+    "name": "ADSBHub Feeder",
+    "description": "Feeds ADS-B aircraft data to ADSBHub, a data exchange that gives feeders everyone else's data in return. Needs an ADSBHub station key.",
+    "long_description": "ADSBHub is an exchange: every station that feeds can download the combined feed of all the others. This app sends an SBS (BaseStation) stream from a source you pick to ADSBHub under your station's key. readsb, Ultrafeeder, the ADS-B Networks Feeder and xng (when its only mode is ADS-B) all serve SBS. ADSBHub has no status API, so the ADS-B Networks page shows the connection the client reports and the data it sends.",
+    "version": "latest-build-549",
+    "category": "feeder",
+    "image": "ghcr.io/sdr-enthusiasts/docker-adsbhub:latest-build-549",
+    "icon": null,
+    "ports": [],
+    "requires_sdr": false,
+    "sdr_types": [],
+    "env": {
+      "SBSHOST": "",
+      "SBSPORT": "30003",
+      "CLIENTKEY": "",
+      "TZ": "UTC"
+    },
+    "config_fields": [
+      {
+        "key": "CLIENTKEY",
+        "label": "ADSBHub station key",
+        "kind": "text",
+        "default": "",
+        "required": true,
+        "help": "The station's dynamic IP key from ADSBHub. Sign up, add a station set to Client, protocol SBS, feeder type Linux, and copy its key."
+      },
+      {
+        "key": "SBSHOST",
+        "label": "SBS source",
+        "kind": "text",
+        "default": "",
+        "required": false,
+        "help": "Where the SBS data comes from: airwaves-xng, airwaves-readsb, airwaves-ultrafeeder, airwaves-adsb-networks, or the address of a receiver on your network."
+      },
+      {
+        "key": "SBSPORT",
+        "label": "SBS source port",
+        "kind": "number",
+        "default": "30003",
+        "required": false,
+        "help": "30003 for apps on this device."
+      },
+      {
+        "key": "TZ",
+        "label": "Timezone",
+        "kind": "text",
+        "default": "UTC",
+        "required": false
+      }
+    ],
+    "install_notes": [
+      "Sign up at https://www.adsbhub.org, add a station (Client, SBS, Linux) and copy its dynamic IP key. The steps are at https://www.adsbhub.org/howtofeed.php.",
+      "Needs an SBS source: readsb, Ultrafeeder, the ADS-B Networks Feeder, or xng when ADS-B is its only mode.",
+      "The ADS-B Networks page shows whether ADSBHub is receiving your data, how much this device sends it, and 24 hours of uptime."
+    ],
+    "outputs": [
+      {
+        "kind": "tracking",
+        "label": "Forwarded ADS-B data",
+        "description": "ADS-B positions fed to ADSBHub."
+      }
+    ],
+    "requires": [
+      {
+        "kind": "sbs",
+        "capability": {
+          "version": 1,
+          "transport": "tcp",
+          "radio": "1090mhz",
+          "mode": "adsb",
+          "origin": "decoder"
+        },
+        "label": "SBS source",
+        "description": "ADSBHub takes aircraft in SBS (BaseStation) format from another app. readsb, Ultrafeeder and the ADS-B Networks Feeder serve it; xng does when ADS-B is its only mode.",
+        "host_key": "SBSHOST",
+        "port_key": "SBSPORT",
+        "providers": [
+          "xng",
+          "readsb",
+          "ultrafeeder",
+          "adsb-networks"
+        ],
+        "allow_custom": true
+      }
+    ],
+    "bundled_features": [
+      {
+        "id": "adsb-networks-control-page",
+        "kind": "control_page",
+        "label": "ADS-B Networks",
+        "path": "/adsb-networks",
+        "entrypoint": "builtin:adsb-networks",
+        "description": "Adds ADS-B Networks to the sidebar: every network this device feeds, whether each one is receiving your data, MLAT, data sent and 24 hours of uptime."
+      }
+    ],
+    "links": [
+      {
+        "label": "How to feed ADSBHub",
+        "url": "https://www.adsbhub.org/howtofeed.php"
+      },
+      {
+        "label": "docker-adsbhub source",
+        "url": "https://github.com/sdr-enthusiasts/docker-adsbhub"
+      }
+    ]
+  },
+  {
+    "id": "radarvirtuel",
+    "name": "RadarVirtuel Feeder",
+    "description": "Feeds ADS-B aircraft data to RadarVirtuel from an ADS-B source on this device, with optional MLAT. Asks for a contributor name and email.",
+    "long_description": "RadarVirtuel is a community flight tracker from France. This app runs RadarVirtuel's feeder on a Beast stream from a source you pick (xng is recommended; readsb, Ultrafeeder or a receiver elsewhere on your network also work). RadarVirtuel asks every contributor for a name and an email address, which this app sends to RadarVirtuel. The station's ID is kept in a volume, so it stays the same after reinstalls. The client prints a link to claim the station, which the ADS-B Networks page shows along with the station's page.",
+    "version": "latest-build-827",
+    "category": "feeder",
+    "image": "ghcr.io/sdr-enthusiasts/docker-radarvirtuel:latest-build-827",
+    "icon": null,
+    "ports": [],
+    "requires_sdr": false,
+    "sdr_types": [],
+    "env": {
+      "BEASTHOST": "",
+      "BEASTPORT": "30005",
+      "RV_CONTRIB_NAME": "",
+      "RV_CONTRIB_EMAIL": "",
+      "LAT": "",
+      "LON": "",
+      "ALT_M": "",
+      "RV_STATION_UID": "",
+      "ENABLE_MLAT": "off",
+      "PRIVATE_MLAT": "off",
+      "VERBOSE": "off",
+      "TZ": "UTC"
+    },
+    "config_fields": [
+      {
+        "key": "RV_CONTRIB_NAME",
+        "label": "Contributor name",
+        "kind": "text",
+        "default": "",
+        "required": true,
+        "help": "Shown to RadarVirtuel as the station's contributor. Letters, digits, spaces, @ _ . and - only."
+      },
+      {
+        "key": "RV_CONTRIB_EMAIL",
+        "label": "Contributor email",
+        "kind": "text",
+        "default": "",
+        "required": true,
+        "help": "RadarVirtuel uses it to contact you about the station. It is sent to RadarVirtuel."
+      },
+      {
+        "key": "RV_STATION_UID",
+        "label": "Station ID",
+        "kind": "text",
+        "default": "",
+        "required": false,
+        "help": "Leave blank: an ID is made and kept in the app's volume. Paste the ID of an earlier RadarVirtuel station to carry it over."
+      },
+      {
+        "key": "BEASTHOST",
+        "label": "ADS-B source",
+        "kind": "text",
+        "default": "",
+        "required": false,
+        "help": "Where the Beast data comes from: airwaves-xng, airwaves-readsb, airwaves-ultrafeeder, or the address of a receiver on your network. Set by the RadarVirtuel setup."
+      },
+      {
+        "key": "BEASTPORT",
+        "label": "ADS-B source port",
+        "kind": "number",
+        "default": "30005",
+        "required": false,
+        "help": "30005 for apps on this device."
+      },
+      {
+        "key": "ENABLE_MLAT",
+        "label": "Enable MLAT",
+        "kind": "select",
+        "default": "off",
+        "required": false,
+        "options": [
+          "off",
+          "on"
+        ],
+        "help": "Multilateration timing for RadarVirtuel. Needs an exact location and a source other than xng."
+      },
+      {
+        "key": "LAT",
+        "label": "Latitude",
+        "kind": "text",
+        "default": "",
+        "required": false,
+        "help": "Antenna latitude in decimal degrees. Required for MLAT. Leave blank to use the location in Settings."
+      },
+      {
+        "key": "LON",
+        "label": "Longitude",
+        "kind": "text",
+        "default": "",
+        "required": false,
+        "help": "Antenna longitude in decimal degrees. Required for MLAT. Leave blank to use the location in Settings."
+      },
+      {
+        "key": "ALT_M",
+        "label": "Antenna altitude",
+        "kind": "text",
+        "default": "",
+        "required": false,
+        "help": "Antenna height above sea level in meters, as a plain number (for example 35). Leave blank to use the location in Settings."
+      },
+      {
+        "key": "TZ",
+        "label": "Timezone",
+        "kind": "text",
+        "default": "UTC",
+        "required": false
+      }
+    ],
+    "install_notes": [
+      "Needs an ADS-B source: xng with a radio on ADS-B (recommended), readsb, Ultrafeeder, or a receiver elsewhere on your network.",
+      "RadarVirtuel needs a contributor name and email; both are sent to RadarVirtuel.",
+      "Once it runs, the ADS-B Networks page shows the link to claim your station.",
+      "The ADS-B Networks page shows whether RadarVirtuel is receiving your data, how much this device sends it, and 24 hours of uptime."
+    ],
+    "outputs": [
+      {
+        "kind": "tracking",
+        "label": "Forwarded ADS-B data",
+        "description": "ADS-B positions fed to RadarVirtuel."
+      }
+    ],
+    "volumes": [
+      "airwaves-radarvirtuel-data:/data"
+    ],
+    "tmpfs": [
+      "/tmp"
+    ],
+    "requires": [
+      {
+        "kind": "beast",
+        "capability": {
+          "version": 1,
+          "transport": "tcp",
+          "radio": "1090mhz",
+          "mode": "adsb",
+          "origin": "decoder"
+        },
+        "label": "ADS-B source",
+        "description": "RadarVirtuel forwards aircraft decoded by another app. xng is recommended; readsb, Ultrafeeder or a receiver elsewhere on your network work too.",
+        "host_key": "BEASTHOST",
+        "port_key": "BEASTPORT",
+        "providers": [
+          "xng",
+          "readsb",
+          "ultrafeeder"
+        ],
+        "allow_custom": true
+      }
+    ],
+    "bundled_features": [
+      {
+        "id": "adsb-networks-control-page",
+        "kind": "control_page",
+        "label": "ADS-B Networks",
+        "path": "/adsb-networks",
+        "entrypoint": "builtin:adsb-networks",
+        "description": "Adds ADS-B Networks to the sidebar: every network this device feeds, whether each one is receiving your data, MLAT, data sent and 24 hours of uptime."
+      }
+    ],
+    "links": [
+      {
+        "label": "RadarVirtuel",
+        "url": "https://www.radarvirtuel.com"
+      },
+      {
+        "label": "docker-radarvirtuel source",
+        "url": "https://github.com/sdr-enthusiasts/docker-radarvirtuel"
+      }
+    ]
+  },
+  {
+    "id": "radar1090-uk",
+    "name": "1090MHz UK Feeder",
+    "description": "Feeds ADS-B aircraft data to the 1090MHz UK network (UK, Ireland and nearby) from an ADS-B source on this device. Needs a sharing key from 1090MHz UK.",
+    "long_description": "1090MHz UK is a volunteer-run network for the UK, Ireland and neighboring areas. Its operator hands out sharing keys by email: send the station name you want (3 to 9 characters) and the antenna's latitude and longitude, and you get a key in the form 0x7A3DF151D95F3E9A, sometimes with a passphrase. This app runs the 1090MHz UK feeder on Beast data from a source you pick; it reads port 30005, so a receiver elsewhere on your network must serve Beast there. The ADS-B Networks page links to the station's status page for your key.",
+    "version": "latest-build-340",
+    "category": "feeder",
+    "image": "ghcr.io/sdr-enthusiasts/docker-radar1090:latest-build-340",
+    "icon": null,
+    "ports": [],
+    "requires_sdr": false,
+    "sdr_types": [],
+    "env": {
+      "BEASTHOST": "",
+      "RADAR1090_KEY": "",
+      "HMAC_KEY": "",
+      "TZ": "UTC"
+    },
+    "config_fields": [
+      {
+        "key": "RADAR1090_KEY",
+        "label": "1090MHz UK sharing key",
+        "kind": "text",
+        "default": "",
+        "required": true,
+        "help": "The key 1090MHz UK sent you, like 0x7A3DF151D95F3E9A."
+      },
+      {
+        "key": "HMAC_KEY",
+        "label": "Passphrase",
+        "kind": "text",
+        "default": "",
+        "required": false,
+        "help": "Only if 1090MHz UK sent you a passphrase with the key."
+      },
+      {
+        "key": "BEASTHOST",
+        "label": "ADS-B source",
+        "kind": "text",
+        "default": "",
+        "required": false,
+        "help": "Where the Beast data comes from: airwaves-xng, airwaves-readsb, airwaves-ultrafeeder, or the address of a receiver on your network (Beast on port 30005)."
+      },
+      {
+        "key": "TZ",
+        "label": "Timezone",
+        "kind": "text",
+        "default": "UTC",
+        "required": false
+      }
+    ],
+    "install_notes": [
+      "Needs an ADS-B source: xng with a radio on ADS-B (recommended), readsb, Ultrafeeder, or a receiver elsewhere on your network.",
+      "Ask 1090MHz UK for a sharing key: see https://www.1090mhz.uk for the contact, and send your station name (3 to 9 characters) and the antenna's latitude and longitude.",
+      "Coverage is the UK, Ireland and nearby areas.",
+      "The ADS-B Networks page shows whether 1090MHz UK is receiving your data, how much this device sends it, and 24 hours of uptime."
+    ],
+    "outputs": [
+      {
+        "kind": "tracking",
+        "label": "Forwarded ADS-B data",
+        "description": "ADS-B positions fed to 1090MHz UK."
+      }
+    ],
+    "tmpfs": [
+      "/run:exec,size=256M",
+      "/tmp:size=128M",
+      "/var/log:size=32M"
+    ],
+    "requires": [
+      {
+        "kind": "beast",
+        "capability": {
+          "version": 1,
+          "transport": "tcp",
+          "radio": "1090mhz",
+          "mode": "adsb",
+          "origin": "decoder"
+        },
+        "label": "ADS-B source",
+        "description": "1090MHz UK forwards aircraft decoded by another app. xng is recommended; readsb, Ultrafeeder or a receiver elsewhere on your network work too.",
+        "host_key": "BEASTHOST",
+        "providers": [
+          "xng",
+          "readsb",
+          "ultrafeeder"
+        ],
+        "allow_custom": true
+      }
+    ],
+    "bundled_features": [
+      {
+        "id": "adsb-networks-control-page",
+        "kind": "control_page",
+        "label": "ADS-B Networks",
+        "path": "/adsb-networks",
+        "entrypoint": "builtin:adsb-networks",
+        "description": "Adds ADS-B Networks to the sidebar: every network this device feeds, whether each one is receiving your data, MLAT, data sent and 24 hours of uptime."
+      }
+    ],
+    "links": [
+      {
+        "label": "1090MHz UK",
+        "url": "https://www.1090mhz.uk"
+      },
+      {
+        "label": "docker-radar1090 source",
+        "url": "https://github.com/sdr-enthusiasts/docker-radar1090"
+      }
+    ]
+  },
+  {
+    "id": "sdrmap",
+    "name": "sdrmap Feeder",
+    "description": "Feeds ADS-B aircraft data to sdrmap from an ADS-B source on this device, with optional MLAT. Needs sdrmap feeder credentials.",
+    "long_description": "sdrmap is a community map from Germany for ADS-B and other radio data. This app runs sdrmap's feeder on a Beast stream from a source you pick (xng is recommended; readsb, Ultrafeeder or a receiver elsewhere on your network also work), with the user name and password sdrmap gives feeders. System details are not shared unless you turn that on. The ADS-B Networks page shows whether the last upload to sdrmap went through and links to your station on the map.",
+    "version": "latest-build-123",
+    "category": "feeder",
+    "image": "ghcr.io/sdr-enthusiasts/docker-sdrmap:latest-build-123",
+    "icon": null,
+    "ports": [],
+    "requires_sdr": false,
+    "sdr_types": [],
+    "env": {
+      "BEASTHOST": "",
+      "BEASTPORT": "30005",
+      "SMUSERNAME": "",
+      "SMPASSWORD": "",
+      "LAT": "",
+      "LON": "",
+      "ALT": "",
+      "MLAT": "false",
+      "MLAT_PRIVACY": "false",
+      "SEND_SYSINFO": "false",
+      "TZ": "UTC"
+    },
+    "config_fields": [
+      {
+        "key": "SMUSERNAME",
+        "label": "sdrmap user name",
+        "kind": "text",
+        "default": "",
+        "required": true,
+        "help": "The feeder user name from sdrmap."
+      },
+      {
+        "key": "SMPASSWORD",
+        "label": "sdrmap password",
+        "kind": "text",
+        "default": "",
+        "required": true,
+        "help": "The feeder password from sdrmap."
+      },
+      {
+        "key": "BEASTHOST",
+        "label": "ADS-B source",
+        "kind": "text",
+        "default": "",
+        "required": false,
+        "help": "Where the Beast data comes from: airwaves-xng, airwaves-readsb, airwaves-ultrafeeder, or the address of a receiver on your network. Set by the sdrmap setup."
+      },
+      {
+        "key": "BEASTPORT",
+        "label": "ADS-B source port",
+        "kind": "number",
+        "default": "30005",
+        "required": false,
+        "help": "30005 for apps on this device."
+      },
+      {
+        "key": "MLAT",
+        "label": "Enable MLAT",
+        "kind": "select",
+        "default": "false",
+        "required": false,
+        "options": [
+          "false",
+          "true"
+        ],
+        "help": "Multilateration timing for sdrmap. Needs an exact location and a source other than xng."
+      },
+      {
+        "key": "MLAT_PRIVACY",
+        "label": "Hide station on the map",
+        "kind": "select",
+        "default": "false",
+        "required": false,
+        "options": [
+          "false",
+          "true"
+        ],
+        "help": "Hide your station's position on the sdrmap website."
+      },
+      {
+        "key": "SEND_SYSINFO",
+        "label": "Share system details",
+        "kind": "select",
+        "default": "false",
+        "required": false,
+        "options": [
+          "false",
+          "true"
+        ],
+        "help": "Send CPU, memory and software versions to sdrmap, which may show them on its site."
+      },
+      {
+        "key": "LAT",
+        "label": "Latitude",
+        "kind": "text",
+        "default": "",
+        "required": false,
+        "help": "Antenna latitude in decimal degrees. Required for MLAT. Leave blank to use the location in Settings."
+      },
+      {
+        "key": "LON",
+        "label": "Longitude",
+        "kind": "text",
+        "default": "",
+        "required": false,
+        "help": "Antenna longitude in decimal degrees. Required for MLAT. Leave blank to use the location in Settings."
+      },
+      {
+        "key": "ALT",
+        "label": "Antenna altitude",
+        "kind": "text",
+        "default": "",
+        "required": false,
+        "help": "Antenna height above sea level in meters, as a plain number (for example 35). Leave blank to use the location in Settings."
+      },
+      {
+        "key": "TZ",
+        "label": "Timezone",
+        "kind": "text",
+        "default": "UTC",
+        "required": false
+      }
+    ],
+    "install_notes": [
+      "Needs an ADS-B source: xng with a radio on ADS-B (recommended), readsb, Ultrafeeder, or a receiver elsewhere on your network.",
+      "Get feeder credentials as described at https://github.com/sdrmap/docs/wiki/2.1-Feeding.",
+      "The ADS-B Networks page shows whether sdrmap is receiving your data, how much this device sends it, and 24 hours of uptime."
+    ],
+    "outputs": [
+      {
+        "kind": "tracking",
+        "label": "Forwarded ADS-B data",
+        "description": "ADS-B positions fed to sdrmap."
+      }
+    ],
+    "tmpfs": [
+      "/tmp",
+      "/run:exec,size=64M",
+      "/var/log"
+    ],
+    "requires": [
+      {
+        "kind": "beast",
+        "capability": {
+          "version": 1,
+          "transport": "tcp",
+          "radio": "1090mhz",
+          "mode": "adsb",
+          "origin": "decoder"
+        },
+        "label": "ADS-B source",
+        "description": "sdrmap forwards aircraft decoded by another app. xng is recommended; readsb, Ultrafeeder or a receiver elsewhere on your network work too.",
+        "host_key": "BEASTHOST",
+        "port_key": "BEASTPORT",
+        "providers": [
+          "xng",
+          "readsb",
+          "ultrafeeder"
+        ],
+        "allow_custom": true
+      }
+    ],
+    "bundled_features": [
+      {
+        "id": "adsb-networks-control-page",
+        "kind": "control_page",
+        "label": "ADS-B Networks",
+        "path": "/adsb-networks",
+        "entrypoint": "builtin:adsb-networks",
+        "description": "Adds ADS-B Networks to the sidebar: every network this device feeds, whether each one is receiving your data, MLAT, data sent and 24 hours of uptime."
+      }
+    ],
+    "links": [
+      {
+        "label": "sdrmap",
+        "url": "https://sdrmap.org"
+      },
+      {
+        "label": "Feeding sdrmap",
+        "url": "https://github.com/sdrmap/docs/wiki/2.1-Feeding"
+      },
+      {
+        "label": "docker-sdrmap source",
+        "url": "https://github.com/sdr-enthusiasts/docker-sdrmap"
       }
     ]
   }

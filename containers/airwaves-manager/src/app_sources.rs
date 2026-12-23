@@ -31,6 +31,13 @@ use crate::AppState;
 const PREFIX: &str = "airwaves-";
 /// The port xng opens its Beast output on (`xng::Outputs.beast`).
 const BEAST_PORT: u16 = 30005;
+/// The port xng opens its SBS output on (`xng::Outputs.sbs`).
+const SBS_PORT: u16 = 30003;
+
+/// Kinds xng serves from its own ADS-B decoding (readiness depends on its radios).
+fn xng_kind(kind: &str) -> bool {
+    matches!(kind, "beast" | "sbs")
+}
 
 #[derive(Debug, Serialize, Clone, PartialEq)]
 pub struct Candidate {
@@ -211,7 +218,7 @@ pub fn candidates(
                 ));
                 c.action = Some("configure");
                 c.action_path = Some("/apps");
-            } else if a.id == crate::xng::APP_ID && req.kind == "beast" {
+            } else if a.id == crate::xng::APP_ID && xng_kind(&req.kind) {
                 if facts.xng.unsafe_source {
                     c.ready = false;
                     c.note = Some("Use one live 1090 MHz receiver without UAT or HFDL in xng, or choose another ADS-B source. Mixed display frames cannot be forwarded.".into());
@@ -225,8 +232,15 @@ pub fn candidates(
                     );
                     c.action = Some("configure");
                     c.action_path = Some("/airframes");
-                } else if !facts.xng.beast {
+                } else if req.kind == "sbs" && !facts.xng.only_adsb {
+                    c.ready = false;
+                    c.note = Some("xng decodes other modes here too and would put their positions on its SBS output. Choose readsb, Ultrafeeder or the ADS-B Networks Feeder, or make ADS-B xng's only mode.".into());
+                    c.action = Some("configure");
+                    c.action_path = Some("/airframes");
+                } else if req.kind == "beast" && !facts.xng.beast {
                     c.note = Some("xng restarts once to turn on its Beast output.".into());
+                } else if req.kind == "sbs" && !facts.xng.sbs {
+                    c.note = Some("xng restarts once to turn on its SBS output.".into());
                 }
             }
             c
@@ -284,7 +298,7 @@ pub fn check(
         {
             env.insert(req.host_key.clone(), normalized.clone());
             normalized
-        } else if req.kind == "beast" && xng_host(&host) {
+        } else if xng_kind(&req.kind) && xng_host(&host) {
             env.insert(req.host_key.clone(), "airwaves-xng".into());
             "airwaves-xng".to_string()
         } else {
@@ -329,7 +343,12 @@ pub fn check(
             if let Some(pk) = &req.port_key {
                 env.insert(pk.clone(), c.port.to_string());
             }
-            if c.app_id == crate::xng::APP_ID && req.kind == "beast" && !facts.xng.beast {
+            let output_off = match req.kind.as_str() {
+                "beast" => !facts.xng.beast,
+                "sbs" => !facts.xng.sbs,
+                _ => false,
+            };
+            if c.app_id == crate::xng::APP_ID && output_off && !reapply.contains(&c.app_id) {
                 reapply.push(c.app_id.clone());
             }
             continue;
@@ -378,13 +397,15 @@ pub async fn facts(state: &AppState, config: &AirwavesConfig) -> Facts {
     // The station file says what xng starts with, not what the running xng
     // does (a re-apply can write the file and then fail to pull the image):
     // count Beast as on only when the running xng answers on its port.
+    let running = states
+        .get(crate::xng::APP_ID)
+        .is_some_and(|s| s == "running");
+    let host = format!("{PREFIX}{}", crate::xng::APP_ID);
     if xng.beast {
-        let running = states
-            .get(crate::xng::APP_ID)
-            .is_some_and(|s| s == "running");
-        xng.beast = running
-            && crate::planewatch::reachable(&format!("{PREFIX}{}", crate::xng::APP_ID), BEAST_PORT)
-                .await;
+        xng.beast = running && crate::planewatch::reachable(&host, BEAST_PORT).await;
+    }
+    if xng.sbs {
+        xng.sbs = running && crate::planewatch::reachable(&host, SBS_PORT).await;
     }
     Facts {
         installed: crate::handlers::apps::recorded_app_ids(config),
@@ -628,6 +649,7 @@ mod tests {
             adsb: true,
             beast: false,
             unsafe_source: false,
+            ..Default::default()
         };
         let c = &candidates(&f.requires[0], &catalog(), "feeder", &facts)[0];
         assert!(c.ready && c.note.is_some());
@@ -673,6 +695,7 @@ mod tests {
                 adsb: true,
                 beast: false,
                 unsafe_source: false,
+                ..Default::default()
             },
             ..Default::default()
         };

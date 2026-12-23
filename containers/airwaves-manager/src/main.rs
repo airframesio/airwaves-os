@@ -9,6 +9,7 @@ use tracing_subscriber::{layer::SubscriberExt, util::SubscriberInitExt};
 
 mod adapters;
 mod airframes;
+mod adsb_networks;
 mod airplaneslive;
 mod airspy_probe;
 mod app_sources;

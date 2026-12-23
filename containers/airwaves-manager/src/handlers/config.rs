@@ -43,6 +43,8 @@ pub(super) fn is_sensitive_key(key: &str) -> bool {
         return false;
     }
     k == "key"
+        // ADS-B network clients: Flightradar24, Plane Finder, ADSBHub.
+        || matches!(k.as_str(), "fr24key" | "fr24key_uat" | "sharecode" | "clientkey")
         || k == "psk"
         || k == "apikey"
         || k.ends_with("_pass")
