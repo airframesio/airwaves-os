@@ -86,6 +86,20 @@ keys never shown whole) and records AirNav/OpenSky IDs the clients make.
 `src/feeder_stats.rs` holds the parts other network lists reuse. Control app:
 ADS-B networks page.
 
+AIS networks (`src/ais_networks.rs`, `data/ais-networks.json`; docs/AIS-NETWORKS.md):
+21 ship tracking networks, all fed by one app, the AIS Networks Feeder
+(catalog id `ais-networks`, AIS-catcher with no radio), which reads NMEA over
+TCP (`requires` kind `nmea`, port 10110: xng while a radio is on AIS, the
+AIS-catcher app with `-S 10110`, or a LAN receiver). `AIRWAVES_AIS_NETWORKS`
+plus `AIS_<ID>_<FIELD>` settings (ports, hosts, station names; `_KEY` is
+secret) become AIS-catcher's own config file `ais-networks.json` in the app
+directory (0600, mounted read-only, commit/rollback like auto_rx; written again
+by reconcile), so keys stay out of the container env. Airframes is refused when
+the source is xng (xng feeds it natively). `src/ais_stats.rs` reads the
+feeder's `/api/output_stats.json` (outputs labelled by network id) each minute
+for `GET /api/v1/ais-networks` (same row shape as ADS-B; keys never shown).
+Control app: AIS networks page.
+
 ## App catalog
 
 How to write a catalog entry, native screens (`control_page`), the app's own

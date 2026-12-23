@@ -37,7 +37,7 @@ pub const REDACTED: &str = "__REDACTED__";
 
 /// Whether a JSON key names a secret (API keys, feeder sharing keys, WiFi
 /// PSKs/passwords, tokens) rather than benign data like `hostname` or `id`.
-pub(super) fn is_sensitive_key(key: &str) -> bool {
+pub(crate) fn is_sensitive_key(key: &str) -> bool {
     let k = key.to_ascii_lowercase();
     if k.contains("public") {
         return false;

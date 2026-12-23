@@ -733,7 +733,7 @@ impl Drop for StationCfg {
 /// Replace `path` atomically with `bytes`, readable only by its owner: a new
 /// file of our own (unique name, created exclusively, mode 0600 from the
 /// start), synced, then renamed over `path`.
-fn write_private(path: &std::path::Path, bytes: &[u8]) -> std::io::Result<()> {
+pub(crate) fn write_private(path: &std::path::Path, bytes: &[u8]) -> std::io::Result<()> {
     use std::io::Write;
     static SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
     let dir = path.parent().unwrap_or(std::path::Path::new("."));

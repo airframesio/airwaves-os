@@ -62,6 +62,10 @@ fn runtime_env_for_app(app: &CatalogApp) -> HashMap<String, String> {
     if app.id == crate::autorx::APP_ID {
         crate::autorx::strip_secrets(&mut env);
     }
+    // The AIS relay reads its file; its networks and keys stay out of the container.
+    if app.id == crate::ais_networks::RELAY_APP {
+        crate::ais_networks::runtime_env(&mut env);
+    }
 
     env
 }
