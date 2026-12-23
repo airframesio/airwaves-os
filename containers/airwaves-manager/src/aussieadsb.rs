@@ -13,8 +13,8 @@
 //!   `Port` and `Connected`.
 //!
 //! The person's name, email and suburb go to AussieADSB only. The relay
-//! keeps the key (as the network's feeder ID, also its MLAT name) and the
-//! port (`AIRWAVES_FEED_PORTS`).
+//! keeps the key (the network's feeder ID, also its MLAT name) in the secret
+//! setting `AUSSIEADSB_KEY` and the port in `AIRWAVES_FEED_PORTS`.
 
 use std::collections::HashMap;
 use std::time::{Duration, Instant};
@@ -189,13 +189,28 @@ async fn exchange(msg: &Value) -> Result<Value, String> {
         .map_err(|_| "AussieADSB didn't answer in time. Try again in a minute.".to_string())?
 }
 
-/// Status answers by key, with when they were asked.
-type StatusCache = HashMap<String, (Instant, Result<Station, String>)>;
+/// A status answer and when AussieADSB gave it.
+#[derive(Debug, Clone)]
+pub struct Answer {
+    at: Instant,
+    pub checked_at: chrono::DateTime<chrono::Utc>,
+    pub result: Result<Station, String>,
+}
+
+impl Answer {
+    fn now(result: Result<Station, String>) -> Self {
+        Self { at: Instant::now(), checked_at: chrono::Utc::now(), result }
+    }
+}
+
+/// Status answers by key.
+type StatusCache = HashMap<String, Answer>;
 static STATUS: Mutex<Option<StatusCache>> = Mutex::const_new(None);
 
 /// The station's name, feed port and whether AussieADSB hears it now
 /// (answers are kept a few minutes; the stats sampler asks every minute).
-pub async fn status(key: &str) -> Result<Station, String> {
+/// A kept answer keeps the time it was given.
+pub async fn status(key: &str) -> Answer {
     ask_status(key, false).await
 }
 
@@ -205,16 +220,16 @@ fn still_good(age: Duration, r: &Result<Station, String>) -> bool {
     age < if r.is_ok() { STATUS_CACHE } else { ERROR_CACHE }
 }
 
-async fn ask_status(key: &str, fresh: bool) -> Result<Station, String> {
+async fn ask_status(key: &str, fresh: bool) -> Answer {
     let key = key.trim();
     if !crate::adsb_networks::valid_feeder_id(key) {
-        return Err("That isn't an AussieADSB key: it has 8 to 64 letters, digits and dashes.".into());
+        return Answer::now(Err("That isn't an AussieADSB key: it has 8 to 64 letters, digits and dashes.".into()));
     }
     if !fresh {
         let cache = STATUS.lock().await;
-        if let Some((at, r)) = cache.as_ref().and_then(|c| c.get(key)) {
-            if still_good(at.elapsed(), r) {
-                return r.clone();
+        if let Some(a) = cache.as_ref().and_then(|c| c.get(key)) {
+            if still_good(a.at.elapsed(), &a.result) {
+                return a.clone();
             }
         }
     }
@@ -223,13 +238,14 @@ async fn ask_status(key: &str, fresh: bool) -> Result<Station, String> {
     let r = exchange(&status_message(key)).await.and_then(|reply| {
         parse_status(key, &reply).ok_or_else(|| "AussieADSB doesn't know that key.".to_string())
     });
+    let answer = Answer::now(r);
     let mut cache = STATUS.lock().await;
     let cache = cache.get_or_insert_with(HashMap::new);
-    let kept = cache.get(key).map(|(at, old)| (at.elapsed(), old));
-    if replaces(kept, &r) {
-        cache.insert(key.to_string(), (Instant::now(), r.clone()));
+    let kept = cache.get(key).map(|a| (a.at.elapsed(), &a.result));
+    if replaces(kept, &answer.result) {
+        cache.insert(key.to_string(), answer.clone());
     }
-    r
+    answer
 }
 
 /// Whether a new answer is kept: a failure doesn't replace a good answer
@@ -246,7 +262,8 @@ pub async fn post_register(Json(req): Json<RegisterRequest>) -> Result<Json<Stat
     let station = parse_register(&reply).ok_or_else(|| {
         AppError::BadRequest("AussieADSB didn't register the station. Try again later.".into())
     })?;
-    tracing::info!("Registered with AussieADSB as {} (port {})", station.name, station.port);
+    // The name is the suburb's: it stays out of the device's logs.
+    tracing::info!("Registered with AussieADSB (port {})", station.port);
     Ok(Json(station))
 }
 
@@ -254,7 +271,7 @@ pub async fn post_register(Json(req): Json<RegisterRequest>) -> Result<Json<Stat
 /// Always asks AussieADSB, so a retry after an outage isn't answered from
 /// the kept failure.
 pub async fn post_lookup(Json(req): Json<LookupRequest>) -> Result<Json<Station>, AppError> {
-    ask_status(&req.key, true).await.map(Json).map_err(AppError::BadRequest)
+    ask_status(&req.key, true).await.result.map(Json).map_err(AppError::BadRequest)
 }
 
 #[cfg(test)]

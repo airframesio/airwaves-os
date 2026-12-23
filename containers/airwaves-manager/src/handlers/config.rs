@@ -130,12 +130,39 @@ impl LogFilter {
     }
 }
 
+/// Secrets long enough to be found inside other values without false hits;
+/// short codes (an APRS passcode) are only masked as whole values.
+const MIN_EMBEDDED: usize = 12;
+
+/// The secret values of one object (an app's env) that other settings next
+/// to them may carry: the relay's `ULTRAFEEDER_CONFIG` holds a registered
+/// station's key. Longest first, so one secret inside another can't leave
+/// part of it showing.
+fn embedded_secrets(map: &serde_json::Map<String, Value>) -> Vec<String> {
+    let mut secrets: Vec<String> = map
+        .iter()
+        .filter(|(k, _)| is_sensitive_key(k))
+        .filter_map(|(_, v)| v.as_str())
+        .filter(|s| s.len() >= MIN_EMBEDDED && *s != REDACTED)
+        .map(str::to_owned)
+        .collect();
+    secrets.sort_by_key(|s| std::cmp::Reverse(s.len()));
+    secrets
+}
+
+fn mask_embedded(value: &str, secrets: &[String]) -> String {
+    secrets.iter().fold(value.to_owned(), |v, s| v.replace(s.as_str(), REDACTED))
+}
+
 fn redact_secrets(value: &mut Value) {
     match value {
         Value::Object(map) => {
+            let secrets = embedded_secrets(map);
             for (k, v) in map.iter_mut() {
                 if is_sensitive_key(k) && !v.is_null() && v != "" {
                     *v = Value::String(REDACTED.to_string());
+                } else if let Some(s) = v.as_str().filter(|s| secrets.iter().any(|x| s.contains(x.as_str()))) {
+                    *v = Value::String(mask_embedded(s, &secrets));
                 } else {
                     redact_secrets(v);
                 }
@@ -162,6 +189,15 @@ fn restore_redacted(uploaded: &mut Value, current: &Value) {
                     match current.get(k) {
                         Some(cur) => *v = cur.clone(),
                         None => orphaned.push(k.clone()),
+                    }
+                } else if let Some(s) = v.as_str().filter(|s| s.contains(REDACTED)) {
+                    // A setting with a key masked inside it: the stored value
+                    // when that is what was masked. Anything else can't be
+                    // filled in, so it's dropped rather than saved masked.
+                    let secrets = current.as_object().map(embedded_secrets).unwrap_or_default();
+                    match current.get(k).and_then(Value::as_str) {
+                        Some(cur) if mask_embedded(cur, &secrets) == s => *v = Value::String(cur.to_owned()),
+                        _ => orphaned.push(k.clone()),
                     }
                 } else {
                     restore_redacted(v, current.get(k).unwrap_or(&Value::Null));
@@ -334,5 +370,37 @@ mod tests {
         restore_redacted(&mut uploaded, &current);
         assert_eq!(uploaded["aggregators"]["fr24"]["api_key"], "abc123");
         assert!(uploaded["aggregators"]["new"].get("api_key").is_none());
+    }
+
+    #[test]
+    fn keys_copied_into_other_settings_are_masked_and_restored() {
+        let key = "3f2a9c1e-77b0-4d1a-9b8e-0c5d2e6f1a44";
+        let cfg = format!("adsb,aussieadsb.com,41234,beast_reduce_plus_out,uuid={key};mlat,aussieadsb.com,30000,name={key},uuid={key}");
+        let stored = json!([{"id": "adsb-networks", "env": {
+            "AUSSIEADSB_KEY": key,
+            "ULTRAFEEDER_CONFIG": cfg,
+            "APRS_PASS": "12345",
+            "BEASTPORT": "12345",
+        }}]);
+        let mut view = stored.clone();
+        redact_secrets(&mut view);
+        let env = &view[0]["env"];
+        assert_eq!(env["AUSSIEADSB_KEY"], REDACTED);
+        let shown = env["ULTRAFEEDER_CONFIG"].as_str().unwrap();
+        assert!(!shown.contains(key), "{shown}");
+        assert!(shown.contains("aussieadsb.com,41234") && shown.contains("name=__REDACTED__"), "{shown}");
+        // Short codes are only masked whole, never inside other values.
+        assert_eq!(env["BEASTPORT"], "12345");
+
+        // Saving the view back keeps the stored values.
+        let mut back = view.clone();
+        restore_redacted(&mut back, &stored);
+        assert_eq!(back, stored);
+        // A masked value that was changed can't be filled in: it's dropped.
+        let mut edited = view.clone();
+        edited[0]["env"]["ULTRAFEEDER_CONFIG"] = json!("adsb,example.org,30004,beast_out,uuid=__REDACTED__");
+        restore_redacted(&mut edited, &stored);
+        assert!(edited[0]["env"].get("ULTRAFEEDER_CONFIG").is_none());
+        assert_eq!(edited[0]["env"]["AUSSIEADSB_KEY"], key);
     }
 }

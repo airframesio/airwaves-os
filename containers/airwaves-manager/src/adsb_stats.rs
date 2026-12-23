@@ -430,10 +430,17 @@ async fn read_relay(
     for id in &plan.networks {
         let Some(n) = adsb_networks::by_id(id) else { continue };
         let mut r = Reading::default();
-        if let (Some(p), Some(b)) = (&prom, adsb_networks::beast_endpoint(n, &plan)) {
-            let secs = p.connectors.get(&(b.host.clone(), b.port.to_string())).copied();
-            r.up = Some(secs.is_some_and(|s| s > 0));
-            r.connected_for_s = secs.filter(|s| *s > 0);
+        match (&prom, adsb_networks::beast_endpoint(n, &plan)) {
+            (Some(p), Some(b)) => {
+                let secs = p.connectors.get(&(b.host.clone(), b.port.to_string())).copied();
+                r.up = Some(secs.is_some_and(|s| s > 0));
+                r.connected_for_s = secs.filter(|s| *s > 0);
+            }
+            // A registered station whose feed port is missing (a restored
+            // backup without it) isn't fed by the relay, whatever the
+            // network says about the key.
+            (Some(_), None) if adsb_networks::registered(n) => r.up = Some(false),
+            _ => {}
         }
         if plan.mlat.contains(id) {
             if let Some(m) = &n.mlat {
@@ -903,11 +910,12 @@ async fn network_check(url: &'static str) -> NetworkCheck {
 
 /// AussieADSB says whether it hears a station, by the station's key.
 async fn aussieadsb_check(key: &str) -> NetworkCheck {
+    let answer = crate::aussieadsb::status(key).await;
     let mut check = NetworkCheck {
-        checked_at: Utc::now().to_rfc3339(),
+        checked_at: answer.checked_at.to_rfc3339(),
         ..Default::default()
     };
-    match crate::aussieadsb::status(key).await {
+    match answer.result {
         Ok(s) => check.feed = s.connected,
         Err(e) => check.error = Some(e),
     }

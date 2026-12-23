@@ -35,6 +35,13 @@ pub const IDS_KEY: &str = "AIRWAVES_FEEDER_IDS";
 /// Feed port per network that assigns one at registration: `aussieadsb=41234`.
 pub const PORTS_KEY: &str = "AIRWAVES_FEED_PORTS";
 
+/// The secret setting that holds a registered station's key
+/// (`AUSSIEADSB_KEY`). Like other networks' keys it is masked in the
+/// config, backups and app logs, so it is kept out of [`IDS_KEY`].
+pub fn station_key_setting(id: &str) -> String {
+    format!("{}_KEY", id.to_ascii_uppercase().replace('-', "_"))
+}
+
 const RAW: &str = include_str!("../data/adsb-networks.json");
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -246,10 +253,17 @@ pub fn relay_plan(env: &HashMap<String, String>) -> RelayPlan {
         .into_iter()
         .filter(|id| networks.contains(id) && by_id(id).is_some_and(|n| n.mlat.is_some()))
         .collect();
+    let mut ids = feeder_ids(value(env, IDS_KEY));
+    for n in self::networks().iter().filter(|n| registered(n)) {
+        let key = value(env, &station_key_setting(&n.id)).trim();
+        if !key.is_empty() && key != crate::handlers::config::REDACTED {
+            ids.insert(n.id.clone(), key.to_string());
+        }
+    }
     RelayPlan {
         networks,
         mlat,
-        ids: feeder_ids(value(env, IDS_KEY)),
+        ids,
         ports: feeder_ids(value(env, PORTS_KEY))
             .into_iter()
             .filter_map(|(k, v)| Some((k, v.parse::<u16>().ok().filter(|p| *p > 0)?)))
@@ -350,7 +364,22 @@ fn prepare_relay(app: &mut CatalogApp) -> Result<(), AppError> {
     }
     app.env.insert(NETWORKS_KEY.into(), plan.networks.join(","));
     app.env.insert(MLAT_KEY.into(), plan.mlat.join(","));
-    app.env.insert(IDS_KEY.into(), format_ids(&plan.ids));
+    // Registered stations' keys go in their own secret settings.
+    let mut ids = plan.ids.clone();
+    for n in networks().iter().filter(|n| registered(n)) {
+        let setting = station_key_setting(&n.id);
+        match ids.remove(&n.id) {
+            Some(key) => {
+                app.env.insert(setting, key);
+            }
+            // Never drop a key only because it arrived masked.
+            None if value(&app.env, &setting) == crate::handlers::config::REDACTED => {}
+            None => {
+                app.env.remove(&setting);
+            }
+        }
+    }
+    app.env.insert(IDS_KEY.into(), format_ids(&ids));
     let ports = plan.ports.iter().map(|(k, v)| (k.clone(), v.to_string())).collect();
     app.env.insert(PORTS_KEY.into(), format_ids(&ports));
     app.env.insert("MLAT_USER".into(), name);
@@ -706,6 +735,10 @@ mod tests {
         assert!(prepare(&mut a).is_err());
         a.env.insert(PORTS_KEY.into(), "aussieadsb=41234".into());
         prepare(&mut a).unwrap();
+        // The key moves to its own secret setting, out of the feeder IDs.
+        assert_eq!(a.env["AUSSIEADSB_KEY"], key);
+        assert!(crate::handlers::config::is_sensitive_key("AUSSIEADSB_KEY"));
+        assert!(!a.env[IDS_KEY].contains(key));
         let cfg = &a.env["ULTRAFEEDER_CONFIG"];
         assert!(cfg.contains(&format!("adsb,aussieadsb.com,41234,beast_reduce_plus_out,uuid={key}")), "{cfg}");
         assert!(cfg.contains(&format!("mlat,aussieadsb.com,30000,name={key},uuid={key}")), "{cfg}");
@@ -719,7 +752,14 @@ mod tests {
         prepare(&mut a).unwrap();
         assert!(!a.env["ULTRAFEEDER_CONFIG"].contains("aussieadsb"));
         assert_eq!(a.env[PORTS_KEY], "aussieadsb=41234");
-        assert!(a.env[IDS_KEY].contains(key));
+        assert_eq!(a.env["AUSSIEADSB_KEY"], key);
+        // A masked key sent back from the settings page isn't a key.
+        a.env.insert("AUSSIEADSB_KEY".into(), crate::handlers::config::REDACTED.into());
+        assert!(!relay_plan(&a.env).ids.contains_key("aussieadsb"));
+        // Cleared, it's gone.
+        a.env.insert("AUSSIEADSB_KEY".into(), String::new());
+        prepare(&mut a).unwrap();
+        assert!(!a.env.contains_key("AUSSIEADSB_KEY"));
         // The route inventory knows the station's port belongs to AussieADSB.
         assert_eq!(network_at("aussieadsb.com", 41234), Some("aussieadsb"));
     }
