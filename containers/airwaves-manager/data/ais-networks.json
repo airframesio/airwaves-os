@@ -373,9 +373,8 @@
       "operator": "community",
       "account": "none",
       "region": "Worldwide",
-      "stats_url": "https://adsbitalia.it/status.html",
-      "data_use": "Shown on the ADSB Italia marine map.",
-      "setup_note": "To see this feed in the ADSB Italia feeder portal, add it under Other Protocols there; the portal can match it by your public address."
+      "data_use": "Shown on the ADSB Italia marine map (marine.adsbitalia.it).",
+      "setup_note": "ADSB Italia has no AIS station page. Its feeder portal can list this feed under Other Protocols, matched by your public address."
     },
     {
       "id": "aistrail",
