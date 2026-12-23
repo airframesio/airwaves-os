@@ -12,6 +12,11 @@
 //! treats the radio as tuning its range minus the offset. Unlike the other
 //! settings it does not depend on the model's controls.
 //!
+//! Also a frequency correction (`ppm`) for a radio whose clock runs off:
+//! `ppm=N` on the sdr string. xng applies it through SoapySDR (RTL-SDR,
+//! SDRplay) and on its native HackRF and Airspy R2 / Mini backends; the
+//! Airspy HF+ has none.
+//!
 //! Also the SDRplay API license: SDRplay's API may not be shipped in the
 //! image, so xng downloads it from sdrplay.com on the device, and only after
 //! the user accepted SDRplay's license (`hardware.sdrplay_license_accepted`).
@@ -52,7 +57,13 @@ pub struct RadioSettings {
     /// tunes wanted + offset), negative for a downconverter.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub offset_mhz: Option<f64>,
+    /// Frequency correction in parts per million, as xng's `ppm=` reads it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ppm: Option<f64>,
 }
+
+/// Largest frequency correction accepted (ppm, either sign).
+pub const MAX_PPM: f64 = 200.0;
 
 /// Largest converter offset accepted (MHz).
 pub const MAX_OFFSET_MHZ: f64 = 20_000.0;
@@ -76,6 +87,13 @@ impl RadioSettings {
             if !o.is_finite() || o == 0.0 || o.abs() > MAX_OFFSET_MHZ {
                 return Err(format!(
                     "The frequency offset must be between -{MAX_OFFSET_MHZ} and {MAX_OFFSET_MHZ} MHz, and not 0"
+                ));
+            }
+        }
+        if let Some(p) = self.ppm {
+            if !p.is_finite() || p == 0.0 || p.abs() > MAX_PPM {
+                return Err(format!(
+                    "The frequency correction must be between -{MAX_PPM} and {MAX_PPM} ppm, and not 0"
                 ));
             }
         }
@@ -134,7 +152,8 @@ impl RadioSettings {
             s.antenna = None;
         }
         s.notches.retain(|k, _| c.notches.iter().any(|n| &n.key == k));
-        // A converter sits in front of any radio: kept whatever the model.
+        // A converter sits in front of any radio, and any clock can run
+        // off: both are kept whatever the model.
         s
     }
 
@@ -162,6 +181,14 @@ impl RadioSettings {
             out.push_str(&format!(",set.{k}={on}"));
         }
         out
+    }
+
+    /// The `ppm=` key for the frequency correction, with a leading comma.
+    pub fn ppm_arg(&self) -> String {
+        match self.ppm {
+            Some(p) if p != 0.0 => format!(",ppm={}", trim_num(p)),
+            _ => String::new(),
+        }
     }
 
     /// The `offset=` key for the converter, with a leading comma.
@@ -324,13 +351,14 @@ pub fn all(config: &AirwavesConfig) -> BTreeMap<String, RadioSettings> {
 }
 
 /// A radio's settings, limited to what its model has (the converter
-/// offset is kept for any radio).
+/// offset and the frequency correction are kept for any radio).
 pub fn for_device(config: &AirwavesConfig, d: &SdrDevice) -> RadioSettings {
     let saved = all(config).remove(&key_for(d)).unwrap_or_default();
     match &crate::sdr_models::for_device(d).controls {
         Some(c) => saved.fitted(c),
         None => RadioSettings {
             offset_mhz: saved.offset_mhz,
+            ppm: saved.ppm,
             ..Default::default()
         },
     }
@@ -412,6 +440,26 @@ mod tests {
         // A model without controls keeps the offset.
         let hackrf = crate::sdr_models::by_id("hackrf-one").unwrap().controls.clone().unwrap();
         assert_eq!(s_with_offset().fitted(&hackrf).offset_mhz, Some(125.0));
+    }
+
+    #[test]
+    fn frequency_correction_goes_on_the_sdr_string() {
+        let s = RadioSettings {
+            ppm: Some(-0.34),
+            ..Default::default()
+        };
+        s.validate(&RadioControls::default()).unwrap();
+        assert_eq!(s.ppm_arg(), ",ppm=-0.34");
+        assert_eq!(s.sdr_args(true), "", "ppm has its own key and version check");
+        assert_eq!(RadioSettings { ppm: Some(52.0), ..Default::default() }.ppm_arg(), ",ppm=52");
+        assert_eq!(RadioSettings::default().ppm_arg(), "");
+        for bad in [0.0, 250.0, -200.5, f64::NAN] {
+            let s = RadioSettings { ppm: Some(bad), ..Default::default() };
+            assert!(s.validate(&RadioControls::default()).is_err(), "{bad}");
+        }
+        // A model change keeps it.
+        let hackrf = crate::sdr_models::by_id("hackrf-one").unwrap().controls.clone().unwrap();
+        assert_eq!(s.fitted(&hackrf).ppm, Some(-0.34));
     }
 
     #[test]

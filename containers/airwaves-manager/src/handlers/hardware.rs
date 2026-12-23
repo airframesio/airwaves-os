@@ -253,6 +253,11 @@ pub async fn list_sdr_settings(State(state): State<AppState>) -> Result<Json<Val
             "airspy": format!("{}.{}.{}", crate::xng::OFFSET_NATIVE_XNG.0, crate::xng::OFFSET_NATIVE_XNG.1, crate::xng::OFFSET_NATIVE_XNG.2),
             "other": format!("{}.{}.{}", crate::xng::OFFSET_SOAPY_XNG.0, crate::xng::OFFSET_SOAPY_XNG.1, crate::xng::OFFSET_SOAPY_XNG.2),
         },
+        "ppm_max": crate::radio_settings::MAX_PPM,
+        "ppm_min_xng": {
+            "airspy": format!("{}.{}.{}", crate::xng::PPM_AIRSPY_XNG.0, crate::xng::PPM_AIRSPY_XNG.1, crate::xng::PPM_AIRSPY_XNG.2),
+            "hackrf": format!("{}.{}.{}", crate::xng::PPM_HACKRF_XNG.0, crate::xng::PPM_HACKRF_XNG.1, crate::xng::PPM_HACKRF_XNG.2),
+        },
     })))
 }
 
@@ -275,6 +280,9 @@ pub async fn set_sdr_settings(
     let model = crate::sdr_models::for_device(device);
     let controls = model.controls.clone().unwrap_or_default();
     settings.validate(&controls).map_err(AppError::BadRequest)?;
+    if settings.ppm.is_some() && crate::xng::ppm_min_xng(&device.device_type).is_none() {
+        return Err(AppError::BadRequest("The Airspy HF+ has no frequency correction".into()));
+    }
     let key = crate::radio_settings::key_for(device);
 
     let mut config = state.config.edit_config().await?;

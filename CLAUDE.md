@@ -85,7 +85,11 @@ string (`bias=1,bandwidth=6M,gain.IFGR=40,antenna=Antenna B,set.rfnotch_ctrl=tru
 `bandwidth=` only for xng 0.40+). A frequency converter in front of a radio
 (`offset_mhz`, SpyVerter 120 / Ham It Up 125, negative for a downconverter)
 is kept for any model, becomes `offset=120M` (xng 0.38+, native Airspy 0.41+)
-and shifts the radio's tuning range for the mode planner. `XNG_SDR_n` keys are
+and shifts the radio's tuning range for the mode planner. A frequency
+correction (`ppm`, up to 200 either way) is kept for any model but the Airspy
+HF+ and becomes `ppm=N` where the xng image applies it (SoapySDR radios
+always, HackRF 0.43+, Airspy R2 / Mini 0.44+); an older image runs the radio
+without it. `XNG_SDR_n` keys are
 the manager's records, rewritten on every apply: an offset typed onto one is
 moved into the radio's settings (`offsets_from_records`). SDRplay's API can't be shipped: after the
 user accepts its license (`PUT /hardware/sdrplay-license`,
