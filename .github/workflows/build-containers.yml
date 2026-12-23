@@ -349,7 +349,7 @@ jobs:
     name: Export container tarballs (${{ matrix.arch }})
     needs: [setup, build-gateway, build-manager, verify-release]
     # The parent Release workflow exports both architectures on tag pushes.
-    if: ${{ !failure() && !cancelled() && !startsWith(github.ref, 'refs/tags/v') }}
+    if: ${{ !failure() && !cancelled() && !(github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')) }}
     runs-on: ubuntu-latest
     strategy:
       matrix:

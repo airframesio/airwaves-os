@@ -194,7 +194,7 @@ jobs:
 
   # OS images and network installers for the boards Airframes Desktop can
   # install over the network, built from this tag (they pull the manager and
-  # gateway the jobs above just pushed, pinned in releases/<channel>.json).
+  # gateway verified above, before channel promotion).
   # Other boards are still built by hand with "Build OS Image (Simple)".
   images:
     name: Image ${{ matrix.board }} (${{ matrix.release }})
@@ -225,7 +225,7 @@ jobs:
   attach-images:
     name: Attach images
     needs: [create-release, images]
-    if: ${{ !cancelled() && needs.create-release.result == 'success' && needs.images.result == 'success' }}
+    if: ${{ !cancelled() && needs.create-release.result == 'success' && (needs.images.result == 'success' || (needs.images.result == 'skipped' && github.event.inputs.skipImages == 'yes')) }}
     permissions:
       contents: write
       actions: read
