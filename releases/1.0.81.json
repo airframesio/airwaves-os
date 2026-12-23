@@ -29,7 +29,7 @@
       "sha256": "0b2d94681c8c30a7a301455a6b9fe6a7ea408b9bb81e5d4c8c1dbd45537bdc4b"
     },
     "catalog": {
-      "version": "37",
+      "version": "38",
       "severity": "nice-to-have",
       "url": "https://raw.githubusercontent.com/airframesio/airwaves-os/v1.0.81/armbian/userpatches/extensions/airwaves-os/config/catalog.json",
       "sha256": "7d3abbab36d9ef86ece0f0a81e81b0114660d98b5168bd13e7fb1f4037a2d53c"

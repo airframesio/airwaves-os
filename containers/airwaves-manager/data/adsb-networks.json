@@ -201,7 +201,7 @@
       "id": "flightdeck",
       "name": "FlightDeck",
       "website": "https://www.tryflightdeck.com",
-      "summary": "Flight tracking app; registration is optional and links your feeder ID to an account.",
+      "summary": "Flight tracking app. Feeding with the feeder ID FlightDeck gives you can earn FlightDeck Pro.",
       "feed": "relay",
       "beast": {
         "host": "feed.tryflightdeck.com",
@@ -210,9 +210,12 @@
       "mlat": null,
       "operator": "commercial",
       "account": "optional",
+      "feeder_id": "site_optional",
       "region": "Worldwide",
       "privacy_url": "https://www.tryflightdeck.com/feeder-privacy",
-      "data_use": "Feeding grants FlightDeck a perpetual license to use the data in its products."
+      "data_use": "Feeding grants FlightDeck a perpetual license to use the data in its products.",
+      "claim_url": "https://www.tryflightdeck.com/map/feeder",
+      "claim_note": "FlightDeck Pro needs the feeder ID FlightDeck gives you: sign in on FlightDeck and choose Get my feeder ID. Without it your feed is still sent, but it can't earn Pro."
     },
     {
       "id": "hpradar",
@@ -326,9 +329,12 @@
       },
       "operator": "commercial",
       "account": "none",
+      "feeder_id": "site_optional",
       "region": "Worldwide",
       "check_url": "https://planetrack.ai/myip?uuid={uuid}",
-      "data_use": "Shown on the PlaneTrack map."
+      "data_use": "Shown on the PlaneTrack map.",
+      "claim_url": "https://planetrack.ai/provider-setup.html",
+      "claim_note": "To credit your feed to a PlaneTrack account, use the feeder ID from PlaneTrack's setup page, or link the ID Airwaves OS sends there."
     },
     {
       "id": "skydex",
@@ -523,6 +529,128 @@
       "region": "Worldwide",
       "check_url": "https://getsquawk.app/feed",
       "data_use": "Used in the Squawk app."
+    },
+    {
+      "id": "aerodatabox",
+      "name": "AeroDataBox",
+      "website": "https://aerodatabox.com",
+      "summary": "Flight data API. Assign your receiver to an AeroDataBox account and its positions earn API credits; MLAT earns more.",
+      "feed": "relay",
+      "beast": {
+        "host": "feed.aerodatabox.com",
+        "port": 30004
+      },
+      "mlat": {
+        "host": "feed.aerodatabox.com",
+        "port": 31090
+      },
+      "operator": "commercial",
+      "account": "optional",
+      "region": "Worldwide",
+      "claim_url": "https://aerodatabox.com/account/receivers",
+      "data_use": "Used in AeroDataBox's flight data API. Your receiver's position and altitude are stored with your account.",
+      "claim_note": "For API credits, sign in to AeroDataBox, open My Receivers, choose Assign receiver and enter this feeder's ID. A new receiver can take about 15 minutes to show up."
+    },
+    {
+      "id": "skytrack",
+      "name": "SkyTrack Insights",
+      "website": "https://skytrackinsights.com",
+      "summary": "Australian flight history explorer. Contributors get Vista Pro and a private range dashboard.",
+      "feed": "relay",
+      "beast": {
+        "host": "feed.skytrackinsights.com",
+        "port": 32004
+      },
+      "mlat": null,
+      "operator": "commercial",
+      "account": "required",
+      "region": "Australia",
+      "claim_url": "https://skytrackinsights.com/contribute",
+      "privacy_url": "https://skytrackinsights.com/privacy",
+      "data_use": "May be used in aggregated analytics, including commercial products. Data already received may be kept after you stop.",
+      "claim_note": "SkyTrack accepts the feed only after you register this feeder's ID on its contribute page and verify your email."
+    },
+    {
+      "id": "yonder",
+      "name": "Yonder",
+      "website": "https://theyonderapp.com",
+      "summary": "3D flight tracker. A verified station gets Premium. Add your receiver in Yonder first and paste the station ID it makes.",
+      "feed": "relay",
+      "beast": {
+        "host": "feed.skystackaviation.com",
+        "port": 30004
+      },
+      "mlat": null,
+      "operator": "commercial",
+      "account": "required",
+      "feeder_id": "from_site",
+      "region": "Worldwide",
+      "check_url": "https://theyonderapp.com/feed/adsb/",
+      "data_use": "Shown in the Yonder app.",
+      "claim_note": "Sign in to Yonder, add your receiver under My feeders and paste the station ID it makes."
+    },
+    {
+      "id": "airport-frequencies",
+      "name": "Airport-Frequencies.com",
+      "website": "https://www.airport-frequencies.com",
+      "summary": "Matches aircraft over Chicago and the Midwest with the radio frequencies used at nearby airports.",
+      "feed": "relay",
+      "beast": {
+        "host": "feed.airport-frequencies.com",
+        "port": 30004
+      },
+      "mlat": {
+        "host": "feed.airport-frequencies.com",
+        "port": 31090
+      },
+      "operator": "community",
+      "account": "optional",
+      "region": "United States, Midwest",
+      "claim_url": "https://www.airport-frequencies.com/account/login/",
+      "privacy_url": "https://www.airport-frequencies.com/privacy/",
+      "data_use": "Shown on its Midwest radar. Nothing about your station is public until you turn on the leaderboard.",
+      "claim_note": "Claim the feeder with your email for its statistics and an alert when it goes offline."
+    },
+    {
+      "id": "arksignal",
+      "name": "ArkSignal",
+      "website": "https://arksignal.net",
+      "summary": "Volunteer network for Arkansas, with weather overlays and flight history.",
+      "feed": "relay",
+      "beast": {
+        "host": "feed.arksignal.net",
+        "port": 30004
+      },
+      "mlat": {
+        "host": "feed.arksignal.net",
+        "port": 31090
+      },
+      "operator": "community",
+      "account": "optional",
+      "region": "United States, Arkansas",
+      "check_url": "https://arksignal.net/feed/check",
+      "claim_url": "https://arksignal.net/my/claim",
+      "data_use": "Merged into the ArkSignal map and statistics as public flight data. Your location is shown only as you choose.",
+      "claim_note": "Claim the station on ArkSignal to see its range and uptime. From the same network it is found by itself."
+    },
+    {
+      "id": "bharatradar",
+      "name": "BharatRadar",
+      "website": "https://bharatradar.com",
+      "summary": "India-focused community network with a live map, MLAT and an API.",
+      "feed": "relay",
+      "beast": {
+        "host": "feed.bharatradar.com",
+        "port": 30004
+      },
+      "mlat": {
+        "host": "feed.bharatradar.com",
+        "port": 31090
+      },
+      "operator": "community",
+      "account": "none",
+      "region": "India",
+      "data_use": "Shown on the BharatRadar map and API. Feeding can raise your API request limits."
     },
     {
       "id": "airplanes-live",
