@@ -1,0 +1,1 @@
+{"acls":[{"action":"accept","src":["primary@"],"dst":["secondary@:9443"],"proto":"tcp"}]}

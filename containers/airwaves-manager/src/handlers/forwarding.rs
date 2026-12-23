@@ -93,6 +93,7 @@ pub async fn get_forwarding_config(
         .get("forwarding")
         .and_then(|v| serde_json::from_value(v.clone()).ok())
         .unwrap_or(ForwardingConfig {
+            persist_queue: false,
             enabled: false,
             target_ip: String::new(),
             target_port: 8080,
@@ -118,6 +119,7 @@ pub async fn set_forwarding_config(
     if fwd.enabled && (policy.is_some() || via_vpn) && !(via_vpn && secondary) {
         return Err(AppError::BadRequest("Only a VPN secondary can forward to its trusted primary.".into()));
     }
+    let _settings = crate::fleet_feed::SETTINGS.lock().await;
     let mut config = state.config.edit_config().await?;
 
     let fwd_value = serde_json::to_value(&fwd)?;
@@ -256,4 +258,25 @@ pub async fn simulate_messages(
         "status": "simulated",
         "count": count,
     })))
+}
+
+/// Update only the local checkpoint setting under the config edit lock.
+pub async fn checkpoint(
+    State(state): State<AppState>,
+    Json(enabled): Json<bool>,
+) -> Result<Json<ForwardingConfig>, AppError> {
+    let _settings = crate::fleet_feed::SETTINGS.lock().await;
+    let mut config = state.config.edit_config().await?;
+    let mut fwd: ForwardingConfig = serde_json::from_value(config.apps["forwarding"].clone())?;
+    if !matches!(crate::fleet_vpn::policy(), Some(p) if !p.is_empty() && p != "self")
+        || !fwd.enabled || fwd.target_ip != crate::fleet_feed::TARGET
+        || fwd.mode == ForwardingMode::Disabled
+    {
+        return Err(AppError::BadRequest("Enable forwarding on a VPN secondary first.".into()));
+    }
+    fwd.persist_queue = enabled;
+    config.apps["forwarding"]["persist_queue"] = serde_json::json!(enabled);
+    config.save().await?;
+    crate::fleet_feed::set_persistence(enabled);
+    Ok(Json(fwd))
 }

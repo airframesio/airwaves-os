@@ -1,0 +1,37 @@
+server_url: https://coord.test
+listen_addr: 0.0.0.0:443
+tls_cert_path: /etc/headscale/ca.pem
+tls_key_path: /etc/headscale/key.pem
+disable_check_updates: true
+noise:
+  private_key_path: /var/lib/headscale/noise.key
+prefixes:
+  v4: 100.64.0.0/10
+  v6: fd7a:115c:a1e0::/48
+derp:
+  server:
+    enabled: true
+    region_id: 999
+    region_code: local
+    region_name: Local
+    stun_listen_addr: "0.0.0.0:3478"
+    private_key_path: /var/lib/headscale/derp.key
+    automatically_add_embedded_derp_region: true
+  urls: []
+  paths: []
+  auto_update_enabled: false
+database:
+  type: sqlite
+  sqlite:
+    path: /var/lib/headscale/db.sqlite
+dns:
+  magic_dns: true
+  base_domain: nodes.test
+  override_local_dns: false
+node:
+  ephemeral:
+    inactivity_timeout: 30m
+unix_socket: /shared/headscale.sock
+policy:
+  mode: file
+  path: /etc/headscale/acl.json

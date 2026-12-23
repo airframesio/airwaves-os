@@ -149,6 +149,8 @@ pub fn blocked(method: &str, path: &str) -> bool {
         || under("/api/v1/airframes/signin")
         || (method == "DELETE" && p == "/api/v1/airframes/account")
         || (method == "POST" && p == "/api/v1/fleet/pair")
+        || under("/api/v1/fleet/vpn/managed")
+        || under("/api/v1/fleet/vpn/checkpoint")
         || under("/api/v1/fleet/vpn/resume")
         || (method == "PUT" && p == "/api/v1/forwarding/config" && crate::fleet_vpn::policy().is_some())
         || (method == "POST" && p == "/api/v1/system/install")
@@ -705,6 +707,7 @@ mod tests {
     fn blocks_what_only_the_device_may_change() {
         assert!(!blocked("POST", "/api/v1/fleet/vpn/pause"));
         assert!(blocked("POST", "/api/v1/fleet/vpn/resume"));
+        assert!(blocked("POST", "/api/v1/fleet/vpn/managed"));
         assert!(blocked("PUT", "/api/v1/remote"));
         assert!(blocked("GET", "/api/v1/remote"));
         assert!(blocked("POST", "/api/v1/system/exec"));

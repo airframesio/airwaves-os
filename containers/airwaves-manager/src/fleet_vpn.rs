@@ -21,6 +21,10 @@ pub struct Network {
     pub node_id: String,
     pub primary: String,
     pub ready: bool,
+    pub backend: String,
+    pub online: Option<bool>,
+    pub queued: usize,
+    pub dropped_since_poll: u64,
     pub paused: bool,
     #[serde(skip)]
     pub peers: Vec<Peer>,
@@ -30,6 +34,16 @@ pub struct Peer {
     pub id: String,
     pub hostname: String,
     pub ip: Ipv4Addr,
+    pub link: Link,
+}
+
+#[derive(Debug, Serialize, Clone)]
+pub struct Link {
+    pub direct: bool,
+    pub relay_region: String,
+    pub rx_bytes: Option<u64>,
+    pub tx_bytes: Option<u64>,
+    pub online: Option<bool>,
 }
 
 pub fn policy() -> Option<String> {
@@ -115,13 +129,25 @@ fn parse(primary: String, s: &Value) -> Network {
                 id: id.to_owned(),
                 hostname: p["HostName"].as_str().unwrap_or_default().to_owned(),
                 ip,
+                link: Link {
+                    direct: p["CurAddr"].as_str().is_some_and(|v| !v.is_empty()),
+                    relay_region: p["Relay"].as_str().unwrap_or_default().to_owned(),
+                    rx_bytes: p["RxBytes"].as_u64(),
+                    tx_bytes: p["TxBytes"].as_u64(),
+                    online: p["Online"].as_bool(),
+                },
             })
         })
         .collect();
     let ready = s["BackendState"] == "Running"
         && !node_id.is_empty()
         && (role == "primary" || peers.iter().any(|p| p.id == primary));
+    let (queued, dropped_since_poll) = crate::fleet_feed::backlog();
     Network {
+        backend: s["BackendState"].as_str().unwrap_or("Unavailable").into(),
+        online: s["Self"]["Online"].as_bool(),
+        queued,
+        dropped_since_poll,
         role,
         node_id,
         primary,
@@ -192,6 +218,19 @@ impl axum::serve::Listener for Restricted {
 }
 
 pub fn serve(state: AppState) {
+    if policy().is_none() && crate::fleet_managed::role().is_some() {
+        tokio::spawn(async move {
+            while policy().is_none() {
+                tokio::time::sleep(Duration::from_secs(2)).await;
+            }
+            start(state);
+        });
+    } else {
+        start(state);
+    }
+}
+
+fn start(state: AppState) {
     if policy().as_deref() == Some("self") {
         tokio::spawn(crate::fleet_feed::run(state));
         return;
@@ -238,7 +277,7 @@ mod tests {
     #[test]
     fn rank_and_identity() {
         let mut data = serde_json::json!({"BackendState":"Running","Self":{"ID":"me"},"Peer":{
-            "key":{"ID":"trusted","TailscaleIPs":["100.64.0.5"]},
+            "key":{"ID":"trusted","CurAddr":"203.0.113.2:41641","RxBytes":42,"TailscaleIPs":["100.64.0.5"]},
             "other":{"ID":"other","TailscaleIPs":["100.64.0.6"]},
             "invalid":{"ID":"bad","TailscaleIPs":["192.168.1.2"]}}});
         let ip = "100.64.0.5".parse().unwrap();
@@ -249,6 +288,10 @@ mod tests {
         let primary = parse("self".into(), &data);
         assert!(!primary.allows(ip));
         assert_eq!(primary.target("trusted").unwrap().ip, ip);
+        let link = &primary.target("trusted").unwrap().link;
+        assert!(link.direct);
+        assert_eq!(link.rx_bytes, Some(42));
+        assert!(!serde_json::to_string(link).unwrap().contains("203.0.113"));
         assert!(primary.target("bad").is_none());
         data["Peer"]["key"]["ID"] = "replacement".into();
         assert!(!parse("trusted".into(), &data).allows(ip));

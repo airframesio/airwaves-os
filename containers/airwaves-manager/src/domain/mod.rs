@@ -532,6 +532,8 @@ pub struct DecodedMessage {
 /// Forwarding configuration
 #[derive(Debug, Serialize, Deserialize, Clone)]
 pub struct ForwardingConfig {
+    #[serde(default)]
+    pub persist_queue: bool,
     pub enabled: bool,
     pub target_ip: String,
     pub target_port: u16,

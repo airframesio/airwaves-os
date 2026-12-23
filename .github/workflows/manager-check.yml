@@ -8,6 +8,7 @@ on:
   pull_request:
     paths:
       - "containers/airwaves-manager/**"
+      - "containers/fleet-coordinator/**"
       - ".github/workflows/manager-check.yml"
   workflow_dispatch:
 
@@ -63,3 +64,11 @@ jobs:
       - name: Pair and forward across isolated networks
         timeout-minutes: 8
         run: bash containers/airwaves-manager/tests/fleet.sh
+      - name: Test single-fleet coordinator and managed enrollment
+        timeout-minutes: 8
+        env:
+          MANAGER_IMAGE: fleet-test
+        run: |
+          python3 -B containers/fleet-coordinator/test_broker.py
+          docker build -t aw-fleet-pilot:dev containers/fleet-coordinator
+          bash containers/fleet-coordinator/pilot.sh

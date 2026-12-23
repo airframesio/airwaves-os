@@ -181,6 +181,7 @@ pub fn spawn_forwarding_service(
             };
 
             let fwd = fwd_config.unwrap_or(ForwardingConfig {
+                persist_queue: false,
                 enabled: false,
                 target_ip: String::new(),
                 target_port: 8080,
@@ -516,6 +517,7 @@ mod tests {
 
     fn fwd(enabled: bool, mode: ForwardingMode, target: &str) -> ForwardingConfig {
         ForwardingConfig {
+            persist_queue: false,
             enabled,
             target_ip: target.to_string(),
             target_port: 8080,

@@ -24,6 +24,7 @@ mod autorx;
 mod backup;
 mod fleet_vpn;
 mod fleet_invite;
+mod fleet_managed;
 mod fleet_feed;
 mod device_analytics;
 mod domain;
@@ -166,6 +167,8 @@ fn api_router(state: AppState) -> Router {
         // Fleet management (multi-node)
         .route("/api/v1/fleet", axum::routing::get(handlers::fleet::get_fleet))
         .route("/api/v1/fleet/discover", axum::routing::get(handlers::fleet::discover_nodes))
+        .route("/api/v1/fleet/vpn/checkpoint", axum::routing::put(handlers::forwarding::checkpoint))
+        .route("/api/v1/fleet/vpn/managed", axum::routing::post(fleet_managed::pair))
         .route("/api/v1/fleet/vpn/pause", axum::routing::post(fleet_vpn::pause))
         .route("/api/v1/fleet/vpn/resume", axum::routing::post(fleet_vpn::resume))
         .route("/api/v1/fleet/pair", axum::routing::post(handlers::fleet::pair_node))
@@ -337,6 +340,7 @@ fn spawn_apps_network_join(docker: Arc<adapters::DockerAdapter>) {
     sdr::raise_usbfs_limit();
     spawn_apps_network_join(state.docker.clone());
 
+    fleet_feed::restore(&state).await;
     // Spawn message forwarding service
     forwarding::spawn_forwarding_service(
         state.docker.clone(),
