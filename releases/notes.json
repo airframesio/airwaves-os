@@ -3,6 +3,34 @@
   "_comment": "Plain-language notes for each Airwaves OS release, shown on the control panel's Updates page. Add an entry before pinning a release (scripts/pin-manifest.py checks). Areas: manager (System manager), control (Control panel), catalog (App catalog: app versions), system (host OS files and scripts).",
   "releases": [
     {
+      "version": "1.0.82",
+      "released": "2026-12-23",
+      "title": "Six more ADS-B networks and station plan review",
+      "summary": "Choose from 44 ADS-B networks. Review a plan from ADSB.world on your receiver, reuse station IDs and start a new setup with only the networks you choose.",
+      "changes": [
+        {
+          "area": "catalog",
+          "text": "The ADS-B Networks Feeder now supports AeroDataBox, Airport-Frequencies.com, ArkSignal, BharatRadar, SkyTrack Insights and Yonder. Register your receiver with SkyTrack or Yonder first. SkyTrack also requires email verification."
+        },
+        {
+          "area": "control",
+          "text": "Import an ADSB.world v2 plan in Feeds to find the matching networks on this station. Review each source, account and location setting before sharing. The older plan format still works for Airplanes.live and Plane.Watch."
+        },
+        {
+          "area": "control",
+          "text": "New setups start with only the destination you selected. Existing feeds and MLAT settings stay in place. You can enter the ID issued by FlightDeck or PlaneTrack to link your station to your account."
+        },
+        {
+          "area": "manager",
+          "text": "Airwaves OS checks receiver UUIDs for the six new destinations before starting the feeder. Check the operator’s dashboard to confirm that your data arrived."
+        },
+        {
+          "area": "control",
+          "text": "Receivers in the managed Fleet pilot can pair by QR code and display VPN health. The pilot requires a separately configured coordinator."
+        }
+      ]
+    },
+    {
       "version": "1.0.81",
       "released": "2026-12-23",
       "title": "Share ADS-B and ships with more networks, and XNG 0.44.0",
