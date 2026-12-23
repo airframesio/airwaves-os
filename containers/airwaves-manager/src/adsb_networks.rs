@@ -254,10 +254,13 @@ pub fn relay_plan(env: &HashMap<String, String>) -> RelayPlan {
         .filter(|id| networks.contains(id) && by_id(id).is_some_and(|n| n.mlat.is_some()))
         .collect();
     let mut ids = feeder_ids(value(env, IDS_KEY));
+    ids.retain(|_, v| !v.contains(crate::handlers::config::REDACTED));
     for n in self::networks().iter().filter(|n| registered(n)) {
         let key = value(env, &station_key_setting(&n.id)).trim();
+        // A key typed into the feeder IDs is newer than the stored one
+        // (preparing moves it out of there).
         if !key.is_empty() && key != crate::handlers::config::REDACTED {
-            ids.insert(n.id.clone(), key.to_string());
+            ids.entry(n.id.clone()).or_insert_with(|| key.to_string());
         }
     }
     RelayPlan {
@@ -753,6 +756,12 @@ mod tests {
         assert!(!a.env["ULTRAFEEDER_CONFIG"].contains("aussieadsb"));
         assert_eq!(a.env[PORTS_KEY], "aussieadsb=41234");
         assert_eq!(a.env["AUSSIEADSB_KEY"], key);
+        // A key typed into the feeder IDs replaces the stored one.
+        let other = "7c1d2e3f-0000-4a1b-8c2d-3e4f5a6b7c8d";
+        a.env.insert(IDS_KEY.into(), format!("aussieadsb={other}"));
+        prepare(&mut a).unwrap();
+        assert_eq!(a.env["AUSSIEADSB_KEY"], other);
+        assert!(!a.env[IDS_KEY].contains(other));
         // A masked key sent back from the settings page isn't a key.
         a.env.insert("AUSSIEADSB_KEY".into(), crate::handlers::config::REDACTED.into());
         assert!(!relay_plan(&a.env).ids.contains_key("aussieadsb"));

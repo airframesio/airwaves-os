@@ -37,6 +37,8 @@ const STATUS_CACHE: Duration = Duration::from_secs(300);
 const ERROR_CACHE: Duration = Duration::from_secs(30);
 /// A reply is one small JSON object.
 const MAX_REPLY: usize = 64 * 1024;
+/// Most status answers kept at once (one per key looked up).
+const MAX_KEPT: usize = 32;
 
 fn client_version() -> String {
     concat!("airwaves-os/", env!("CARGO_PKG_VERSION")).to_string()
@@ -243,6 +245,13 @@ async fn ask_status(key: &str, fresh: bool) -> Answer {
     let cache = cache.get_or_insert_with(HashMap::new);
     let kept = cache.get(key).map(|a| (a.at.elapsed(), &a.result));
     if replaces(kept, &answer.result) {
+        // Answers past their time are dropped, and the oldest go first when
+        // many keys were looked up.
+        cache.retain(|_, a| still_good(a.at.elapsed(), &a.result));
+        while cache.len() >= MAX_KEPT {
+            let Some(oldest) = cache.iter().min_by_key(|(_, a)| a.at).map(|(k, _)| k.clone()) else { break };
+            cache.remove(&oldest);
+        }
         cache.insert(key.to_string(), answer.clone());
     }
     answer
