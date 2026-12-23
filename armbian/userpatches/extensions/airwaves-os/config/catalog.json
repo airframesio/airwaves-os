@@ -43,7 +43,8 @@
       "XNG_APRS_CALLSIGN": "",
       "XNG_WEB_UI": "true",
       "XNG_AIRFRAMES_STDC": "false",
-      "XNG_AIRFRAMES_DRONES": "false"
+      "XNG_AIRFRAMES_DRONES": "false",
+      "XNG_DATALINK_NETWORKS": ""
     },
     "config_fields": [
       {
@@ -114,6 +115,14 @@
         ],
         "required": false,
         "help": "Send drones found by the drone modes (Remote ID, DJI DroneID, drone links, FPV video) to Airframes. Off by default. This applies only when a radio runs a drone mode. xng sends them only once Airframes takes drone reports, so they start flowing by themselves. Off keeps them on this device. Needs xng 0.37 or newer."
+      },
+      {
+        "key": "XNG_DATALINK_NETWORKS",
+        "label": "Other networks for ACARS, VDL2 and HFDL",
+        "kind": "text",
+        "default": "",
+        "required": false,
+        "help": "Networks besides Airframes that also get the ACARS, VDL2 and HFDL messages xng decodes, by id, separated by commas (for example adsbitalia). Feeds sets this for you and lists every network. Works with Feed Airframes on or off. Needs a station ID and xng 0.37 or newer."
       },
       {
         "key": "XNG_AIRBAND_CHANNELS",
@@ -849,51 +858,6 @@
     ],
     "suggested_feeds": [
       {
-        "id": "airplanes-live-ultrafeeder",
-        "name": "Airplanes.live ADS-B",
-        "feed_type": "integrated_option",
-        "protocol": "tcp",
-        "host": "feed.airplanes.live",
-        "port": 30004,
-        "description": "Optional ADS-B feed destination using Ultrafeeder output."
-      },
-      {
-        "id": "theairtraffic-ultrafeeder",
-        "name": "TheAirTraffic ADS-B",
-        "feed_type": "integrated_option",
-        "protocol": "tcp",
-        "host": "feed.theairtraffic.com",
-        "port": 30004,
-        "description": "Optional ADS-B feed destination using Ultrafeeder output."
-      },
-        {
-        "id": "adsbitalia-ultrafeeder",
-        "name": "ADSBItalia ADS-B",
-        "feed_type": "integrated_option",
-        "protocol": "tcp",
-        "host": "feed.adsbitalia.it",
-        "port": 31108,
-        "description": "Optional ADS-B feed destination using Ultrafeeder output."
-      },
-      {
-        "id": "ulsterradar-ultrafeeder",
-        "name": "Ulster Radar ADS-B",
-        "feed_type": "integrated_option",
-        "protocol": "tcp",
-        "host": "feed.ulsterradar.com",
-        "port": 30004,
-        "description": "Optional ADS-B feed destination using Ultrafeeder output."
-      },
-      {
-        "id": "planetrack-ultrafeeder",
-        "name": "PlaneTrack ADS-B",
-        "feed_type": "integrated_option",
-        "protocol": "tcp",
-        "host": "feed.planetrack.ai",
-        "port": 30004,
-        "description": "Optional ADS-B feed destination using Ultrafeeder output."
-      },
-      {
         "id": "custom-adsb-ultrafeeder",
         "name": "Custom ADS-B Beast Output",
         "feed_type": "raw_stream",
@@ -1074,51 +1038,6 @@
       }
     ],
     "suggested_feeds": [
-      {
-        "id": "airplanes-live-readsb",
-        "name": "Airplanes.live ADS-B",
-        "feed_type": "integrated_option",
-        "protocol": "tcp",
-        "host": "feed.airplanes.live",
-        "port": 30004,
-        "description": "Optional ADS-B feed destination from readsb Beast output."
-      },
-      {
-        "id": "theairtraffic-readsb",
-        "name": "TheAirTraffic ADS-B",
-        "feed_type": "integrated_option",
-        "protocol": "tcp",
-        "host": "feed.theairtraffic.com",
-        "port": 30004,
-        "description": "Optional ADS-B feed destination from readsb Beast output."
-      },
-         {
-        "id": "adsbitalia-readsb",
-        "name": "ADSBItalia ADS-B",
-        "feed_type": "integrated_option",
-        "protocol": "tcp",
-        "host": "feed.adsbitalia.it",
-        "port": 31108,
-        "description": "Optional ADS-B feed destination from readsb Beast output."
-      },
-      {
-        "id": "ulsterradar-readsb",
-        "name": "Ulster Radar ADS-B",
-        "feed_type": "integrated_option",
-        "protocol": "tcp",
-        "host": "feed.ulsterradar.com",
-        "port": 30004,
-        "description": "Optional ADS-B feed destination from readsb Beast output."
-      },
-      {
-        "id": "planetrack-readsb",
-        "name": "PlaneTrack ADS-B",
-        "feed_type": "integrated_option",
-        "protocol": "tcp",
-        "host": "feed.planetrack.ai",
-        "port": 30004,
-        "description": "Optional ADS-B feed destination from readsb Beast output."
-      },
       {
         "id": "custom-adsb-readsb",
         "name": "Custom ADS-B Beast Output",

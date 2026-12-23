@@ -14,6 +14,7 @@ mod adsb_stats;
 mod ais_networks;
 mod ais_stats;
 mod airplaneslive;
+mod datalink_networks;
 mod airspy_probe;
 mod app_sources;
 mod link;
@@ -146,6 +147,7 @@ fn api_router(state: AppState) -> Router {
         .route("/api/v1/apps/airplanes-live/status", axum::routing::get(airplaneslive::get_status))
         .route("/api/v1/adsb-networks", axum::routing::get(adsb_stats::get_overview))
         .route("/api/v1/ais-networks", axum::routing::get(ais_stats::get_overview))
+        .route("/api/v1/datalink-networks", axum::routing::get(datalink_networks::get_overview))
         .route("/api/v1/apps/radiosonde-auto-rx/status", axum::routing::get(autorx::get_status))
         .route("/api/v1/apps/{id}/sources", axum::routing::get(app_sources::get_sources))
         .route(

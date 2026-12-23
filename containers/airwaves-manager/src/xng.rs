@@ -615,7 +615,7 @@ pub fn image_has_sonde_outputs(image: &str) -> bool {
 
 /// True when the image's version tag is at least `v`. Images without a
 /// version tag (`latest`, digests) are assumed to be.
-fn image_at_least(image: &str, v: (u32, u32, u32)) -> bool {
+pub(crate) fn image_at_least(image: &str, v: (u32, u32, u32)) -> bool {
     // The version is in the tag, not in a digest after '@'.
     let image = image.split_once('@').map_or(image, |(name, _)| name);
     let tag = image.rsplit_once(':').map(|(_, t)| t).unwrap_or("");
@@ -1097,9 +1097,35 @@ pub fn sonde_outputs(
 struct AirframesOutput {
     enabled: bool,
     auto_suffix: bool,
+    /// `ports` when only other networks are fed: no feed gateway connection.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    transport: Option<&'static str>,
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     drones: bool,
+    /// `[outputs.airframes.<mode>]` for modes also sent to other networks.
+    #[serde(flatten)]
+    modes: std::collections::BTreeMap<String, ModeTargets>,
 }
+
+#[derive(Serialize)]
+struct ModeTargets {
+    targets: Vec<String>,
+}
+
+/// Airframes' ingest for a mode as xng's `targets` take it (no transport:
+/// xng uses the mode's usual one, and the feed gateway when connected).
+fn airframes_ingest(mode: &str) -> Option<&'static str> {
+    match mode {
+        "acars" => Some("feed.airframes.io:5550"),
+        "vdl2" => Some("feed.airframes.io:5552"),
+        "hfdl" => Some("feed.airframes.io:5556"),
+        _ => None,
+    }
+}
+
+/// Set on xng when it feeds other networks but not Airframes, so it doesn't
+/// register those stations with an Airframes account it may be signed in to.
+pub const STATION_SYNC_ENV: &str = "XNG_STATION_SYNC";
 
 #[derive(Serialize)]
 #[serde(rename_all = "kebab-case")]
@@ -1520,6 +1546,53 @@ struct ExtraSharing {
     paused: String,
     drones: bool,
     stdc: bool,
+    /// Other networks that take ACARS, VDL2 and HFDL
+    /// ([`crate::datalink_networks`]).
+    networks: Vec<&'static crate::datalink_networks::Network>,
+}
+
+/// Where each datalink mode goes when other networks are picked, and which
+/// sessions are fed. A mode's targets are shared by all its sessions, so:
+/// when any session of the mode feeds Airframes, the mode goes to Airframes
+/// and the networks, and a session paused for Airframes sends nowhere (it
+/// can't skip Airframes alone); when none does (Airframes off, or every
+/// session of the mode paused), every session of the mode goes to the
+/// networks only.
+struct DatalinkPlan {
+    modes: std::collections::BTreeMap<String, ModeTargets>,
+    /// Modes whose targets leave Airframes out.
+    networks_only: std::collections::BTreeSet<String>,
+}
+
+fn datalink_plan<'a>(
+    sessions: impl Iterator<Item = (&'a str, bool)> + Clone,
+    networks: &[&'static crate::datalink_networks::Network],
+) -> DatalinkPlan {
+    let mut plan = DatalinkPlan { modes: Default::default(), networks_only: Default::default() };
+    for mode in crate::datalink_networks::MODES {
+        let mut of_mode = sessions.clone().filter(|(m, _)| *m == mode).peekable();
+        if of_mode.peek().is_none() {
+            continue;
+        }
+        let nets: Vec<String> = networks
+            .iter()
+            .filter_map(|n| n.feeds.get(mode))
+            .map(crate::datalink_networks::target)
+            .collect();
+        if nets.is_empty() {
+            continue;
+        }
+        let airframes = of_mode.any(|(_, fed)| fed);
+        let mut targets = Vec::new();
+        if airframes {
+            targets.extend(airframes_ingest(mode).map(str::to_owned));
+        } else {
+            plan.networks_only.insert(mode.to_string());
+        }
+        targets.extend(nets);
+        plan.modes.insert(mode.to_string(), ModeTargets { targets });
+    }
+    plan
 }
 fn render_station_full(
     station_id: &str,
@@ -1548,6 +1621,17 @@ fn render_station_full(
                 transcribe: airband.transcribe.then_some(TranscribeFile {}),
             }
         });
+    // Explicit exclusions survive gateway capability changes and fallback.
+    let airframes_fed = |s: &Session| {
+        feed_airframes
+            && share_mode(&s.mode, drones, extra.stdc)
+            && !session_paused(&extra.paused, session_key(s), &s.mode)
+    };
+    let datalink = datalink_plan(
+        sessions.iter().map(|s| (s.mode.as_str(), airframes_fed(s))),
+        &extra.networks,
+    );
+    let others_only = !feed_airframes && !datalink.modes.is_empty();
     let file = StationFile {
         station_id,
         outputs: Outputs {
@@ -1555,9 +1639,11 @@ fn render_station_full(
             http: "0.0.0.0:8080",
             metrics: "0.0.0.0:9090",
             airframes: AirframesOutput {
-                enabled: feed_airframes,
+                enabled: feed_airframes || others_only,
                 auto_suffix: true,
+                transport: others_only.then_some("ports"),
                 drones: drones && feed_airframes,
+                modes: datalink.modes,
             },
             airband: airband_outputs,
             sonde,
@@ -1568,9 +1654,7 @@ fn render_station_full(
         session: sessions
             .iter()
             .map(|s| SessionFile {
-                // Explicit exclusions survive gateway capability changes and fallback.
-                feed: feed_airframes && share_mode(&s.mode, drones, extra.stdc)
-                    && !session_paused(&extra.paused, session_key(s), &s.mode),
+                feed: airframes_fed(s) || datalink.networks_only.contains(&s.mode),
                 sdr: &s.sdr,
                 mode: &s.mode,
                 gain: s.gain,
@@ -1736,6 +1820,7 @@ pub fn local_defaults(app: &mut CatalogApp) {
         for key in [FEED_KEY, ATC_FEED_KEY, DRONES_KEY, STDC_KEY, SONDEHUB_KEY, APRS_KEY] {
             app.env.insert(key.to_string(), "false".into());
         }
+        app.env.insert(crate::datalink_networks::NETWORKS_KEY.to_string(), String::new());
     }
 }
 
@@ -1757,6 +1842,18 @@ pub async fn prepare(
     };
     let feed = opted_in(env, FEED_KEY);
     let raw_id = env.get(STATION_ID_KEY).map(String::as_str).unwrap_or("").trim();
+    let mut networks = crate::datalink_networks::chosen(env).map_err(AppError::BadRequest)?;
+    if !networks.is_empty() && raw_id.is_empty() {
+        let names = networks.iter().map(|n| n.name.as_str()).collect::<Vec<_>>().join(" and ");
+        return Err(AppError::BadRequest(format!(
+            "Set a station ID (for example XX-KSEA) so {names} can tell your feed apart."
+        )));
+    }
+    if !networks.is_empty() && !image_at_least(&app.image, crate::datalink_networks::MIN_XNG) {
+        // The Feeds page says so; an old pinned image still starts.
+        tracing::info!("xng: this image can't send to other networks; update xng to use them");
+        networks.clear();
+    }
     let private_id = !feed && raw_id.is_empty();
     let station_id = if private_id {
         "LOCAL".to_string()
@@ -2008,7 +2105,12 @@ pub async fn prepare(
         &sessions,
         &airband,
         sonde,
-        ExtraSharing { drones, stdc: opted_in(env, STDC_KEY), paused: env.get(PAUSED).cloned().unwrap_or_default() },
+        ExtraSharing {
+            drones,
+            stdc: opted_in(env, STDC_KEY),
+            paused: env.get(PAUSED).cloned().unwrap_or_default(),
+            networks: networks.clone(),
+        },
     );
     let dir = apps_dir().join(APP_ID);
     tokio::fs::create_dir_all(&dir)
@@ -2031,6 +2133,11 @@ pub async fn prepare(
 
     if !private_id {
         app.env.insert(STATION_ID_KEY.to_string(), station_id);
+    }
+    if !feed && !networks.is_empty() {
+        app.env.insert(STATION_SYNC_ENV.to_string(), "off".to_string());
+    } else {
+        app.env.remove(STATION_SYNC_ENV);
     }
     if uses_sdrplay {
         app.env.insert(SDRPLAY_LICENSE_ENV.to_string(), "accept".to_string());
@@ -2434,6 +2541,65 @@ mod tests {
         for (idx, expected) in [false, true, true].into_iter().enumerate() {
             assert_eq!(v["session"][idx]["feed"].as_bool(), Some(expected));
         }
+    }
+
+    #[test]
+    fn other_networks_get_datalink_modes_next_to_airframes() {
+        let italia = vec![crate::datalink_networks::by_id("adsbitalia").unwrap()];
+        let sessions = [("A", "acars"), ("A", "vdl2"), ("B", "hfdl"), ("C", "ais"), ("D", "acars")]
+            .map(|(radio, mode)| Session { key: radio.into(), mode: mode.into(), ..Default::default() });
+        let targets = |v: &toml::Value, mode: &str| -> Option<Vec<String>> {
+            v["outputs"]["airframes"].get(mode)?["targets"]
+                .as_array()
+                .map(|t| t.iter().map(|x| x.as_str().unwrap().to_owned()).collect())
+        };
+        let feeds = |v: &toml::Value| -> Vec<bool> {
+            (0..5).map(|i| v["session"][i]["feed"].as_bool().unwrap()).collect()
+        };
+
+        // Airframes on: each datalink mode goes to both; AIS to Airframes only.
+        let extra = ExtraSharing { networks: italia.clone(), ..Default::default() };
+        let v: toml::Value = toml::from_str(&render_station_full("XX", true, None, &sessions, &Airband::default(), None, extra)).unwrap();
+        assert_eq!(targets(&v, "acars").unwrap(), ["feed.airframes.io:5550", "udp://feed.adsbitalia.it:5550"]);
+        assert_eq!(targets(&v, "vdl2").unwrap(), ["feed.airframes.io:5552", "udp://feed.adsbitalia.it:5555"]);
+        assert_eq!(targets(&v, "hfdl").unwrap(), ["feed.airframes.io:5556", "tcp://feed.adsbitalia.it:5556"]);
+        assert_eq!(targets(&v, "ais"), None);
+        assert_eq!(v["outputs"]["airframes"].get("transport"), None);
+        assert_eq!(feeds(&v), [true; 5]);
+
+        // Airframes off: only the networks, over ports; AIS stays local.
+        let extra = ExtraSharing { networks: italia.clone(), ..Default::default() };
+        let v: toml::Value = toml::from_str(&render_station_full("XX", false, None, &sessions, &Airband::default(), None, extra)).unwrap();
+        assert_eq!(v["outputs"]["airframes"]["enabled"].as_bool(), Some(true));
+        assert_eq!(v["outputs"]["airframes"]["transport"].as_str(), Some("ports"));
+        assert_eq!(targets(&v, "acars").unwrap(), ["udp://feed.adsbitalia.it:5550"]);
+        assert_eq!(targets(&v, "hfdl").unwrap(), ["tcp://feed.adsbitalia.it:5556"]);
+        assert_eq!(feeds(&v), [true, true, true, false, true]);
+
+        // One ACARS radio paused for Airframes while the other feeds it: the
+        // shared targets include Airframes, so the paused one sends nowhere.
+        // HFDL's only radio paused: it goes to ADSB Italia alone.
+        let paused = format!("{};{}", session_token("A", "acars"), session_token("B", "hfdl"));
+        let extra = ExtraSharing { networks: italia.clone(), paused, ..Default::default() };
+        let v: toml::Value = toml::from_str(&render_station_full("XX", true, None, &sessions, &Airband::default(), None, extra)).unwrap();
+        assert_eq!(targets(&v, "acars").unwrap(), ["feed.airframes.io:5550", "udp://feed.adsbitalia.it:5550"]);
+        assert_eq!(targets(&v, "hfdl").unwrap(), ["tcp://feed.adsbitalia.it:5556"]);
+        assert_eq!(feeds(&v), [false, true, true, true, true]);
+
+        // No networks: the file is as before.
+        let plain = render_station_full("XX", false, None, &sessions, &Airband::default(), None, ExtraSharing::default());
+        let v: toml::Value = toml::from_str(&plain).unwrap();
+        assert_eq!(v["outputs"]["airframes"]["enabled"].as_bool(), Some(false));
+        assert_eq!(targets(&v, "acars"), None);
+        assert_eq!(feeds(&v), [false; 5]);
+
+        // And the status reads back what was written.
+        let written = crate::datalink_networks::read_station(&render_station_full(
+            "XX", false, None, &sessions, &Airband::default(), None,
+            ExtraSharing { networks: italia, ..Default::default() },
+        ));
+        assert_eq!(written.targets["vdl2"], ["udp://feed.adsbitalia.it:5555"]);
+        assert!(!written.targets.contains_key("ais"));
     }
 
     #[test]

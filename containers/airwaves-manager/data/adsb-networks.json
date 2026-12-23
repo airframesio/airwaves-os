@@ -254,7 +254,7 @@
       "id": "adsbitalia",
       "name": "ADSB Italia",
       "website": "https://www.adsbitalia.it",
-      "summary": "Italian community network with its own map and MLAT. The feeder registers its name and location with ADSB Italia when it starts.",
+      "summary": "Italian community network with its own map and MLAT. The feeder registers its name and location with ADSB Italia when it starts. It also takes ACARS, VDL2 and HFDL from XNG (Feeds overview) and AIS (AIS networks).",
       "feed": "relay",
       "beast": {
         "host": "feed.adsbitalia.it",
