@@ -13,8 +13,8 @@
         "hfdl": { "host": "feed.adsbitalia.it", "port": 5556, "protocol": "tcp" }
       },
       "check_url": "https://adsbitalia.it/status.html",
-      "identified_by": "Your station ID and your public IP address. A free ADSB Italia feeder account lets you claim the station.",
-      "data_use": "Shown on ADSB Italia's site with your station ID."
+      "identified_by": "ADSB Italia tells feeders apart by station ID and public IP address. A free feeder account there lets you claim the station.",
+      "data_use": "Messages are shown on ADSB Italia's site with your station ID."
     }
   ]
 }
