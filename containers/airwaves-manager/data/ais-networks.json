@@ -360,6 +360,24 @@
       "data_use": "Published openly by OpenWaters."
     },
     {
+      "id": "adsbitalia",
+      "name": "ADSB Italia",
+      "website": "https://www.adsbitalia.it",
+      "summary": "Italian community network for aircraft and ships, with its own marine map. No sign up.",
+      "output": {
+        "type": "udp",
+        "host": "feed.adsbitalia.it",
+        "port": 10110
+      },
+      "fields": [],
+      "operator": "community",
+      "account": "none",
+      "region": "Worldwide",
+      "stats_url": "https://adsbitalia.it/status.html",
+      "data_use": "Shown on the ADSB Italia marine map.",
+      "setup_note": "To see this feed in the ADSB Italia feeder portal, add it under Other Protocols there; the portal can match it by your public address."
+    },
+    {
       "id": "aistrail",
       "name": "AISTrail",
       "website": "https://www.aistrail.com",

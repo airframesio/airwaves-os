@@ -1,6 +1,6 @@
 # AIS networks
 
-Airwaves OS can share the ships its AIS receiver hears with 21 ship tracking
+Airwaves OS can share the ships its AIS receiver hears with 22 ship tracking
 networks at once. One app does it, the **AIS Networks Feeder** (catalog id
 `ais-networks`): the AIS-catcher image with no radio, fed by another app.
 
@@ -82,6 +82,7 @@ once a minute and keeps 24 hours in memory (`src/ais_stats.rs`, using
 | AISFriends (`aisfriends`) | UDP to ais.aisfriends.com:your port | Yes | port |
 | MLAT UK (`mlat-uk`) | UDP to feed.mlat.uk:50001 | No | - |
 | OpenWaters (`openwaters`) | UDP to udp.ais.openwaters.io:10110 | No | - |
+| ADSB Italia (`adsbitalia`) | UDP to feed.adsbitalia.it:10110 | No | - |
 | AISTrail (`aistrail`) | HTTP upload to api.aistrail.com | Yes | station name, station key |
 | Gangway (`gangway`) | UDP to your address:your port | Yes | address, port |
 | AIS Fleet (`aisfleet`) | UDP to your address:your port | Yes | address, port |

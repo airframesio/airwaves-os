@@ -3191,7 +3191,7 @@
   {
     "id": "ais-networks",
     "name": "AIS Networks Feeder",
-    "description": "Shares the ships your AIS receiver hears with any of 21 ship tracking networks at once (aiscatcher.org, Airframes, MarineTraffic, VesselFinder, AISHub and more), each with its own settings.",
+    "description": "Shares the ships your AIS receiver hears with any of 22 ship tracking networks at once (aiscatcher.org, Airframes, MarineTraffic, VesselFinder, AISHub and more), each with its own settings.",
     "long_description": "Ship tracking networks mostly take the same thing: the AIS messages your receiver decodes, sent as NMEA over UDP to a port the network gives you, as an HTTP upload with a station name and key, or (aiscatcher.org) over AIS-catcher's community hub. This app reads AIS from one source (xng with a radio on AIS, the AIS-catcher app, or a receiver elsewhere on your network) and sends every network you pick on the AIS tab of Feeds its own copy. Some networks take data from anyone; most hand out a port or key when you add your station on their site, and the AIS tab links to each sign-up. It shows, for every network, whether data is going out, how much, any errors, and 24 hours of history. It runs the AIS-catcher image with no radio; its settings, keys included, are kept in a file only the app reads.",
     "version": "v0.71",
     "category": "feeder",

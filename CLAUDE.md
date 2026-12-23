@@ -174,7 +174,7 @@ keys never shown whole) and records AirNav/OpenSky IDs the clients make.
 Feeds, ADS-B networks tab (`/feeds/adsb`).
 
 AIS networks (`src/ais_networks.rs`, `data/ais-networks.json`; docs/AIS-NETWORKS.md):
-21 ship tracking networks, all fed by one app, the AIS Networks Feeder
+22 ship tracking networks, all fed by one app, the AIS Networks Feeder
 (catalog id `ais-networks`, AIS-catcher with no radio), which reads NMEA over
 TCP (`requires` kind `nmea`, port 10110: xng while a radio is on AIS, the
 AIS-catcher app with `-S 10110`, or a LAN receiver). `AIRWAVES_AIS_NETWORKS`
