@@ -171,7 +171,7 @@ feeder, each client's status file or log, adsb.lol/adsb.fi feed checks) for
 `GET /api/v1/adsb-networks` (status, MLAT, 24 h uptime, feeder IDs, links;
 keys never shown whole) and records AirNav/OpenSky IDs the clients make.
 `src/feeder_stats.rs` holds the parts other network lists reuse. Control app:
-ADS-B networks page.
+Feeds, ADS-B networks tab (`/feeds/adsb`).
 
 AIS networks (`src/ais_networks.rs`, `data/ais-networks.json`; docs/AIS-NETWORKS.md):
 21 ship tracking networks, all fed by one app, the AIS Networks Feeder

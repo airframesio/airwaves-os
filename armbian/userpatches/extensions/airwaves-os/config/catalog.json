@@ -3627,7 +3627,7 @@
     "id": "adsb-networks",
     "name": "ADS-B Networks Feeder",
     "description": "Feeds ADS-B aircraft data to any of 27 community flight tracking networks at once (adsb.lol, adsb.fi, ADS-B Exchange and more), with optional MLAT. No accounts needed for most.",
-    "long_description": "Most community flight trackers take the same thing: a Beast stream of the aircraft your receiver hears, and optionally MLAT timing. This app sends one ADS-B source (xng is recommended; readsb, Ultrafeeder or a receiver elsewhere on your network also work) to every network you pick on the ADS-B Networks page, each over its own connection with its own feeder ID, so networks can't link your feeds to each other. MLAT is a separate choice per network and needs an exact antenna location. The ADS-B Networks page shows, for every network, whether the connection is up, whether MLAT is in sync and with how many peers, how much data goes out, and 24 hours of uptime. Networks that need their own client software (Flightradar24, FlightAware and others) are separate apps. It runs the Ultrafeeder image with no radio and its map turned off.",
+    "long_description": "Most community flight trackers take the same thing: a Beast stream of the aircraft your receiver hears, and optionally MLAT timing. This app sends one ADS-B source (xng is recommended; readsb, Ultrafeeder or a receiver elsewhere on your network also work) to every network you pick on the ADS-B networks tab in Feeds, each over its own connection with its own feeder ID, so networks can't link your feeds to each other. MLAT is a separate choice per network and needs an exact antenna location. The ADS-B networks tab in Feeds shows, for every network, whether the connection is up, whether MLAT is in sync and with how many peers, how much data goes out, and 24 hours of uptime. Networks that need their own client software (Flightradar24, FlightAware and others) are separate apps. It runs the Ultrafeeder image with no radio and its map turned off.",
     "version": "latest-build-1007",
     "category": "feeder",
     "image": "ghcr.io/sdr-enthusiasts/docker-adsb-ultrafeeder:latest-build-1007",
@@ -3674,7 +3674,7 @@
         "kind": "text",
         "default": "",
         "required": false,
-        "help": "The networks to feed, by id, separated by commas (for example adsb-lol,adsb-fi). The ADS-B Networks page sets this for you and lists every id."
+        "help": "The networks to feed, by id, separated by commas (for example adsb-lol,adsb-fi). The ADS-B networks tab in Feeds sets this for you and lists every id."
       },
       {
         "key": "AIRWAVES_MLAT_NETWORKS",
@@ -3734,7 +3734,7 @@
     ],
     "install_notes": [
       "Needs an ADS-B source: xng with a radio on ADS-B (recommended), readsb, Ultrafeeder, or a receiver elsewhere on your network.",
-      "Pick the networks on the ADS-B Networks page. Each gets its own connection and feeder ID; read each network's data use there before you turn it on.",
+      "Pick the networks on the ADS-B networks tab in Feeds. Each gets its own connection and feeder ID; read each network's data use there before you turn it on.",
       "No sign up for most networks. Skydex needs the feeder ID from adding your station on its site.",
       "MLAT uses the location in Settings, which must be exact and include the antenna's altitude.",
       "A network you already feed from the Ultrafeeder app or its own app is refused here, so it doesn't get the same aircraft twice."
@@ -3789,10 +3789,10 @@
       {
         "id": "adsb-networks-control-page",
         "kind": "control_page",
-        "label": "ADS-B Networks",
-        "path": "/adsb-networks",
+        "label": "ADS-B networks",
+        "path": "/feeds/adsb",
         "entrypoint": "builtin:adsb-networks",
-        "description": "Adds ADS-B Networks to the sidebar: every network this device feeds, whether each one is receiving your data, MLAT, data sent and 24 hours of uptime."
+        "description": "Adds the ADS-B networks tab to Feeds: every network this device feeds, whether each one is receiving your data, MLAT, data sent and 24 hours of uptime."
       }
     ],
     "links": [
@@ -3806,7 +3806,7 @@
     "id": "flightradar24",
     "name": "Flightradar24 Feeder",
     "description": "Feeds ADS-B aircraft data to Flightradar24 from an ADS-B source on this device. Needs a Flightradar24 sharing key; feeders get a free Business subscription.",
-    "long_description": "Flightradar24 is the largest commercial flight tracker. Its feeder program gives you a free Business subscription for as long as your receiver feeds. This app runs Flightradar24's own feeder client (fr24feed) on a Beast stream from a source you pick (xng is recommended; readsb, Ultrafeeder or a receiver elsewhere on your network also work). It needs a sharing key, which ties the receiver to your Flightradar24 account; each receiver needs its own key. Flightradar24 doesn't take MLAT from receivers fed this way, so MLAT stays off. The ADS-B Networks page reads the client's own status: whether it is connected, the feed alias Flightradar24 gave it, and how many aircraft it is tracking.",
+    "long_description": "Flightradar24 is the largest commercial flight tracker. Its feeder program gives you a free Business subscription for as long as your receiver feeds. This app runs Flightradar24's own feeder client (fr24feed) on a Beast stream from a source you pick (xng is recommended; readsb, Ultrafeeder or a receiver elsewhere on your network also work). It needs a sharing key, which ties the receiver to your Flightradar24 account; each receiver needs its own key. Flightradar24 doesn't take MLAT from receivers fed this way, so MLAT stays off. The ADS-B networks tab in Feeds reads the client's own status: whether it is connected, the feed alias Flightradar24 gave it, and how many aircraft it is tracking.",
     "version": "latest-build-878",
     "category": "feeder",
     "image": "ghcr.io/sdr-enthusiasts/docker-flightradar24:latest-build-878",
@@ -3860,7 +3860,7 @@
       "Or make one on this device: over SSH run `docker run -it --rm --entrypoint /usr/bin/fr24feed ghcr.io/sdr-enthusiasts/docker-flightradar24:latest-build-878 --signup --configfile=/tmp/fr24.ini`, give your email, leave the sharing key blank, answer no to MLAT, choose receiver type 4 (ModeS Beast TCP) with host airwaves-xng and port 30005, and copy the key it prints.",
       "Reusing a key from a receiver you have retired is fine; two receivers running on one key are not.",
       "MLAT stays off: Flightradar24 only takes MLAT from its own receivers.",
-      "The ADS-B Networks page shows whether Flightradar24 is receiving your data, how much this device sends it, and 24 hours of uptime."
+      "The ADS-B networks tab in Feeds shows whether Flightradar24 is receiving your data, how much this device sends it, and 24 hours of uptime."
     ],
     "outputs": [
       {
@@ -3899,10 +3899,10 @@
       {
         "id": "adsb-networks-control-page",
         "kind": "control_page",
-        "label": "ADS-B Networks",
-        "path": "/adsb-networks",
+        "label": "ADS-B networks",
+        "path": "/feeds/adsb",
         "entrypoint": "builtin:adsb-networks",
-        "description": "Adds ADS-B Networks to the sidebar: every network this device feeds, whether each one is receiving your data, MLAT, data sent and 24 hours of uptime."
+        "description": "Adds the ADS-B networks tab to Feeds: every network this device feeds, whether each one is receiving your data, MLAT, data sent and 24 hours of uptime."
       }
     ],
     "links": [
@@ -3920,7 +3920,7 @@
     "id": "flightaware",
     "name": "FlightAware Feeder",
     "description": "Feeds ADS-B aircraft data to FlightAware with PiAware, from an ADS-B source on this device, with optional MLAT. Feeders get a free Enterprise account.",
-    "long_description": "FlightAware is a commercial flight tracker. Its feeder program gives you a free Enterprise account and detailed statistics for your receiver. This app runs FlightAware's PiAware client on a Beast stream from a source you pick (xng is recommended; readsb, Ultrafeeder or a receiver elsewhere on your network also work). On first start PiAware gets a feeder ID from FlightAware and keeps it in a volume, so reinstalling doesn't make a second station; claim it to your FlightAware account from the same network. With MLAT on, it sends timing so FlightAware can place aircraft without ADS-B positions. The ADS-B Networks page reads PiAware's own status: the connection to FlightAware, MLAT, and the feeder ID to claim.",
+    "long_description": "FlightAware is a commercial flight tracker. Its feeder program gives you a free Enterprise account and detailed statistics for your receiver. This app runs FlightAware's PiAware client on a Beast stream from a source you pick (xng is recommended; readsb, Ultrafeeder or a receiver elsewhere on your network also work). On first start PiAware gets a feeder ID from FlightAware and keeps it in a volume, so reinstalling doesn't make a second station; claim it to your FlightAware account from the same network. With MLAT on, it sends timing so FlightAware can place aircraft without ADS-B positions. The ADS-B networks tab in Feeds reads PiAware's own status: the connection to FlightAware, MLAT, and the feeder ID to claim.",
     "version": "latest-build-685",
     "category": "feeder",
     "image": "ghcr.io/sdr-enthusiasts/docker-piaware:latest-build-685",
@@ -4006,7 +4006,7 @@
       "No key needed to start. After it runs, claim the feeder at https://flightaware.com/adsb/piaware/claim from the same network (sign up first at https://flightaware.com/account/join/).",
       "The feeder ID is kept across reinstalls. Moving from another PiAware? Paste its feeder ID.",
       "For MLAT, also set the receiver location on your FlightAware stats page.",
-      "The ADS-B Networks page shows whether FlightAware is receiving your data, how much this device sends it, and 24 hours of uptime."
+      "The ADS-B networks tab in Feeds shows whether FlightAware is receiving your data, how much this device sends it, and 24 hours of uptime."
     ],
     "outputs": [
       {
@@ -4048,10 +4048,10 @@
       {
         "id": "adsb-networks-control-page",
         "kind": "control_page",
-        "label": "ADS-B Networks",
-        "path": "/adsb-networks",
+        "label": "ADS-B networks",
+        "path": "/feeds/adsb",
         "entrypoint": "builtin:adsb-networks",
-        "description": "Adds ADS-B Networks to the sidebar: every network this device feeds, whether each one is receiving your data, MLAT, data sent and 24 hours of uptime."
+        "description": "Adds the ADS-B networks tab to Feeds: every network this device feeds, whether each one is receiving your data, MLAT, data sent and 24 hours of uptime."
       }
     ],
     "links": [
@@ -4069,7 +4069,7 @@
     "id": "planefinder",
     "name": "Plane Finder Feeder",
     "description": "Feeds ADS-B aircraft data to Plane Finder from an ADS-B source on this device. Needs a Plane Finder share code.",
-    "long_description": "Plane Finder is a commercial flight tracker; feeders get the premium features of its apps. This app runs Plane Finder's client (pfclient) on a Beast stream from a source you pick (xng is recommended; readsb, Ultrafeeder or a receiver elsewhere on your network also work). It needs a share code, made on Plane Finder's site for your receiver's location. Plane Finder does its own MLAT from the data, so there is no MLAT setting. The ADS-B Networks page reads the client's own statistics: messages received and the data it sends to Plane Finder.",
+    "long_description": "Plane Finder is a commercial flight tracker; feeders get the premium features of its apps. This app runs Plane Finder's client (pfclient) on a Beast stream from a source you pick (xng is recommended; readsb, Ultrafeeder or a receiver elsewhere on your network also work). It needs a share code, made on Plane Finder's site for your receiver's location. Plane Finder does its own MLAT from the data, so there is no MLAT setting. The ADS-B networks tab in Feeds reads the client's own statistics: messages received and the data it sends to Plane Finder.",
     "version": "latest-build-561",
     "category": "feeder",
     "image": "ghcr.io/sdr-enthusiasts/docker-planefinder:latest-build-561",
@@ -4137,7 +4137,7 @@
     "install_notes": [
       "Needs an ADS-B source: xng with a radio on ADS-B (recommended), readsb, Ultrafeeder, or a receiver elsewhere on your network.",
       "Make a share code at https://planefinder.net/sharing/create-sharecode. Use the antenna's location there.",
-      "The ADS-B Networks page shows whether Plane Finder is receiving your data, how much this device sends it, and 24 hours of uptime."
+      "The ADS-B networks tab in Feeds shows whether Plane Finder is receiving your data, how much this device sends it, and 24 hours of uptime."
     ],
     "outputs": [
       {
@@ -4172,10 +4172,10 @@
       {
         "id": "adsb-networks-control-page",
         "kind": "control_page",
-        "label": "ADS-B Networks",
-        "path": "/adsb-networks",
+        "label": "ADS-B networks",
+        "path": "/feeds/adsb",
         "entrypoint": "builtin:adsb-networks",
-        "description": "Adds ADS-B Networks to the sidebar: every network this device feeds, whether each one is receiving your data, MLAT, data sent and 24 hours of uptime."
+        "description": "Adds the ADS-B networks tab to Feeds: every network this device feeds, whether each one is receiving your data, MLAT, data sent and 24 hours of uptime."
       }
     ],
     "links": [
@@ -4193,7 +4193,7 @@
     "id": "airnav-radar",
     "name": "AirNav Radar Feeder",
     "description": "Feeds ADS-B aircraft data to AirNav Radar (formerly RadarBox) from an ADS-B source on this device, with optional MLAT. Feeders get a free business account.",
-    "long_description": "AirNav Radar is a commercial flight tracker, formerly called RadarBox. Feeders get a free business account. This app runs AirNav's client (rbfeeder) on a Beast stream from a source you pick (xng is recommended; readsb, Ultrafeeder or a receiver elsewhere on your network also work). Leave the sharing key blank and AirNav makes one on first start; Airwaves OS reads it from the client and keeps it, so the station stays the same after reinstalls and updates. Claim the station with that key. The ADS-B Networks page shows the station serial, the packets sent each minute and a link to the station's page.",
+    "long_description": "AirNav Radar is a commercial flight tracker, formerly called RadarBox. Feeders get a free business account. This app runs AirNav's client (rbfeeder) on a Beast stream from a source you pick (xng is recommended; readsb, Ultrafeeder or a receiver elsewhere on your network also work). Leave the sharing key blank and AirNav makes one on first start; Airwaves OS reads it from the client and keeps it, so the station stays the same after reinstalls and updates. Claim the station with that key. The ADS-B networks tab in Feeds shows the station serial, the packets sent each minute and a link to the station's page.",
     "version": "latest-build-908",
     "category": "feeder",
     "image": "ghcr.io/sdr-enthusiasts/docker-airnavradar:latest-build-908",
@@ -4282,9 +4282,9 @@
     ],
     "install_notes": [
       "Needs an ADS-B source: xng with a radio on ADS-B (recommended), readsb, Ultrafeeder, or a receiver elsewhere on your network.",
-      "No key needed to start. Once it runs, copy the sharing key from the ADS-B Networks page and claim the station at https://www.airnavradar.com/raspberry-pi/claim.",
+      "No key needed to start. Once it runs, copy the sharing key from the ADS-B networks tab in Feeds and claim the station at https://www.airnavradar.com/raspberry-pi/claim.",
       "AirNav's client is built for 32-bit ARM. It runs on x86 through emulation and on ARM boards with 4 KB memory pages; kernels with 16 KB pages (some Raspberry Pi 5 setups) can't run it.",
-      "The ADS-B Networks page shows whether AirNav Radar is receiving your data, how much this device sends it, and 24 hours of uptime."
+      "The ADS-B networks tab in Feeds shows whether AirNav Radar is receiving your data, how much this device sends it, and 24 hours of uptime."
     ],
     "outputs": [
       {
@@ -4319,10 +4319,10 @@
       {
         "id": "adsb-networks-control-page",
         "kind": "control_page",
-        "label": "ADS-B Networks",
-        "path": "/adsb-networks",
+        "label": "ADS-B networks",
+        "path": "/feeds/adsb",
         "entrypoint": "builtin:adsb-networks",
-        "description": "Adds ADS-B Networks to the sidebar: every network this device feeds, whether each one is receiving your data, MLAT, data sent and 24 hours of uptime."
+        "description": "Adds the ADS-B networks tab to Feeds: every network this device feeds, whether each one is receiving your data, MLAT, data sent and 24 hours of uptime."
       }
     ],
     "links": [
@@ -4340,7 +4340,7 @@
     "id": "opensky-network",
     "name": "OpenSky Network Feeder",
     "description": "Feeds ADS-B aircraft data to the OpenSky Network research archive from an ADS-B source on this device. Needs a free OpenSky account.",
-    "long_description": "The OpenSky Network is a non-profit that keeps a complete history of air traffic for researchers. This app runs OpenSky's feeder on a Beast stream from a source you pick (xng is recommended; readsb, Ultrafeeder or a receiver elsewhere on your network also work), under your OpenSky user name. OpenSky gives the receiver a serial number on first start; Airwaves OS reads it and keeps it, so the receiver isn't counted again after a reinstall. OpenSky needs the antenna's altitude. The ADS-B Networks page shows the serial and the messages per minute OpenSky's statistics report for it.",
+    "long_description": "The OpenSky Network is a non-profit that keeps a complete history of air traffic for researchers. This app runs OpenSky's feeder on a Beast stream from a source you pick (xng is recommended; readsb, Ultrafeeder or a receiver elsewhere on your network also work), under your OpenSky user name. OpenSky gives the receiver a serial number on first start; Airwaves OS reads it and keeps it, so the receiver isn't counted again after a reinstall. OpenSky needs the antenna's altitude. The ADS-B networks tab in Feeds shows the serial and the messages per minute OpenSky's statistics report for it.",
     "version": "latest-build-865",
     "category": "feeder",
     "image": "ghcr.io/sdr-enthusiasts/docker-opensky-network:latest-build-865",
@@ -4442,7 +4442,7 @@
       "Sign up for a free account at https://opensky-network.org and use your user name.",
       "Set the antenna's altitude in Settings: OpenSky won't start without it.",
       "Your receiver appears under My OpenSky once the first data arrives.",
-      "The ADS-B Networks page shows whether OpenSky Network is receiving your data, how much this device sends it, and 24 hours of uptime."
+      "The ADS-B networks tab in Feeds shows whether OpenSky Network is receiving your data, how much this device sends it, and 24 hours of uptime."
     ],
     "outputs": [
       {
@@ -4481,10 +4481,10 @@
       {
         "id": "adsb-networks-control-page",
         "kind": "control_page",
-        "label": "ADS-B Networks",
-        "path": "/adsb-networks",
+        "label": "ADS-B networks",
+        "path": "/feeds/adsb",
         "entrypoint": "builtin:adsb-networks",
-        "description": "Adds ADS-B Networks to the sidebar: every network this device feeds, whether each one is receiving your data, MLAT, data sent and 24 hours of uptime."
+        "description": "Adds the ADS-B networks tab to Feeds: every network this device feeds, whether each one is receiving your data, MLAT, data sent and 24 hours of uptime."
       }
     ],
     "links": [
@@ -4502,7 +4502,7 @@
     "id": "adsbhub",
     "name": "ADSBHub Feeder",
     "description": "Feeds ADS-B aircraft data to ADSBHub, a data exchange that gives feeders everyone else's data in return. Needs an ADSBHub station key.",
-    "long_description": "ADSBHub is an exchange: every station that feeds can download the combined feed of all the others. This app sends an SBS (BaseStation) stream from a source you pick to ADSBHub under your station's key. readsb, Ultrafeeder, the ADS-B Networks Feeder and xng (when its only mode is ADS-B) all serve SBS. ADSBHub has no status API, so the ADS-B Networks page shows the connection the client reports and the data it sends.",
+    "long_description": "ADSBHub is an exchange: every station that feeds can download the combined feed of all the others. This app sends an SBS (BaseStation) stream from a source you pick to ADSBHub under your station's key. readsb, Ultrafeeder, the ADS-B Networks Feeder and xng (when its only mode is ADS-B) all serve SBS. ADSBHub has no status API, so the ADS-B networks tab in Feeds shows the connection the client reports and the data it sends.",
     "version": "latest-build-549",
     "category": "feeder",
     "image": "ghcr.io/sdr-enthusiasts/docker-adsbhub:latest-build-549",
@@ -4552,7 +4552,7 @@
     "install_notes": [
       "Sign up at https://www.adsbhub.org, add a station (Client, SBS, Linux) and copy its dynamic IP key. The steps are at https://www.adsbhub.org/howtofeed.php.",
       "Needs an SBS source: readsb, Ultrafeeder, the ADS-B Networks Feeder, or xng when ADS-B is its only mode.",
-      "The ADS-B Networks page shows whether ADSBHub is receiving your data, how much this device sends it, and 24 hours of uptime."
+      "The ADS-B networks tab in Feeds shows whether ADSBHub is receiving your data, how much this device sends it, and 24 hours of uptime."
     ],
     "outputs": [
       {
@@ -4588,10 +4588,10 @@
       {
         "id": "adsb-networks-control-page",
         "kind": "control_page",
-        "label": "ADS-B Networks",
-        "path": "/adsb-networks",
+        "label": "ADS-B networks",
+        "path": "/feeds/adsb",
         "entrypoint": "builtin:adsb-networks",
-        "description": "Adds ADS-B Networks to the sidebar: every network this device feeds, whether each one is receiving your data, MLAT, data sent and 24 hours of uptime."
+        "description": "Adds the ADS-B networks tab to Feeds: every network this device feeds, whether each one is receiving your data, MLAT, data sent and 24 hours of uptime."
       }
     ],
     "links": [
@@ -4609,7 +4609,7 @@
     "id": "radarvirtuel",
     "name": "RadarVirtuel Feeder",
     "description": "Feeds ADS-B aircraft data to RadarVirtuel from an ADS-B source on this device, with optional MLAT. Asks for a contributor name and email.",
-    "long_description": "RadarVirtuel is a community flight tracker from France. This app runs RadarVirtuel's feeder on a Beast stream from a source you pick (xng is recommended; readsb, Ultrafeeder or a receiver elsewhere on your network also work). RadarVirtuel asks every contributor for a name and an email address, which this app sends to RadarVirtuel. The station's ID is kept in a volume, so it stays the same after reinstalls. The client prints a link to claim the station, which the ADS-B Networks page shows along with the station's page.",
+    "long_description": "RadarVirtuel is a community flight tracker from France. This app runs RadarVirtuel's feeder on a Beast stream from a source you pick (xng is recommended; readsb, Ultrafeeder or a receiver elsewhere on your network also work). RadarVirtuel asks every contributor for a name and an email address, which this app sends to RadarVirtuel. The station's ID is kept in a volume, so it stays the same after reinstalls. The client prints a link to claim the station, which the ADS-B networks tab in Feeds shows along with the station's page.",
     "version": "latest-build-827",
     "category": "feeder",
     "image": "ghcr.io/sdr-enthusiasts/docker-radarvirtuel:latest-build-827",
@@ -4719,8 +4719,8 @@
     "install_notes": [
       "Needs an ADS-B source: xng with a radio on ADS-B (recommended), readsb, Ultrafeeder, or a receiver elsewhere on your network.",
       "RadarVirtuel needs a contributor name and email; both are sent to RadarVirtuel.",
-      "Once it runs, the ADS-B Networks page shows the link to claim your station.",
-      "The ADS-B Networks page shows whether RadarVirtuel is receiving your data, how much this device sends it, and 24 hours of uptime."
+      "Once it runs, the ADS-B networks tab in Feeds shows the link to claim your station.",
+      "The ADS-B networks tab in Feeds shows whether RadarVirtuel is receiving your data, how much this device sends it, and 24 hours of uptime."
     ],
     "outputs": [
       {
@@ -4761,10 +4761,10 @@
       {
         "id": "adsb-networks-control-page",
         "kind": "control_page",
-        "label": "ADS-B Networks",
-        "path": "/adsb-networks",
+        "label": "ADS-B networks",
+        "path": "/feeds/adsb",
         "entrypoint": "builtin:adsb-networks",
-        "description": "Adds ADS-B Networks to the sidebar: every network this device feeds, whether each one is receiving your data, MLAT, data sent and 24 hours of uptime."
+        "description": "Adds the ADS-B networks tab to Feeds: every network this device feeds, whether each one is receiving your data, MLAT, data sent and 24 hours of uptime."
       }
     ],
     "links": [
@@ -4782,7 +4782,7 @@
     "id": "radar1090-uk",
     "name": "1090MHz UK Feeder",
     "description": "Feeds ADS-B aircraft data to the 1090MHz UK network (UK, Ireland and nearby) from an ADS-B source on this device. Needs a sharing key from 1090MHz UK.",
-    "long_description": "1090MHz UK is a volunteer-run network for the UK, Ireland and neighboring areas. Its operator hands out sharing keys by email: send the station name you want (3 to 9 characters) and the antenna's latitude and longitude, and you get a key in the form 0x7A3DF151D95F3E9A, sometimes with a passphrase. This app runs the 1090MHz UK feeder on Beast data from a source you pick; it reads port 30005, so a receiver elsewhere on your network must serve Beast there. The ADS-B Networks page links to the station's status page for your key.",
+    "long_description": "1090MHz UK is a volunteer-run network for the UK, Ireland and neighboring areas. Its operator hands out sharing keys by email: send the station name you want (3 to 9 characters) and the antenna's latitude and longitude, and you get a key in the form 0x7A3DF151D95F3E9A, sometimes with a passphrase. This app runs the 1090MHz UK feeder on Beast data from a source you pick; it reads port 30005, so a receiver elsewhere on your network must serve Beast there. The ADS-B networks tab in Feeds links to the station's status page for your key.",
     "version": "latest-build-340",
     "category": "feeder",
     "image": "ghcr.io/sdr-enthusiasts/docker-radar1090:latest-build-340",
@@ -4833,7 +4833,7 @@
       "Needs an ADS-B source: xng with a radio on ADS-B (recommended), readsb, Ultrafeeder, or a receiver elsewhere on your network.",
       "Ask 1090MHz UK for a sharing key: see https://www.1090mhz.uk for the contact, and send your station name (3 to 9 characters) and the antenna's latitude and longitude.",
       "Coverage is the UK, Ireland and nearby areas.",
-      "The ADS-B Networks page shows whether 1090MHz UK is receiving your data, how much this device sends it, and 24 hours of uptime."
+      "The ADS-B networks tab in Feeds shows whether 1090MHz UK is receiving your data, how much this device sends it, and 24 hours of uptime."
     ],
     "outputs": [
       {
@@ -4872,10 +4872,10 @@
       {
         "id": "adsb-networks-control-page",
         "kind": "control_page",
-        "label": "ADS-B Networks",
-        "path": "/adsb-networks",
+        "label": "ADS-B networks",
+        "path": "/feeds/adsb",
         "entrypoint": "builtin:adsb-networks",
-        "description": "Adds ADS-B Networks to the sidebar: every network this device feeds, whether each one is receiving your data, MLAT, data sent and 24 hours of uptime."
+        "description": "Adds the ADS-B networks tab to Feeds: every network this device feeds, whether each one is receiving your data, MLAT, data sent and 24 hours of uptime."
       }
     ],
     "links": [
@@ -4893,7 +4893,7 @@
     "id": "sdrmap",
     "name": "sdrmap Feeder",
     "description": "Feeds ADS-B aircraft data to sdrmap from an ADS-B source on this device, with optional MLAT. Needs sdrmap feeder credentials.",
-    "long_description": "sdrmap is a community map from Germany for ADS-B and other radio data. This app runs sdrmap's feeder on a Beast stream from a source you pick (xng is recommended; readsb, Ultrafeeder or a receiver elsewhere on your network also work), with the user name and password sdrmap gives feeders. System details are not shared unless you turn that on. The ADS-B Networks page shows whether the last upload to sdrmap went through and links to your station on the map.",
+    "long_description": "sdrmap is a community map from Germany for ADS-B and other radio data. This app runs sdrmap's feeder on a Beast stream from a source you pick (xng is recommended; readsb, Ultrafeeder or a receiver elsewhere on your network also work), with the user name and password sdrmap gives feeders. System details are not shared unless you turn that on. The ADS-B networks tab in Feeds shows whether the last upload to sdrmap went through and links to your station on the map.",
     "version": "latest-build-123",
     "category": "feeder",
     "image": "ghcr.io/sdr-enthusiasts/docker-sdrmap:latest-build-123",
@@ -5018,7 +5018,7 @@
     "install_notes": [
       "Needs an ADS-B source: xng with a radio on ADS-B (recommended), readsb, Ultrafeeder, or a receiver elsewhere on your network.",
       "Get feeder credentials as described at https://github.com/sdrmap/docs/wiki/2.1-Feeding.",
-      "The ADS-B Networks page shows whether sdrmap is receiving your data, how much this device sends it, and 24 hours of uptime."
+      "The ADS-B networks tab in Feeds shows whether sdrmap is receiving your data, how much this device sends it, and 24 hours of uptime."
     ],
     "outputs": [
       {
@@ -5058,10 +5058,10 @@
       {
         "id": "adsb-networks-control-page",
         "kind": "control_page",
-        "label": "ADS-B Networks",
-        "path": "/adsb-networks",
+        "label": "ADS-B networks",
+        "path": "/feeds/adsb",
         "entrypoint": "builtin:adsb-networks",
-        "description": "Adds ADS-B Networks to the sidebar: every network this device feeds, whether each one is receiving your data, MLAT, data sent and 24 hours of uptime."
+        "description": "Adds the ADS-B networks tab to Feeds: every network this device feeds, whether each one is receiving your data, MLAT, data sent and 24 hours of uptime."
       }
     ],
     "links": [
