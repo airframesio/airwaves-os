@@ -201,7 +201,7 @@
       "id": "flightdeck",
       "name": "FlightDeck",
       "website": "https://www.tryflightdeck.com",
-      "summary": "Flight tracking app; registration is optional and links your feeder ID to an account.",
+      "summary": "Flight tracking app. Feeding with the feeder ID FlightDeck gives you can earn FlightDeck Pro.",
       "feed": "relay",
       "beast": {
         "host": "feed.tryflightdeck.com",
@@ -210,9 +210,12 @@
       "mlat": null,
       "operator": "commercial",
       "account": "optional",
+      "feeder_id": "site_optional",
       "region": "Worldwide",
       "privacy_url": "https://www.tryflightdeck.com/feeder-privacy",
-      "data_use": "Feeding grants FlightDeck a perpetual license to use the data in its products."
+      "data_use": "Feeding grants FlightDeck a perpetual license to use the data in its products.",
+      "claim_url": "https://www.tryflightdeck.com/map/feeder",
+      "claim_note": "FlightDeck Pro needs the feeder ID FlightDeck gives you: sign in on FlightDeck and choose Get my feeder ID. Without it your feed is still sent, but it can't earn Pro."
     },
     {
       "id": "hpradar",
@@ -326,9 +329,12 @@
       },
       "operator": "commercial",
       "account": "none",
+      "feeder_id": "site_optional",
       "region": "Worldwide",
       "check_url": "https://planetrack.ai/myip?uuid={uuid}",
-      "data_use": "Shown on the PlaneTrack map."
+      "data_use": "Shown on the PlaneTrack map.",
+      "claim_url": "https://planetrack.ai/provider-setup.html",
+      "claim_note": "To credit your feed to a PlaneTrack account, use the feeder ID from PlaneTrack's setup page, or link the ID Airwaves OS sends there."
     },
     {
       "id": "skydex",

@@ -60,7 +60,9 @@ pub struct Network {
     pub operator: String,
     /// `none`, `optional` or `required`.
     pub account: String,
-    /// `from_site` when the network hands out the feeder ID (none is made).
+    /// Who makes the feeder ID: `from_site` when the network hands it out
+    /// and feeding needs it (none is made); `site_optional` when the network
+    /// can hand one out (for an account or perks) and one is made otherwise.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub feeder_id: Option<String>,
     pub region: String,
@@ -515,6 +517,13 @@ mod tests {
             assert!(matches!(n.feed.as_str(), "relay" | "app"), "{}", n.id);
             assert!(matches!(n.operator.as_str(), "community" | "nonprofit" | "commercial"), "{}", n.id);
             assert!(matches!(n.account.as_str(), "none" | "optional" | "required"), "{}", n.id);
+            if let Some(f) = &n.feeder_id {
+                assert!(matches!(f.as_str(), "from_site" | "site_optional"), "{}: {f}", n.id);
+                assert!(n.is_relay(), "{} feeder IDs are the relay's", n.id);
+                if f == "site_optional" {
+                    assert!(n.claim_note.is_some(), "{} says what its own feeder ID gets you", n.id);
+                }
+            }
             assert!(n.website.starts_with("https://"), "{}", n.id);
             for url in [&n.check_url, &n.stats_url, &n.claim_url, &n.signup_url, &n.privacy_url]
                 .into_iter()
@@ -614,6 +623,25 @@ mod tests {
         let mut a = app(RELAY_APP, &[(NETWORKS_KEY, "skydex"), (IDS_KEY, "skydex=0a1b2c3d-1234")]);
         prepare(&mut a).unwrap();
         assert!(a.env["ULTRAFEEDER_CONFIG"].contains("uuid=0a1b2c3d-1234"));
+    }
+
+    #[test]
+    fn site_optional_ids_are_made_or_pasted() {
+        // FlightDeck feeds without its own ID; one is made.
+        let mut a = app(RELAY_APP, &[(NETWORKS_KEY, "flightdeck")]);
+        prepare(&mut a).unwrap();
+        let made = feeder_ids(&a.env[IDS_KEY])["flightdeck"].clone();
+        assert!(uuid::Uuid::parse_str(&made).is_ok());
+        // The ID FlightDeck hands out replaces it and is kept.
+        a.env.insert(IDS_KEY.into(), "flightdeck=fd-7Q2K9X4M".into());
+        prepare(&mut a).unwrap();
+        assert_eq!(feeder_ids(&a.env[IDS_KEY])["flightdeck"], "fd-7Q2K9X4M");
+        assert!(a.env["ULTRAFEEDER_CONFIG"].ends_with("beast_reduce_plus_out,uuid=fd-7Q2K9X4M"));
+        a.env.insert(IDS_KEY.into(), "flightdeck=fd 7Q2K9X4M".into());
+        assert!(prepare(&mut a).is_err());
+        for id in ["flightdeck", "planetrack"] {
+            assert_eq!(by_id(id).unwrap().feeder_id.as_deref(), Some("site_optional"), "{id}");
+        }
     }
 
     #[test]
