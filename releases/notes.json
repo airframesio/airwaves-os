@@ -3,6 +3,30 @@
   "_comment": "Plain-language notes for each Airwaves OS release, shown on the control panel's Updates page. Add an entry before pinning a release (scripts/pin-manifest.py checks). Areas: manager (System manager), control (Control panel), catalog (App catalog: app versions), system (host OS files and scripts).",
   "releases": [
     {
+      "version": "1.0.83",
+      "released": "2026-12-23",
+      "title": "Register with AussieADSB from Feeds, and xng 0.45.0",
+      "summary": "Register your station with AussieADSB, or bring back one you registered before, right from Choose networks, with its key kept hidden. xng 0.45.0 is included.",
+      "changes": [
+        {
+          "area": "control",
+          "text": "AussieADSB is now in Choose networks. Register your station there with the suburb and postcode of your antenna, or enter the key from an earlier registration to keep the same station. Its feed port is set up for you."
+        },
+        {
+          "area": "manager",
+          "text": "The AussieADSB station key is kept as a private setting. It's hidden in the settings, backups and logs, and the ADS-B networks overview shows only part of it."
+        },
+        {
+          "area": "catalog",
+          "text": "The ADS-B Networks Feeder now sends to AussieADSB, for 45 networks in all."
+        },
+        {
+          "area": "catalog",
+          "text": "xng 0.45.0 can run an RX-888 mkII HF receiver with nothing else to install (not offered on the Radios page yet) and sends AIS over UDP to several destinations at once."
+        }
+      ]
+    },
+    {
       "version": "1.0.82",
       "released": "2026-12-23",
       "title": "Six more ADS-B networks and station plan review",
