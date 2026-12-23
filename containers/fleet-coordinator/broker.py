@@ -78,6 +78,23 @@ def issue(body, owner, now):
     raise ValueError()
 
 
+def authorize(header):
+    match = re.fullmatch(r"Bearer ([a-f0-9]{64})", header)
+    if not match:
+        raise ValueError()
+    digest = hashlib.sha256(match[1].encode()).hexdigest()
+    records = json.loads((ROOT / "credentials.json").read_text())
+    # Read the atomically replaced allowlist on every request. Never fall
+    # back to the shared pilot credential after a device has been disabled.
+    if sum(entry["role"] == "primary" for entry in records.values()) != 1:
+        raise ValueError()
+    role, = [entry["role"] for entry in records.values()
+             if hmac.compare_digest(entry["digest"], digest)]
+    if role not in ("primary", "secondary"):
+        raise ValueError()
+    return role == "primary"
+
+
 class Handler(BaseHTTPRequestHandler):
     def log_message(self, *_):
         pass
@@ -92,12 +109,9 @@ class Handler(BaseHTTPRequestHandler):
             if self.path != "/pair" or not 0 < length <= 1024:
                 raise ValueError()
             header = self.headers.get("Authorization", "")
-            owner = hmac.compare_digest(header, "Bearer " + token)
-            if not owner and not hmac.compare_digest(header, "Bearer " + receiver):
-                raise ValueError()
             data = json.loads(self.rfile.read(length))
             with lock:
-                response = issue(data, owner, time.monotonic())
+                response = issue(data, authorize(header), time.monotonic())
             self.send_response(200)
         except Exception as error:
             print("Refused", type(error).__name__, flush=True)
@@ -113,9 +127,8 @@ class Handler(BaseHTTPRequestHandler):
 
 if __name__ == "__main__":
     os.umask(0o077)
-    token, receiver = [(ROOT / name).read_text().strip() for name in ("owner", "receiver")]
-    if min(len(token), len(receiver)) < 32 or token == receiver:
-        raise ValueError("Provide distinct pilot credentials")
+    if not (ROOT / "credentials.json").is_file():
+        raise RuntimeError("Provision this fleet before starting the broker")
     context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
     context.load_cert_chain(ROOT / "cert.pem", ROOT / "key.pem")
     server = ThreadingHTTPServer(("0.0.0.0", 8443), Handler)

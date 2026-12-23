@@ -4,6 +4,8 @@ from unittest import TestCase, main, mock
 import uuid
 
 import broker
+import json
+import provision
 
 
 class Pair(TestCase):
@@ -66,6 +68,58 @@ class Pair(TestCase):
         self.ticket()
         with self.assertRaises(ValueError):
             broker.issue(dict(self.invite, primary="other"), True, 6)
+
+
+class Credentials(TestCase):
+    def setUp(self):
+        directory = TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.root = Path(directory.name) / "fleet"
+        provision.update(self.root, "init", "base", "https://broker.test", "https://coord.test")
+        patch = mock.patch.object(broker, "ROOT", self.root / "pilot")
+        patch.start()
+        self.addCleanup(patch.stop)
+
+    def device(self, name):
+        path = self.root / "devices" / name / "fleet.json"
+        self.assertEqual(path.stat().st_mode & 0o777, 0o600)
+        return json.loads(path.read_text())
+
+    def test_separate_credentials(self):
+        provision.update(self.root, "add", "east")
+        provision.update(self.root, "add", "west")
+        base, east, west = [self.device(name) for name in ("base", "east", "west")]
+        registry = (broker.ROOT / "credentials.json").read_text()
+        for field in ("approval", "token"):
+            self.assertEqual(len({d[field] for d in (base, east, west)}), 3)
+            for device in (base, east, west):
+                self.assertNotIn(device[field], registry)
+        self.assertTrue(broker.authorize("Bearer " + base["token"]))
+        self.assertFalse(broker.authorize("Bearer " + east["token"]))
+        provision.update(self.root, "disable", "east")
+        with self.assertRaises(ValueError):
+            broker.authorize("Bearer " + east["token"])
+        self.assertFalse(broker.authorize("Bearer " + west["token"]))
+        self.assertTrue(broker.authorize("Bearer " + base["token"]))
+
+    def test_invalid_operations_leave_owner_intact(self):
+        before = self.device("base")
+        for op, name in [("add", "../x"), ("disable", "base"), ("add", "base")]:
+            with self.assertRaises(ValueError):
+                provision.update(self.root, op, name)
+        self.assertEqual(before, self.device("base"))
+        for origin in ["http://example.org", "https://a@b", "https://a/path", "https://a:99999"]:
+            with self.assertRaises(ValueError):
+                provision.origin(origin)
+
+    def test_no_shared_fallback(self):
+        old = "a" * 64
+        (broker.ROOT / "receiver").write_text(old)
+        with self.assertRaises(ValueError):
+            broker.authorize("Bearer " + old)
+        (broker.ROOT / "credentials.json").write_text("{}")
+        with self.assertRaises(ValueError):
+            broker.authorize("Bearer " + self.device("base")["token"])
 
 
 if __name__ == "__main__":
