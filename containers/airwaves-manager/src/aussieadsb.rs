@@ -187,7 +187,9 @@ async fn exchange(msg: &Value) -> Result<Value, String> {
         .map_err(|_| "AussieADSB didn't answer in time. Try again in a minute.".to_string())?
 }
 
-static STATUS: Mutex<Option<HashMap<String, (Instant, Result<Station, String>)>>> = Mutex::const_new(None);
+/// Status answers by key, with when they were asked.
+type StatusCache = HashMap<String, (Instant, Result<Station, String>)>;
+static STATUS: Mutex<Option<StatusCache>> = Mutex::const_new(None);
 
 /// The station's name, feed port and whether AussieADSB hears it now.
 pub async fn status(key: &str) -> Result<Station, String> {
