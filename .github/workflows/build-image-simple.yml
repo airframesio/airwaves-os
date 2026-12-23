@@ -177,6 +177,13 @@ jobs:
           MGR_TAG="$(jq -r '.components.manager.tag' "$REL")"
           GW_IMG="$(jq -r '.components.gateway.image' "$REL")"
           GW_TAG="$(jq -r '.components.gateway.tag' "$REL")"
+          # On a release tag the checked-in channel still points to the
+          # previous OS until promotion. Release verified both new tags.
+          if [[ "$GITHUB_REF" == refs/tags/v* && "$GITHUB_EVENT_NAME" == push ]]; then
+            OSVER="${GITHUB_REF#refs/tags/v}"
+            MGR_TAG="$OSVER"
+            GW_TAG="$OSVER"
+          fi
           for v in "$CHANNEL" "$MGR_IMG" "$MGR_TAG" "$GW_IMG" "$GW_TAG"; do
             [ -n "$v" ] && [ "$v" != "null" ] || { echo "::error::missing field in $REL"; exit 1; }
           done
@@ -203,7 +210,7 @@ jobs:
             docker tag "${img}:${tag}" "${img}:${CHANNEL}"
             docker tag "${img}:${tag}" "${img}:latest"
             echo "==> Saving ${svc} -> ${OUT}/airwaves-${svc}.tar"
-            docker save -o "${OUT}/airwaves-${svc}.tar" \
+            docker save --platform "$PLAT" -o "${OUT}/airwaves-${svc}.tar" \
               "${img}:${tag}" "${img}:${CHANNEL}" "${img}:latest"
           }
 
