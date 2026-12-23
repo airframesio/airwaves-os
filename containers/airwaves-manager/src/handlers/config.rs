@@ -141,12 +141,23 @@ const MIN_EMBEDDED: usize = 12;
 pub(crate) fn embedded_secrets<'a>(settings: impl IntoIterator<Item = (&'a str, &'a str)>) -> Vec<String> {
     let mut secrets: Vec<String> = settings
         .into_iter()
-        .filter(|(k, s)| is_sensitive_key(k) && s.len() >= MIN_EMBEDDED && *s != REDACTED)
+        .filter(|(k, s)| is_sensitive_key(k) && *s != REDACTED && (s.len() >= MIN_EMBEDDED || station_key(k, s)))
         .map(|(_, s)| s.to_owned())
         .collect();
     secrets.sort_by_key(|s| std::cmp::Reverse(s.len()));
     secrets.dedup();
     secrets
+}
+
+/// A registered station's key (AussieADSB) is copied into the relay's
+/// `ULTRAFEEDER_CONFIG` and may be as short as any feeder ID, so it is
+/// masked there from the shortest length a station key can have.
+fn station_key(key: &str, value: &str) -> bool {
+    crate::adsb_networks::valid_feeder_id(value)
+        && crate::adsb_networks::networks()
+            .iter()
+            .filter(|n| crate::adsb_networks::registered(n))
+            .any(|n| crate::adsb_networks::station_key_setting(&n.id) == key)
 }
 
 fn object_secrets(map: &serde_json::Map<String, Value>) -> Vec<String> {
@@ -407,6 +418,16 @@ mod tests {
         assert!(shown.contains("aussieadsb.com,41234") && shown.contains("name=__REDACTED__"), "{shown}");
         // Short codes are only masked whole, never inside other values.
         assert_eq!(env["BEASTPORT"], "12345");
+
+        // A station key as short as a feeder ID may be is masked inside too.
+        let short = "a1b2c3d4";
+        let mut view_short = json!([{"id": "adsb-networks", "env": {
+            "AUSSIEADSB_KEY": short,
+            "ULTRAFEEDER_CONFIG": cfg.replace(key, short),
+        }}]);
+        redact_secrets(&mut view_short);
+        let shown_short = view_short[0]["env"]["ULTRAFEEDER_CONFIG"].as_str().unwrap();
+        assert!(!shown_short.contains(short) && shown_short.contains("uuid=__REDACTED__"), "{shown_short}");
 
         // Saving the view back keeps the stored values.
         let mut back = view.clone();
