@@ -161,11 +161,13 @@ once and build `ULTRAFEEDER_CONFIG` from `ENABLE_MLAT`;
 control app page yet.
 
 ADS-B networks (`src/adsb_networks.rs`, `data/adsb-networks.json`; docs/ADSB-NETWORKS.md):
-44 networks in one registry. Beast-only networks are fed by one app, the
+45 networks in one registry. Beast-only networks are fed by one app, the
 ADS-B Networks Feeder (catalog id `adsb-networks`, Ultrafeeder with no radio):
 `AIRWAVES_NETWORKS`, `AIRWAVES_MLAT_NETWORKS` and `AIRWAVES_FEEDER_IDS`
 become `ULTRAFEEDER_CONFIG` on every install and re-apply (`prepare`), with a
-feeder UUID per network kept while it is off. Networks with their own client
+feeder UUID per network kept while it is off. AussieADSB assigns each station
+a key and a Beast port when it registers (`src/aussieadsb.rs`, from the setup
+dialog; port in `AIRWAVES_FEED_PORTS`). Networks with their own client
 (Flightradar24, FlightAware, Plane Finder, AirNav Radar, OpenSky, ADSBHub,
 RadarVirtuel, 1090MHz UK, sdrmap, Plane.Watch, Airplanes.live) have catalog
 apps whose keys `prepare` checks. ADSBHub reads SBS (`requires` kind `sbs`;

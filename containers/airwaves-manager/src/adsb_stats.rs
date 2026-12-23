@@ -430,7 +430,7 @@ async fn read_relay(
     for id in &plan.networks {
         let Some(n) = adsb_networks::by_id(id) else { continue };
         let mut r = Reading::default();
-        if let (Some(p), Some(b)) = (&prom, &n.beast) {
+        if let (Some(p), Some(b)) = (&prom, adsb_networks::beast_endpoint(n, &plan)) {
             let secs = p.connectors.get(&(b.host.clone(), b.port.to_string())).copied();
             r.up = Some(secs.is_some_and(|s| s > 0));
             r.connected_for_s = secs.filter(|s| *s > 0);
@@ -890,6 +890,19 @@ async fn network_check(url: &'static str) -> NetworkCheck {
     check
 }
 
+/// AussieADSB says whether it hears a station, by the station's key.
+async fn aussieadsb_check(key: &str) -> NetworkCheck {
+    let mut check = NetworkCheck {
+        checked_at: Utc::now().to_rfc3339(),
+        ..Default::default()
+    };
+    match crate::aussieadsb::status(key).await {
+        Ok(s) => check.feed = s.connected,
+        Err(e) => check.error = Some(e),
+    }
+    check
+}
+
 fn check_url(kind: &str) -> Option<&'static str> {
     match kind {
         "adsb_lol" => Some("https://api.adsb.lol/0/me"),
@@ -1032,7 +1045,11 @@ pub async fn get_overview(State(state): State<AppState>) -> Result<Json<Overview
         if !(relay_installed && plan.networks.contains(&n.id)) {
             continue;
         }
-        if let Some(url) = n.network_status.as_deref().and_then(check_url) {
+        if n.network_status.as_deref() == Some(crate::aussieadsb::NETWORK) {
+            if let Some(key) = plan.ids.get(&n.id) {
+                checks.insert(n.id.clone(), aussieadsb_check(key).await);
+            }
+        } else if let Some(url) = n.network_status.as_deref().and_then(check_url) {
             checks.insert(n.id.clone(), network_check(url).await);
         }
     }

@@ -634,6 +634,29 @@
       "claim_note": "Claim the station on ArkSignal to see its range and uptime. From the same network it is found by itself."
     },
     {
+      "id": "aussieadsb",
+      "name": "AussieADSB",
+      "website": "https://aussieadsb.com",
+      "summary": "Australian community network that maps flights from the coastal cities out to remote inland airspace, with MLAT.",
+      "feed": "relay",
+      "beast": {
+        "host": "aussieadsb.com",
+        "port": 0
+      },
+      "mlat": {
+        "host": "aussieadsb.com",
+        "port": 30000
+      },
+      "operator": "community",
+      "account": "required",
+      "feeder_id": "registered",
+      "region": "Australia and Oceania",
+      "check_url": "https://aussieadsb.com/status",
+      "data_use": "Shown on the AussieADSB map. Registering sends AussieADSB your name, email and the antenna's suburb, and it names the station after the suburb.",
+      "claim_note": "Register the station under Choose networks with its suburb, postcode, your name and email. AussieADSB gives it a key and its own feed port. Already registered? Paste your AussieADSB key instead.",
+      "network_status": "aussieadsb"
+    },
+    {
       "id": "bharatradar",
       "name": "BharatRadar",
       "website": "https://bharatradar.com",

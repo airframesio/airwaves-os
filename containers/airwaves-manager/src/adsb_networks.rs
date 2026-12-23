@@ -32,6 +32,8 @@ pub const NETWORKS_KEY: &str = "AIRWAVES_NETWORKS";
 pub const MLAT_KEY: &str = "AIRWAVES_MLAT_NETWORKS";
 /// Feeder ID per network: `adsb-lol=<uuid>;adsb-fi=<uuid>`.
 pub const IDS_KEY: &str = "AIRWAVES_FEEDER_IDS";
+/// Feed port per network that assigns one at registration: `aussieadsb=41234`.
+pub const PORTS_KEY: &str = "AIRWAVES_FEED_PORTS";
 
 const RAW: &str = include_str!("../data/adsb-networks.json");
 
@@ -62,7 +64,10 @@ pub struct Network {
     pub account: String,
     /// Who makes the feeder ID: `from_site` when the network hands it out
     /// and feeding needs it (none is made); `site_optional` when the network
-    /// can hand one out (for an account or perks) and one is made otherwise.
+    /// can hand one out (for an account or perks) and one is made otherwise;
+    /// `registered` when the manager registers the station with the network,
+    /// which answers with the key and the station's own Beast port (the
+    /// registry's port is 0; the key is also the MLAT name).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub feeder_id: Option<String>,
     pub region: String,
@@ -162,7 +167,8 @@ pub fn network_at(host: &str, port: u16) -> Option<&'static str> {
     };
     networks()
         .iter()
-        .find(|n| n.beast.as_ref().is_some_and(|b| b.host == host && b.port == port))
+        // A port of 0 is assigned per station: any port on that host is it.
+        .find(|n| n.beast.as_ref().is_some_and(|b| b.host == host && (b.port == port || b.port == 0)))
         .map(|n| n.id.as_str())
 }
 
@@ -209,7 +215,7 @@ fn format_ids(ids: &BTreeMap<String, String>) -> String {
 }
 
 /// A feeder ID goes into `uuid=` of a comma separated record.
-fn valid_feeder_id(v: &str) -> bool {
+pub fn valid_feeder_id(v: &str) -> bool {
     (8..=64).contains(&v.len()) && v.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')
 }
 
@@ -227,6 +233,8 @@ pub struct RelayPlan {
     pub networks: Vec<String>,
     pub mlat: Vec<String>,
     pub ids: BTreeMap<String, String>,
+    /// Beast ports the networks assigned (`registered` feeder IDs).
+    pub ports: BTreeMap<String, u16>,
 }
 
 pub fn relay_plan(env: &HashMap<String, String>) -> RelayPlan {
@@ -242,7 +250,23 @@ pub fn relay_plan(env: &HashMap<String, String>) -> RelayPlan {
         networks,
         mlat,
         ids: feeder_ids(value(env, IDS_KEY)),
+        ports: feeder_ids(value(env, PORTS_KEY))
+            .into_iter()
+            .filter_map(|(k, v)| Some((k, v.parse::<u16>().ok().filter(|p| *p > 0)?)))
+            .collect(),
     }
+}
+
+/// Where the relay sends a network's Beast: the registry's address, or for a
+/// network that assigns ports, the port it gave this station.
+pub fn beast_endpoint(n: &Network, plan: &RelayPlan) -> Option<Endpoint> {
+    let b = n.beast.as_ref()?;
+    let port = if b.port == 0 { *plan.ports.get(&n.id)? } else { b.port };
+    Some(Endpoint { host: b.host.clone(), port })
+}
+
+fn registered(n: &Network) -> bool {
+    n.feeder_id.as_deref() == Some("registered")
 }
 
 /// The `ULTRAFEEDER_CONFIG` for a plan whose IDs are settled.
@@ -251,12 +275,17 @@ pub fn relay_config(plan: &RelayPlan) -> String {
     for id in &plan.networks {
         let Some(n) = by_id(id) else { continue };
         let uuid = plan.ids.get(id).map(|u| format!(",uuid={u}")).unwrap_or_default();
-        if let Some(b) = &n.beast {
+        if let Some(b) = beast_endpoint(n, plan) {
             records.push(format!("adsb,{},{},beast_reduce_plus_out{uuid}", b.host, b.port));
         }
         if plan.mlat.contains(id) {
             if let Some(m) = &n.mlat {
-                records.push(format!("mlat,{},{}{uuid}", m.host, m.port));
+                // A registered station is known to MLAT by its key.
+                let name = match plan.ids.get(id) {
+                    Some(key) if registered(n) => format!(",name={key}"),
+                    _ => String::new(),
+                };
+                records.push(format!("mlat,{},{}{name}{uuid}", m.host, m.port));
             }
         }
     }
@@ -289,6 +318,12 @@ fn prepare_relay(app: &mut CatalogApp) -> Result<(), AppError> {
                     n.name
                 )))
             }
+            None if registered(n) => {
+                return Err(AppError::BadRequest(format!(
+                    "Register the station with {} under Choose networks, or paste the key it gave you.",
+                    n.name
+                )))
+            }
             None if n.feeder_id.as_deref() == Some("from_site") => {
                 return Err(AppError::BadRequest(format!(
                     "{} needs the feeder ID it gives you when you add your station on its site.",
@@ -299,6 +334,12 @@ fn prepare_relay(app: &mut CatalogApp) -> Result<(), AppError> {
                 plan.ids.insert(id.clone(), uuid::Uuid::new_v4().to_string());
             }
         }
+        if beast_endpoint(n, &plan).is_none() {
+            return Err(AppError::BadRequest(format!(
+                "{}'s feed port is missing. Look up the station's key again under Choose networks.",
+                n.name
+            )));
+        }
     }
     let mut name = clean_name(value(&app.env, "MLAT_USER"));
     if name.is_empty() {
@@ -308,6 +349,8 @@ fn prepare_relay(app: &mut CatalogApp) -> Result<(), AppError> {
     app.env.insert(NETWORKS_KEY.into(), plan.networks.join(","));
     app.env.insert(MLAT_KEY.into(), plan.mlat.join(","));
     app.env.insert(IDS_KEY.into(), format_ids(&plan.ids));
+    let ports = plan.ports.iter().map(|(k, v)| (k.clone(), v.to_string())).collect();
+    app.env.insert(PORTS_KEY.into(), format_ids(&ports));
     app.env.insert("MLAT_USER".into(), name);
     app.env.insert("ULTRAFEEDER_CONFIG".into(), relay_config(&plan));
     // ADS-B Exchange's extra statistics upload is off unless asked for.
@@ -518,7 +561,7 @@ mod tests {
             assert!(matches!(n.operator.as_str(), "community" | "nonprofit" | "commercial"), "{}", n.id);
             assert!(matches!(n.account.as_str(), "none" | "optional" | "required"), "{}", n.id);
             if let Some(f) = &n.feeder_id {
-                assert!(matches!(f.as_str(), "from_site" | "site_optional"), "{}: {f}", n.id);
+                assert!(matches!(f.as_str(), "from_site" | "site_optional" | "registered"), "{}: {f}", n.id);
                 assert!(n.is_relay(), "{} feeder IDs are the relay's", n.id);
                 if f == "site_optional" {
                     assert!(n.claim_note.is_some(), "{} says what its own feeder ID gets you", n.id);
@@ -533,6 +576,8 @@ mod tests {
             }
             if n.is_relay() {
                 assert!(n.beast.is_some(), "{} needs a Beast address", n.id);
+                let assigned = n.beast.as_ref().is_some_and(|b| b.port == 0);
+                assert_eq!(assigned, registered(n), "{}: only registered stations get their port later", n.id);
                 assert!(n.app_id.is_none());
             } else {
                 // Route owners are found by destination == app id.
@@ -646,6 +691,35 @@ mod tests {
         for id in ["flightdeck", "planetrack"] {
             assert_eq!(by_id(id).unwrap().feeder_id.as_deref(), Some("site_optional"), "{id}");
         }
+    }
+
+    #[test]
+    fn registered_stations_feed_their_own_port() {
+        let key = "3f2a9c1e-77b0-4d1a-9b8e-0c5d2e6f1a44";
+        let mut a = app(RELAY_APP, &[(NETWORKS_KEY, "aussieadsb,adsb-lol"), (MLAT_KEY, "aussieadsb")]);
+        // No key: nothing is made up, the station has to be registered.
+        assert!(prepare(&mut a).is_err());
+        // A key without its port (typed into the app settings by hand).
+        a.env.insert(IDS_KEY.into(), format!("aussieadsb={key}"));
+        assert!(prepare(&mut a).is_err());
+        a.env.insert(PORTS_KEY.into(), "aussieadsb=41234".into());
+        prepare(&mut a).unwrap();
+        let cfg = &a.env["ULTRAFEEDER_CONFIG"];
+        assert!(cfg.contains(&format!("adsb,aussieadsb.com,41234,beast_reduce_plus_out,uuid={key}")), "{cfg}");
+        assert!(cfg.contains(&format!("mlat,aussieadsb.com,30000,name={key},uuid={key}")), "{cfg}");
+        assert_eq!(a.env[PORTS_KEY], "aussieadsb=41234");
+        // Other networks' MLAT records carry no name of their own.
+        a.env.insert(MLAT_KEY.into(), "aussieadsb,adsb-lol".into());
+        prepare(&mut a).unwrap();
+        assert!(a.env["ULTRAFEEDER_CONFIG"].contains("mlat,feed.adsb.lol,31090,uuid="));
+        // Turned off, the key and port are kept for next time.
+        a.env.insert(NETWORKS_KEY.into(), "adsb-lol".into());
+        prepare(&mut a).unwrap();
+        assert!(!a.env["ULTRAFEEDER_CONFIG"].contains("aussieadsb"));
+        assert_eq!(a.env[PORTS_KEY], "aussieadsb=41234");
+        assert!(a.env[IDS_KEY].contains(key));
+        // The route inventory knows the station's port belongs to AussieADSB.
+        assert_eq!(network_at("aussieadsb.com", 41234), Some("aussieadsb"));
     }
 
     #[test]

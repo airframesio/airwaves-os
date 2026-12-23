@@ -1,0 +1,292 @@
+//! AussieADSB station registration.
+//!
+//! AussieADSB takes Beast like the other relay networks, but each station
+//! gets its own key and its own feed port when it registers. Registering and
+//! asking for a station's status are one JSON object each way over TCP to
+//! `aussieadsb.com:5000`:
+//!
+//! - request: `ReceiverToken` (null to register), `ClientVersion`,
+//!   `MessageType` (`register` or `status`) and `Data` (the station details
+//!   for a registration, null for a status);
+//! - reply: `MessageType` and `Data`, which for a registration holds
+//!   `ReceiverToken`, `ReceiverName` and `Port`, and for a status `Name`,
+//!   `Port` and `Connected`.
+//!
+//! The person's name, email and suburb go to AussieADSB only. The relay
+//! keeps the key (as the network's feeder ID, also its MLAT name) and the
+//! port (`AIRWAVES_FEED_PORTS`).
+
+use std::collections::HashMap;
+use std::time::{Duration, Instant};
+
+use axum::Json;
+use serde::{Deserialize, Serialize};
+use serde_json::{json, Value};
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::sync::Mutex;
+
+use crate::error::AppError;
+
+/// Registry id of the network.
+pub const NETWORK: &str = "aussieadsb";
+const SERVER: &str = "aussieadsb.com:5000";
+const TIMEOUT: Duration = Duration::from_secs(10);
+/// How long a status answer is reused for the Feeds page.
+const STATUS_CACHE: Duration = Duration::from_secs(300);
+/// A reply is one small JSON object.
+const MAX_REPLY: usize = 64 * 1024;
+
+fn client_version() -> String {
+    concat!("airwaves-os/", env!("CARGO_PKG_VERSION")).to_string()
+}
+
+#[derive(Debug, Deserialize)]
+pub struct RegisterRequest {
+    pub suburb: String,
+    pub postcode: String,
+    pub name: String,
+    pub email: String,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct LookupRequest {
+    pub key: String,
+}
+
+/// A registered station.
+#[derive(Debug, Serialize, Clone, PartialEq)]
+pub struct Station {
+    pub key: String,
+    pub port: u16,
+    /// The name AussieADSB shows (it renames new stations after their suburb).
+    pub name: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub connected: Option<bool>,
+}
+
+fn plain(v: &str, max: usize) -> Option<String> {
+    let v = v.trim();
+    (!v.is_empty() && v.chars().count() <= max && !v.chars().any(char::is_control))
+        .then(|| v.to_string())
+}
+
+/// Check the details and build the registration message.
+fn register_message(req: &RegisterRequest, mac: &str) -> Result<Value, String> {
+    let suburb = plain(&req.suburb, 60).ok_or("Enter the suburb the antenna is in.")?;
+    let postcode = req.postcode.trim();
+    if postcode.len() != 4 || !postcode.bytes().all(|b| b.is_ascii_digit()) {
+        return Err("Enter the suburb's 4-digit postcode.".into());
+    }
+    let name = plain(&req.name, 80).ok_or("Enter your first and last name.")?;
+    let email = plain(&req.email, 120)
+        .filter(|e| {
+            let mut parts = e.split('@');
+            matches!((parts.next(), parts.next(), parts.next()), (Some(u), Some(d), None) if !u.is_empty() && d.contains('.'))
+                && !e.contains(char::is_whitespace)
+        })
+        .ok_or("Enter a valid email address.")?;
+    Ok(json!({
+        "ReceiverToken": null,
+        "ClientVersion": client_version(),
+        "MessageType": "register",
+        "Data": {
+            "LocalSourcePort": 30005,
+            "OSDescription": concat!("Airwaves OS ", env!("CARGO_PKG_VERSION")),
+            "MacAddress": mac,
+            "Suburb": format!("{suburb} {postcode}"),
+            "Email": email,
+            "Name": name,
+            "IsMlatEnabled": true,
+        }
+    }))
+}
+
+fn status_message(key: &str) -> Value {
+    json!({
+        "ReceiverToken": key,
+        "ClientVersion": client_version(),
+        "MessageType": "status",
+        "Data": null,
+    })
+}
+
+fn port_of(v: &Value) -> Option<u16> {
+    match v {
+        Value::Number(n) => n.as_u64().and_then(|p| u16::try_from(p).ok()),
+        Value::String(s) => s.trim().parse().ok(),
+        _ => None,
+    }
+    .filter(|p| *p > 0)
+}
+
+fn text_of(v: &Value) -> Option<String> {
+    v.as_str().map(str::trim).filter(|s| !s.is_empty()).map(str::to_string)
+}
+
+fn parse_register(reply: &Value) -> Option<Station> {
+    let d = reply.get("Data")?;
+    let key = text_of(d.get("ReceiverToken")?)?;
+    crate::adsb_networks::valid_feeder_id(&key).then_some(())?;
+    Some(Station {
+        key,
+        port: port_of(d.get("Port")?)?,
+        name: text_of(d.get("ReceiverName")?)?,
+        connected: None,
+    })
+}
+
+fn parse_status(key: &str, reply: &Value) -> Option<Station> {
+    if reply.get("MessageType").and_then(Value::as_str) != Some("statusresponse") {
+        return None;
+    }
+    let d = reply.get("Data")?;
+    Some(Station {
+        key: key.to_string(),
+        port: port_of(d.get("Port")?)?,
+        name: text_of(d.get("Name")?)?,
+        connected: d.get("Connected").and_then(Value::as_bool),
+    })
+}
+
+/// The first whole JSON value in what has arrived so far.
+fn first_value(buf: &[u8]) -> Option<Value> {
+    serde_json::Deserializer::from_slice(buf)
+        .into_iter::<Value>()
+        .next()
+        .and_then(Result::ok)
+}
+
+/// Send one message and read the reply (the server answers with one object).
+async fn exchange(msg: &Value) -> Result<Value, String> {
+    let unreachable = || "AussieADSB couldn't be reached. Check the device's internet connection and try again.".to_string();
+    let run = async {
+        let mut stream = tokio::net::TcpStream::connect(SERVER).await.map_err(|_| unreachable())?;
+        stream
+            .write_all(msg.to_string().as_bytes())
+            .await
+            .map_err(|_| unreachable())?;
+        let mut buf = Vec::new();
+        let mut chunk = [0u8; 4096];
+        loop {
+            let n = stream.read(&mut chunk).await.map_err(|_| unreachable())?;
+            if n == 0 {
+                break;
+            }
+            buf.extend_from_slice(&chunk[..n]);
+            if let Some(v) = first_value(&buf) {
+                return Ok(v);
+            }
+            if buf.len() > MAX_REPLY {
+                break;
+            }
+        }
+        first_value(&buf).ok_or_else(|| "AussieADSB sent an answer this version doesn't understand.".to_string())
+    };
+    tokio::time::timeout(TIMEOUT, run)
+        .await
+        .map_err(|_| "AussieADSB didn't answer in time. Try again in a minute.".to_string())?
+}
+
+static STATUS: Mutex<Option<HashMap<String, (Instant, Result<Station, String>)>>> = Mutex::const_new(None);
+
+/// The station's name, feed port and whether AussieADSB hears it now.
+pub async fn status(key: &str) -> Result<Station, String> {
+    let key = key.trim();
+    if !crate::adsb_networks::valid_feeder_id(key) {
+        return Err("That isn't an AussieADSB key: it has 8 to 64 letters, digits and dashes.".into());
+    }
+    let mut cache = STATUS.lock().await;
+    let cache = cache.get_or_insert_with(HashMap::new);
+    if let Some((at, r)) = cache.get(key) {
+        if at.elapsed() < STATUS_CACHE {
+            return r.clone();
+        }
+    }
+    let r = exchange(&status_message(key)).await.and_then(|reply| {
+        parse_status(key, &reply).ok_or_else(|| "AussieADSB doesn't know that key.".to_string())
+    });
+    cache.insert(key.to_string(), (Instant::now(), r.clone()));
+    r
+}
+
+/// `POST /api/v1/adsb-networks/aussieadsb/register`
+pub async fn post_register(Json(req): Json<RegisterRequest>) -> Result<Json<Station>, AppError> {
+    let mac = crate::netinstall::primary_mac().await.unwrap_or_default();
+    let msg = register_message(&req, &mac).map_err(AppError::BadRequest)?;
+    let reply = exchange(&msg).await.map_err(AppError::BadRequest)?;
+    let station = parse_register(&reply).ok_or_else(|| {
+        AppError::BadRequest("AussieADSB didn't register the station. Try again later.".into())
+    })?;
+    tracing::info!("Registered with AussieADSB as {} (port {})", station.name, station.port);
+    Ok(Json(station))
+}
+
+/// `POST /api/v1/adsb-networks/aussieadsb/lookup`: an existing key's port.
+pub async fn post_lookup(Json(req): Json<LookupRequest>) -> Result<Json<Station>, AppError> {
+    status(&req.key).await.map(Json).map_err(AppError::BadRequest)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn request(postcode: &str, email: &str) -> RegisterRequest {
+        RegisterRequest {
+            suburb: " Toowoomba ".into(),
+            postcode: postcode.into(),
+            name: "Sam Lee".into(),
+            email: email.into(),
+        }
+    }
+
+    #[test]
+    fn registration_carries_the_station_details() {
+        let m = register_message(&request("4350", "sam@example.com"), "02:42:ac:11:00:02").unwrap();
+        assert_eq!(m["MessageType"], "register");
+        assert!(m["ReceiverToken"].is_null());
+        assert_eq!(m["Data"]["Suburb"], "Toowoomba 4350");
+        assert_eq!(m["Data"]["LocalSourcePort"], 30005);
+        assert_eq!(m["Data"]["IsMlatEnabled"], true);
+        assert_eq!(m["Data"]["MacAddress"], "02:42:ac:11:00:02");
+        assert!(m["ClientVersion"].as_str().unwrap().starts_with("airwaves-os/"));
+    }
+
+    #[test]
+    fn registration_details_are_checked() {
+        assert!(register_message(&request("435", "sam@example.com"), "").is_err());
+        assert!(register_message(&request("43a0", "sam@example.com"), "").is_err());
+        assert!(register_message(&request("4350", "sam@example"), "").is_err());
+        assert!(register_message(&request("4350", "sam@@example.com"), "").is_err());
+        let mut r = request("4350", "sam@example.com");
+        r.name = "\n".into();
+        assert!(register_message(&r, "").is_err());
+    }
+
+    #[test]
+    fn replies_are_read() {
+        let reg = json!({"MessageType": "registerresponse", "Data": {"ReceiverToken": "3f2a9c1e-77b0-4d1a-9b8e-0c5d2e6f1a44", "ReceiverName": "NewReceiver123", "Port": 41234}});
+        assert_eq!(
+            parse_register(&reg),
+            Some(Station {
+                key: "3f2a9c1e-77b0-4d1a-9b8e-0c5d2e6f1a44".into(),
+                port: 41234,
+                name: "NewReceiver123".into(),
+                connected: None
+            })
+        );
+        let failed = json!({"MessageType": "registerresponse", "Data": {"ReceiverToken": null, "ReceiverName": null, "Port": null}});
+        assert_eq!(parse_register(&failed), None);
+        let st = json!({"MessageType": "statusresponse", "Data": {"Name": "Toowoomba", "Port": "41234", "Connected": true, "ConnectedIP": "203.0.113.7"}});
+        let s = parse_status("3f2a9c1e", &st).unwrap();
+        assert_eq!((s.port, s.connected, s.name.as_str()), (41234, Some(true), "Toowoomba"));
+        let unknown = json!({"MessageType": "error", "Data": "Unknown receiver"});
+        assert_eq!(parse_status("3f2a9c1e", &unknown), None);
+    }
+
+    #[test]
+    fn a_reply_is_read_once_whole() {
+        assert_eq!(first_value(br#"{"MessageType":"statusre"#), None);
+        assert!(first_value(br#"{"MessageType":"statusresponse","Data":null}"#).is_some());
+        assert!(first_value(b"{\"a\":1}\r\n").is_some());
+    }
+}

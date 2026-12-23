@@ -1,6 +1,6 @@
 # ADS-B networks
 
-Airwaves OS can share ADS-B with 44 flight tracking networks. Each one is a
+Airwaves OS can share ADS-B with 45 flight tracking networks. Each one is a
 choice the owner makes; nothing is shared until they pick it. Airframes does
 not take ADS-B: it goes to these partner networks.
 
@@ -38,7 +38,18 @@ counts a feed only with FlightDeck's ID, and PlaneTrack credits the feed to an
 account with its ID. The setup dialog shows the ID in use for these, so the
 owner can replace it with the network's; left alone, the made one is used.
 Networks that link a station by the ID it sends (AvioADSB, RealTraffic) need
-no box: the ID is on the network's card. `MLAT_USER` is the
+no box: the ID is on the network's card.
+
+AussieADSB gives each station its own key and its own Beast port when it
+registers (`feeder_id: registered`, port 0 in the registry). The setup dialog
+registers the station from its suburb, postcode, the owner's name and email
+(`POST /api/v1/adsb-networks/aussieadsb/register`), or looks up the key of a
+station registered before (`POST .../aussieadsb/lookup`). Both talk to
+AussieADSB's registration server (one JSON object each way over TCP,
+`aussieadsb.com:5000`, `src/aussieadsb.rs`). The key goes with the other
+feeder IDs and is also the MLAT name; the port goes in `AIRWAVES_FEED_PORTS`
+(`aussieadsb=<port>`). The name, email and suburb are sent to AussieADSB only
+and are not kept on the device. `MLAT_USER` is the
 name shown on MLAT maps (`airwaves-<8 hex>` when left blank). The feeder's
 extra ADS-B Exchange stats upload is off, and ADSB Italia's registration is on
 only while ADSB Italia is fed. The feeder also serves SBS on port 30003 for
@@ -84,6 +95,7 @@ HFDL (from xng, see [DATALINK-NETWORKS.md](DATALINK-NETWORKS.md)) and AIS
 | [Airport-Frequencies.com](https://www.airport-frequencies.com) | Feeder | `feed.airport-frequencies.com:30004` | `feed.airport-frequencies.com:31090` | Optional | Community | United States, Midwest |
 | [ArkSignal](https://arksignal.net) | Feeder | `feed.arksignal.net:30004` | `feed.arksignal.net:31090` | Optional | Community | United States, Arkansas |
 | [AVDelphi](https://www.avdelphi.com) | Feeder | `data.avdelphi.com:24999` | No | Optional | Nonprofit | Worldwide |
+| [AussieADSB](https://aussieadsb.com) | Feeder (registers the station) | `aussieadsb.com`, port assigned at registration | `aussieadsb.com:30000` | Required | Community | Australia and Oceania |
 | [AvioADSB](https://avioadsb.org) | Feeder | `feed.avioadsb.org:30004` | `feed.avioadsb.org:31004` | Optional | Commercial | Worldwide |
 | [BharatRadar](https://bharatradar.com) | Feeder | `feed.bharatradar.com:30004` | `feed.bharatradar.com:31090` | None | Community | India |
 | [Dataero](https://dataero.eu) | Feeder | `adsb.dataero.eu:30005` | `adsb.dataero.eu:31090` | None | Community | Europe |
@@ -129,6 +141,7 @@ while any ADS-B feeder app is installed and keeps 24 hours in memory:
 |---|---|
 | Feeder networks | readsb's `/run/readsb/stats.prom` in the feeder: one connection state per network, and how long it has been up; mlat-client's `/run/mlat-client/<host>:<port>.json` for MLAT peers, sync and outliers |
 | adsb.lol, adsb.fi | Also asked which feeds reach them from this device's address |
+| AussieADSB | Also asked whether it hears the station, by its key (cached 5 minutes) |
 | Flightradar24 | `/dev/shm/decoder.txt` (feed status, radar code, aircraft tracked) |
 | FlightAware | `/run/piaware/status.json` (FlightAware and MLAT status, stats page, unclaimed feeder ID) |
 | Plane Finder | Its client's `/ajax/stats` (bytes sent to its server, messages) |
