@@ -82,12 +82,18 @@ done
 docker run -d --name "$hs" --network "$a" --network-alias coord.test --user 0:0 \
   -v "$work/hs:/etc/headscale:ro" headscale/headscale:0.29.5 serve
 docker network connect --alias coord.test "$b" "$hs"
-retry() { for i in {1..35}; do if "$@"; then return 0; fi; sleep 2; done; return 1; }
+retry() { for _ in {1..35}; do if "$@"; then return 0; fi; sleep 2; done; return 1; }
 headscale() { docker exec "$hs" headscale "$@"; }
 key() { headscale preauthkeys create --user 1 --expiration 15m -o json | jq -er .key; }
 api() { local node=$1 path=$2; shift 2; docker exec "$node" curl -fsS --max-time 10 "http://localhost:8080/api/v1/$path" "$@"; }
 ready() { api "$1" fleet | jq -e '.vpn.ready == true' >/dev/null; }
 paired() { api "$a" fleet | jq -e --arg id "$b" 'any(.peers[]; .id==$id and .vpn_id!=null and .status=="online")' >/dev/null; }
+# Wait for the VPN identity to return so an offline startup cannot pass as paused.
+paused_after_restart() {
+  api "$1" fleet | jq -e --arg role "$2" --arg id "$3" '
+    .vpn.role == $role and .vpn.node_id == $id and
+    .vpn.paused == true and .vpn.ready == false' >/dev/null
+}
 retry headscale users create fleet
 key | docker exec -i "$a" fleet-enroll self https://coord.test
 docker restart "$a"
@@ -97,8 +103,13 @@ docker restart "$b"
 retry ready "$b"
 retry paired
 echo "Paired with a one-time invitation"
+primary_id=$(api "$a" fleet | jq -er '.vpn.node_id | strings | select(length > 0)')
+secondary_id=$(api "$b" fleet | jq -er '.vpn.node_id | strings | select(length > 0)')
 api "$a" fleet/vpn/pause -X POST | jq -e .paused
 api "$a" fleet | jq -e '.vpn.paused and (.peers[0].status=="offline")'
+docker restart "$a"
+retry paused_after_restart "$a" primary "$primary_id"
+api "$a" fleet | jq -e --arg id "$secondary_id" 'any(.peers[]; .vpn_id==$id and .status=="offline")'
 api "$a" fleet/vpn/resume -X POST | jq -e '.paused==false'
 retry paired
 if api "$a" messages/ingest -H 'Content-Type: application/json' -d '[]'; then
@@ -122,5 +133,7 @@ PY
 retry received
 api "$a" "fleet/$b" -X DELETE | jq -e '.secondary_paused==true'
 api "$b" fleet | jq -e '.vpn.paused==true'
+docker restart "$b"
+retry paused_after_restart "$b" secondary "$secondary_id"
 sleep 5
 api "$a" fleet | jq -e '.peers==[]'
