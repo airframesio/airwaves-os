@@ -88,8 +88,10 @@ key() { headscale preauthkeys create --user 1 --expiration 15m -o json | jq -er 
 api() { local node=$1 path=$2; shift 2; docker exec "$node" curl -fsS --max-time 10 "http://localhost:8080/api/v1/$path" "$@"; }
 ready() { api "$1" fleet | jq -e '.vpn.ready == true' >/dev/null; }
 paired() { api "$a" fleet | jq -e --arg id "$b" 'any(.peers[]; .id==$id and .vpn_id!=null and .status=="online")' >/dev/null; }
-# Wait for the VPN identity to return so an offline startup cannot pass as paused.
+# Check the underlying tunnel separately because a paused manager always reports ready=false.
 paused_after_restart() {
+  docker exec "$1" tailscale status --json | jq -e --arg id "$3" '
+    .BackendState == "Running" and .Self.Online == true and .Self.ID == $id' >/dev/null || return 1
   api "$1" fleet | jq -e --arg role "$2" --arg id "$3" '
     .vpn.role == $role and .vpn.node_id == $id and
     .vpn.paused == true and .vpn.ready == false' >/dev/null
