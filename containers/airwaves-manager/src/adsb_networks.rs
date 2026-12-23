@@ -65,6 +65,9 @@ pub struct Network {
     /// can hand one out (for an account or perks) and one is made otherwise.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub feeder_id: Option<String>,
+    /// Only enforce UUID syntax for operators that use UUIDs. Others issue opaque IDs.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub feeder_id_format: Option<String>,
     pub region: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub check_url: Option<String>,
@@ -158,6 +161,7 @@ pub fn network_at(host: &str, port: u16) -> Option<&'static str> {
     let host = match host.as_str() {
         "in.adsb.lol" => "feed.adsb.lol",
         "adsbitalia.it" => "feed.adsbitalia.it",
+        "in.bharatradar.com" => "feed.bharatradar.com",
         other => other,
     };
     networks()
@@ -282,6 +286,13 @@ fn prepare_relay(app: &mut CatalogApp) -> Result<(), AppError> {
     for id in &plan.networks {
         let n = by_id(id).expect("checked above");
         match plan.ids.get(id) {
+            Some(v) if n.feeder_id_format.as_deref() == Some("uuid") => {
+                if v.len() != 36 || !uuid::Uuid::parse_str(v).is_ok_and(|id| !id.is_nil()) {
+                    return Err(AppError::BadRequest(format!(
+                        "Use a valid receiver UUID for {} (8-4-4-4-12).", n.name
+                    )));
+                }
+            }
             Some(v) if valid_feeder_id(v) => {}
             Some(_) => {
                 return Err(AppError::BadRequest(format!(
@@ -291,7 +302,7 @@ fn prepare_relay(app: &mut CatalogApp) -> Result<(), AppError> {
             }
             None if n.feeder_id.as_deref() == Some("from_site") => {
                 return Err(AppError::BadRequest(format!(
-                    "{} needs the feeder ID it gives you when you add your station on its site.",
+                    "{} needs the feeder ID registered on its site.",
                     n.name
                 )))
             }
@@ -508,7 +519,7 @@ mod tests {
     #[test]
     fn registry_is_complete_and_consistent() {
         let all = networks();
-        assert!(all.len() >= 38);
+        assert!(all.len() >= 44);
         let ids: BTreeSet<_> = all.iter().map(|n| n.id.as_str()).collect();
         assert_eq!(ids.len(), all.len(), "network ids are unique");
         let apps: BTreeSet<_> = catalog().into_iter().map(|a| a.id).collect();
@@ -517,6 +528,9 @@ mod tests {
             assert!(matches!(n.feed.as_str(), "relay" | "app"), "{}", n.id);
             assert!(matches!(n.operator.as_str(), "community" | "nonprofit" | "commercial"), "{}", n.id);
             assert!(matches!(n.account.as_str(), "none" | "optional" | "required"), "{}", n.id);
+            if let Some(fmt) = &n.feeder_id_format {
+                assert!(n.is_relay() && fmt == "uuid", "{}", n.id);
+            }
             if let Some(f) = &n.feeder_id {
                 assert!(matches!(f.as_str(), "from_site" | "site_optional"), "{}: {f}", n.id);
                 assert!(n.is_relay(), "{} feeder IDs are the relay's", n.id);
@@ -609,6 +623,56 @@ mod tests {
         prepare(&mut a).unwrap();
         assert!(a.env["ULTRAFEEDER_CONFIG"].ends_with(&format!("uuid={}", ids["adsb-lol"])));
         assert!(!crate::location::mlat_enabled(&a.env));
+    }
+
+    #[test]
+    fn registered_and_generated_uuid_routes_are_distinct_and_persistent() {
+        let routes = [
+            ("aerodatabox", "feed.aerodatabox.com", 30004, true),
+            ("airport-frequencies", "feed.airport-frequencies.com", 30004, true),
+            ("arksignal", "feed.arksignal.net", 30004, true),
+            ("bharatradar", "feed.bharatradar.com", 30004, true),
+            ("skytrack", "feed.skytrackinsights.com", 32004, false),
+            ("yonder", "feed.skystackaviation.com", 30004, false),
+        ];
+        let names = routes.iter().map(|r| r.0).collect::<Vec<_>>().join(",");
+        let sky = uuid::Uuid::new_v4().to_string();
+        let yonder = uuid::Uuid::new_v4().to_string();
+        let registered = format!("skytrack={sky};yonder={yonder}");
+        let mut a = app(RELAY_APP, &[(NETWORKS_KEY, &names), (IDS_KEY, &registered)]);
+        prepare(&mut a).unwrap();
+        assert!(!a.env["ULTRAFEEDER_CONFIG"].contains("mlat,"));
+        let ids = feeder_ids(&a.env[IDS_KEY]);
+        assert_eq!(ids["skytrack"], sky);
+        assert_eq!(ids["yonder"], yonder);
+        assert_eq!(ids.values().collect::<BTreeSet<_>>().len(), routes.len());
+        a.env.insert(MLAT_KEY.into(), names);
+        prepare(&mut a).unwrap();
+        assert_eq!(ids, feeder_ids(&a.env[IDS_KEY]));
+        let mut expected = Vec::new();
+        for (id, host, port, mlat) in routes {
+            assert_eq!(network_at(host, port), Some(id));
+            let uuid = &ids[id];
+            expected.push(format!("adsb,{host},{port},beast_reduce_plus_out,uuid={uuid}"));
+            if mlat {
+                expected.push(format!("mlat,{host},31090,uuid={uuid}"));
+            }
+        }
+        assert_eq!(a.env["ULTRAFEEDER_CONFIG"], expected.join(";"));
+        assert_eq!(network_at("in.bharatradar.com", 30004), Some("bharatradar"));
+    }
+
+    #[test]
+    fn refuse_missing_registered_ids_and_malformed_receiver_uuids() {
+        for id in ["skytrack", "yonder"] {
+            assert!(prepare(&mut app(RELAY_APP, &[(NETWORKS_KEY, id)])).is_err());
+        }
+        for id in ["skytrack", "yonder", "aerodatabox", "airport-frequencies", "arksignal", "bharatradar"] {
+            for bad in ["not-a-uuid", "00000000-0000-0000-0000-000000000000", "11111111222233334444555555555555"] {
+                let mut a = app(RELAY_APP, &[(NETWORKS_KEY, id), (IDS_KEY, &format!("{id}={bad}"))]);
+                assert!(prepare(&mut a).is_err(), "{id}: {bad}");
+            }
+        }
     }
 
     #[test]

@@ -3639,7 +3639,7 @@
         "kind": "text",
         "default": "",
         "required": false,
-        "help": "One feeder ID per network, as id=ID separated by semicolons. Leave blank and an ID is made for each network and kept; paste an earlier ID (or the one Skydex, FlightDeck or PlaneTrack gives you) to use it."
+        "help": "One feeder ID per network, as id=ID separated by semicolons. Use a registered ID for Skydex, SkyTrack Insights and Yonder. Other networks get a persistent ID automatically unless you supply one."
       },
       {
         "key": "LAT",
@@ -3676,7 +3676,7 @@
     "install_notes": [
       "Needs an ADS-B source: xng with a radio on ADS-B (recommended), readsb, Ultrafeeder, or a receiver elsewhere on your network.",
       "Pick the networks on the ADS-B networks tab in Feeds. Each gets its own connection and feeder ID; read each network's data use there before you turn it on.",
-      "No sign up for most networks. Skydex needs the feeder ID from adding your station on its site.",
+      "Most networks need no account. Register first for Skydex, SkyTrack Insights and Yonder. SkyTrack also requires email verification.",
       "MLAT uses the location in Settings, which must be exact and include the antenna's altitude.",
       "A network you already feed from the Ultrafeeder app or its own app is refused here, so it doesn't get the same aircraft twice."
     ],

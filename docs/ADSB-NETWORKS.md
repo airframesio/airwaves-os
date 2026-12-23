@@ -31,9 +31,20 @@ ADS-B networks tab in Feeds; the manager keeps the choice in three settings and 
 
 The manager makes a random feeder ID (UUID) for each network the first time
 it is fed and keeps it, also while the network is turned off, so a network
-sees the same station after a re-apply. SkyDex and Yonder hand out their own
-feeder ID: the owner adds the station on the network's site and pastes the ID. FlightDeck and
-PlaneTrack can hand one out too (`feeder_id: site_optional`): FlightDeck Pro
+sees the same station after a re-apply. Skydex and [Yonder](https://theyonderapp.com/feed/adsb/)
+issue station IDs. [SkyTrack Insights](https://skytrackinsights.com/contribute)
+asks the owner to generate or reuse a UUID, register the receiver and verify
+their email. Paste the registered ID for each of these three networks.
+
+[AeroDataBox](https://aerodatabox.com/feed), [Airport-Frequencies.com](https://www.airport-frequencies.com/feed/)
+and [ArkSignal](https://arksignal.net/feed/adsb) also accept an existing
+receiver UUID. [BharatRadar](https://bharatradar.com/docs/get-started/become-a-feeder/)
+needs no account and publishes contributions under [CC0](https://bharatradar.com/privacy-license/).
+Where the registry specifies `feeder_id_format: uuid`, use a nonzero UUID
+in 8-4-4-4-12 form.
+
+FlightDeck and PlaneTrack support optional IDs (`feeder_id: site_optional`).
+FlightDeck Pro
 counts a feed only with FlightDeck's ID, and PlaneTrack credits the feed to an
 account with its ID. The setup dialog shows the ID in use for these, so the
 owner can replace it with the network's; left alone, the made one is used.
