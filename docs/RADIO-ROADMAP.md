@@ -211,7 +211,7 @@ The first demonstration pairs AW-602 with AW-603 on one verified Beast stream. F
 | **AW-614** | P2 M3 | [Ulster Radar aircraft request #146][ulster] · Check candidate | Verify the proposed keyless Beast route and status page with current provider documentation. Treat AIS enrollment as a separate action under AW-627. |
 | **AW-615** | P2 M3 | [OGN and OpenSky FLARM][flarm] · Set up | With AW-511, let the owner select OGN reporting and raw OpenSky research sharing independently. Turning either off leaves the other unchanged. |
 
-**Status (December 2026).** AW-602 to AW-607 and AW-610 to AW-614 have routes now, along with the rest of 38 networks: the ADS-B Networks Feeder feeds every Beast network with per-network MLAT and feeder IDs, the networks that need a client have catalog apps, and each network reports connection, MLAT and 24-hour uptime ([ADSB-NETWORKS.md](ADSB-NETWORKS.md)). Not yet proven on a device. AW-608 and AW-615 are not started.
+**Status (December 2026).** AW-602 to AW-607 and AW-610 to AW-614 have routes now, along with the rest of 44 networks: the ADS-B Networks Feeder feeds every Beast network with per-network MLAT and feeder IDs, the networks that need a client have catalog apps, and each network reports connection, MLAT and 24-hour uptime ([ADSB-NETWORKS.md](ADSB-NETWORKS.md)). Not yet proven on a device. AW-608 and AW-615 are not started.
 
 ### Marine
 

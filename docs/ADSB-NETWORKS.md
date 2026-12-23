@@ -1,6 +1,6 @@
 # ADS-B networks
 
-Airwaves OS can share ADS-B with 38 flight tracking networks. Each one is a
+Airwaves OS can share ADS-B with 44 flight tracking networks. Each one is a
 choice the owner makes; nothing is shared until they pick it. Airframes does
 not take ADS-B: it goes to these partner networks.
 
@@ -31,8 +31,8 @@ ADS-B networks tab in Feeds; the manager keeps the choice in three settings and 
 
 The manager makes a random feeder ID (UUID) for each network the first time
 it is fed and keeps it, also while the network is turned off, so a network
-sees the same station after a re-apply. SkyDex hands out its own feeder ID:
-the owner adds the station on its site and pastes the ID. FlightDeck and
+sees the same station after a re-apply. SkyDex and Yonder hand out their own
+feeder ID: the owner adds the station on the network's site and pastes the ID. FlightDeck and
 PlaneTrack can hand one out too (`feeder_id: site_optional`): FlightDeck Pro
 counts a feed only with FlightDeck's ID, and PlaneTrack credits the feed to an
 account with its ID. The setup dialog shows the ID in use for these, so the
@@ -68,6 +68,8 @@ HFDL (from xng, see [DATALINK-NETWORKS.md](DATALINK-NETWORKS.md)) and AIS
 
 ## Every network
 
+| Network | Fed by | Beast | MLAT | Account | Operator | Region |
+|---|---|---|---|---|---|---|
 | [1090MHz UK](https://www.1090mhz.uk) | Own app (`radar1090-uk`) | its client | No | Required | Community | United Kingdom, Ireland and nearby |
 | [ADS-B Exchange](https://www.adsbexchange.com) | Feeder | `feed1.adsbexchange.com:30004` | `feed.adsbexchange.com:31090` | None | Commercial | Worldwide |
 | [ADSB Italia](https://www.adsbitalia.it) | Feeder | `feed.adsbitalia.it:31108` | `mlat.adsbitalia.it:41113` | None | Community | Italy and nearby |
@@ -76,10 +78,14 @@ HFDL (from xng, see [DATALINK-NETWORKS.md](DATALINK-NETWORKS.md)) and AIS
 | [adsb.win](https://adsb.win) | Feeder | `feed.adsb.win:30004` | `mlat.adsb.win:31090` | None | Community | Worldwide |
 | [ADSBHub](https://www.adsbhub.org) | Own app (`adsbhub`) | its client | No | Required | Community | Worldwide |
 | [ADSBiq](https://www.adsbiq.com) | Feeder | `feed.adsbiq.com:30004` | `feed.adsbiq.com:31090` | None | Community | Worldwide |
+| [AeroDataBox](https://aerodatabox.com) | Feeder | `feed.aerodatabox.com:30004` | `feed.aerodatabox.com:31090` | Optional | Commercial | Worldwide |
 | [AirNav Radar](https://www.airnavradar.com) | Own app (`airnav-radar`) | its client | Optional (`ENABLE_MLAT`) | Optional | Commercial | Worldwide |
 | [Airplanes.live](https://airplanes.live) | Own app (`airplanes-live`) | its client | Optional (`ENABLE_MLAT`) | None | Community | Worldwide |
+| [Airport-Frequencies.com](https://www.airport-frequencies.com) | Feeder | `feed.airport-frequencies.com:30004` | `feed.airport-frequencies.com:31090` | Optional | Community | United States, Midwest |
+| [ArkSignal](https://arksignal.net) | Feeder | `feed.arksignal.net:30004` | `feed.arksignal.net:31090` | Optional | Community | United States, Arkansas |
 | [AVDelphi](https://www.avdelphi.com) | Feeder | `data.avdelphi.com:24999` | No | Optional | Nonprofit | Worldwide |
 | [AvioADSB](https://avioadsb.org) | Feeder | `feed.avioadsb.org:30004` | `feed.avioadsb.org:31004` | Optional | Commercial | Worldwide |
+| [BharatRadar](https://bharatradar.com) | Feeder | `feed.bharatradar.com:30004` | `feed.bharatradar.com:31090` | None | Community | India |
 | [Dataero](https://dataero.eu) | Feeder | `adsb.dataero.eu:30005` | `adsb.dataero.eu:31090` | None | Community | Europe |
 | [FlightAware](https://flightaware.com) | Own app (`flightaware`) | its client | Optional (`ALLOW_MLAT`) | Required | Commercial | Worldwide |
 | [FlightDeck](https://www.tryflightdeck.com) | Feeder | `feed.tryflightdeck.com:30004` | No | Optional | Commercial | Worldwide |
@@ -102,10 +108,12 @@ HFDL (from xng, see [DATALINK-NETWORKS.md](DATALINK-NETWORKS.md)) and AIS
 | [RealTraffic](https://rtweb.flyrealtraffic.com) | Feeder | `feed.flyrealtraffic.com:30004` | No | Optional | Commercial | Worldwide |
 | [sdrmap](https://sdrmap.org) | Own app (`sdrmap`) | its client | Optional (`MLAT`) | Required | Community | Worldwide, strongest in Germany |
 | [Skydex](https://skydex.online) | Feeder | `feed.skydex.online:30004` | `feed.skydex.online:31090` | Required | Community | Worldwide |
+| [SkyTrack Insights](https://skytrackinsights.com) | Feeder | `feed.skytrackinsights.com:32004` | No | Required | Commercial | Australia |
 | [Squawk](https://getsquawk.app) | Feeder | `feed.getsquawk.app:30004` | No | None | Commercial | Worldwide |
 | [TailNav](https://tailnav.com) | Feeder | `feed.tailnav.com:30004` | No | None | Commercial | Worldwide |
 | [TheAirTraffic](https://theairtraffic.com) | Feeder | `feed.theairtraffic.com:30004` | `feed.theairtraffic.com:31090` | None | Community | Worldwide |
 | [Ulster Radar](https://ulsterradar.com) | Feeder | `feed.ulsterradar.com:30004` | `mlat.ulsterradar.com:31092` | None | Commercial | Worldwide, strongest in Ireland and the UK |
+| [Yonder](https://theyonderapp.com) | Feeder | `feed.skystackaviation.com:30004` | No | Required | Commercial | Worldwide |
 
 Feed addresses are the ones each network publishes for feeders. Networks
 marked commercial sell or license the data; the page shows each network's own

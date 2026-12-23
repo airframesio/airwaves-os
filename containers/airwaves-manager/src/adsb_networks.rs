@@ -559,6 +559,9 @@ mod tests {
         assert_eq!(network_at("feed.airplanes.live", 30004), Some("airplanes-live"));
         assert_eq!(network_at("feed.push.plane.watch", 12345), Some("plane-watch"));
         assert_eq!(network_at("dati.flyitalyadsb.com", 4905), Some("flyitalyadsb"));
+        assert_eq!(network_at("feed.skytrackinsights.com", 32004), Some("skytrack"));
+        assert_eq!(network_at("feed.skystackaviation.com", 30004), Some("yonder"));
+        assert_eq!(network_at("feed.bharatradar.com", 30004), Some("bharatradar"));
         assert_eq!(network_at("feed.adsb.lol", 30005), None);
         let mut seen = BTreeSet::new();
         for n in networks() {
@@ -615,6 +618,7 @@ mod tests {
             ("flightradar24", ""),
             ("nowhere", ""),
             ("skydex", ""),
+            ("yonder", ""),
             ("adsb-lol", "adsb-lol=bad id,with=comma"),
         ] {
             let mut a = app(RELAY_APP, &[(NETWORKS_KEY, nets), (IDS_KEY, ids)]);
