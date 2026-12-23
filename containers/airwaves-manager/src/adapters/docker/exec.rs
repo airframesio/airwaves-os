@@ -9,7 +9,8 @@ const EXEC_OUTPUT_LIMIT: usize = 256 * 1024;
 
 impl DockerAdapter {
     /// Run a fixed command in a running container and return what it wrote
-    /// to stdout, cut at 256 KB. Gives up after `timeout`. Only for the
+    /// to stdout, cut at 256 KB. Fails when the command exits nonzero, and
+    /// gives up after `timeout`. Only for the
     /// manager's own status commands; never pass anything a person typed.
     pub async fn exec_output(
         &self,
@@ -45,6 +46,12 @@ impl DockerAdapter {
                         }
                     }
                 }
+            }
+            // A command that failed (a status file that isn't there) is no
+            // reading, not an empty one. No exit code yet means it was cut at
+            // the size limit while still writing.
+            if let Some(code) = self.client.inspect_exec(&exec.id).await?.exit_code.filter(|c| *c != 0) {
+                return Err(AppError::Internal(format!("{} exited with {code} in {container}", cmd[0])));
             }
             Ok::<_, AppError>(String::from_utf8_lossy(&out).into_owned())
         };

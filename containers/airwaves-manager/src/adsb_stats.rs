@@ -707,7 +707,9 @@ async fn take(state: &AppState) -> Result<Snapshot, AppError> {
     let config = state.config.read_config().await?;
     let installed = recorded_app_ids(&config);
     let mut out = Snapshot::default();
-    for c in state.docker.list_containers().await.unwrap_or_default() {
+    // Without the container list nothing can be told apart from stopped:
+    // skip this sample rather than record every feeder as down.
+    for c in state.docker.list_containers().await? {
         if let Some(id) = c.name.trim_start_matches('/').strip_prefix("airwaves-") {
             out.states.insert(id.to_string(), (c.state.clone(), c.created));
         }
@@ -1014,7 +1016,9 @@ pub async fn get_overview(State(state): State<AppState>) -> Result<Json<Overview
         store.snapshot.taken.is_some_and(|t| t.elapsed() < FRESH_FOR)
     };
     if any && !fresh {
-        sample(&state).await?;
+        if let Err(e) = sample(&state).await {
+            tracing::debug!("ADS-B network sample failed, serving the last one: {e}");
+        }
     }
     let plan = adsb_networks::relay_plan(&recorded_app_env(&config, RELAY_APP));
     let relay_installed = installed.iter().any(|a| a == RELAY_APP);
