@@ -458,7 +458,8 @@ pub fn check_apps(
     let mut apps = next.apps.as_array().cloned().unwrap_or_default();
     for candidate in std::iter::once(app).chain(bundled) {
         apps.retain(|a| a["id"] != candidate.id);
-        apps.push(serde_json::json!({"id":candidate.id,"env":candidate.env}));
+        // The image too: what xng sends can depend on its version.
+        apps.push(serde_json::json!({"id":candidate.id,"env":candidate.env,"image":candidate.image}));
     }
     next.apps = apps.into();
     validate(Some(config), &next)
@@ -687,10 +688,20 @@ mod tests {
             .unwrap();
         assert_eq!(saved.sources, vdl2.sources);
         assert!(validate(None, &c).is_err());
-        // An image too old for network targets lists no network rows.
+        // An image too old for network targets lists no network rows, also
+        // when the change being checked is the one that pins it.
+        let saved = c.clone();
         c.aggregators = json!({});
         c.apps[0]["image"] = "ghcr.io/airframesio/xng:v0.36.4".into();
         assert!(inventory(&c).is_empty());
+        let mut base = saved.clone();
+        base.apps[0]["env"][crate::datalink_networks::NETWORKS_KEY] = "".into();
+        let env = serde_json::from_value(saved.apps[0]["env"].clone()).unwrap();
+        let mut app = CatalogApp { id: "xng".into(), env, ..Default::default() };
+        app.image = "ghcr.io/airframesio/xng:v0.36.4".into();
+        assert!(check_apps(&base, &app, &[]).is_ok());
+        app.image = "ghcr.io/airframesio/xng:v0.43.2".into();
+        assert!(check_apps(&base, &app, &[]).is_err());
     }
 
     #[test]
