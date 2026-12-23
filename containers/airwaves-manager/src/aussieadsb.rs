@@ -33,6 +33,8 @@ const SERVER: &str = "aussieadsb.com:5000";
 const TIMEOUT: Duration = Duration::from_secs(10);
 /// How long a status answer is reused for the Feeds page.
 const STATUS_CACHE: Duration = Duration::from_secs(300);
+/// A failed answer (timeout, outage) is asked again sooner.
+const ERROR_CACHE: Duration = Duration::from_secs(30);
 /// A reply is one small JSON object.
 const MAX_REPLY: usize = 64 * 1024;
 
@@ -191,17 +193,30 @@ async fn exchange(msg: &Value) -> Result<Value, String> {
 type StatusCache = HashMap<String, (Instant, Result<Station, String>)>;
 static STATUS: Mutex<Option<StatusCache>> = Mutex::const_new(None);
 
-/// The station's name, feed port and whether AussieADSB hears it now.
+/// The station's name, feed port and whether AussieADSB hears it now
+/// (answers are kept a few minutes; the stats sampler asks every minute).
 pub async fn status(key: &str) -> Result<Station, String> {
+    ask_status(key, false).await
+}
+
+/// Whether a kept answer can be given again: good answers for
+/// `STATUS_CACHE`, failures only for `ERROR_CACHE`.
+fn still_good(age: Duration, r: &Result<Station, String>) -> bool {
+    age < if r.is_ok() { STATUS_CACHE } else { ERROR_CACHE }
+}
+
+async fn ask_status(key: &str, fresh: bool) -> Result<Station, String> {
     let key = key.trim();
     if !crate::adsb_networks::valid_feeder_id(key) {
         return Err("That isn't an AussieADSB key: it has 8 to 64 letters, digits and dashes.".into());
     }
     let mut cache = STATUS.lock().await;
     let cache = cache.get_or_insert_with(HashMap::new);
-    if let Some((at, r)) = cache.get(key) {
-        if at.elapsed() < STATUS_CACHE {
-            return r.clone();
+    if !fresh {
+        if let Some((at, r)) = cache.get(key) {
+            if still_good(at.elapsed(), r) {
+                return r.clone();
+            }
         }
     }
     let r = exchange(&status_message(key)).await.and_then(|reply| {
@@ -224,8 +239,10 @@ pub async fn post_register(Json(req): Json<RegisterRequest>) -> Result<Json<Stat
 }
 
 /// `POST /api/v1/adsb-networks/aussieadsb/lookup`: an existing key's port.
+/// Always asks AussieADSB, so a retry after an outage isn't answered from
+/// the kept failure.
 pub async fn post_lookup(Json(req): Json<LookupRequest>) -> Result<Json<Station>, AppError> {
-    status(&req.key).await.map(Json).map_err(AppError::BadRequest)
+    ask_status(&req.key, true).await.map(Json).map_err(AppError::BadRequest)
 }
 
 #[cfg(test)]
@@ -290,5 +307,21 @@ mod tests {
         assert_eq!(first_value(br#"{"MessageType":"statusre"#), None);
         assert!(first_value(br#"{"MessageType":"statusresponse","Data":null}"#).is_some());
         assert!(first_value(b"{\"a\":1}\r\n").is_some());
+    }
+
+    #[test]
+    fn failures_are_kept_for_less_time_than_answers() {
+        let ok: Result<Station, String> = Ok(Station {
+            key: "a1b2c3d4e5f6".into(),
+            port: 41234,
+            name: "Toowoomba".into(),
+            connected: Some(true),
+        });
+        let err: Result<Station, String> = Err("AussieADSB didn't answer in time.".into());
+        let minute = Duration::from_secs(60);
+        assert!(still_good(minute, &ok));
+        assert!(!still_good(minute, &err));
+        assert!(still_good(Duration::from_secs(10), &err));
+        assert!(!still_good(Duration::from_secs(301), &ok));
     }
 }
