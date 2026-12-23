@@ -8,7 +8,7 @@ name: Build Containers
 #
 # Tags published per build:
 #   - sha-<sha>                              (every build)
-#   - <version>                              (every build; from Cargo.toml / package.json)
+#   - <version>                              (stable only, never overwritten by a later dev build)
 #   - <version>-<channel>.<run#>             (dev/beta only; concrete, immutable, identifiable)
 #   - <channel>  (dev|beta)                  (dev/beta only; convenience moving alias)
 #   - stable, latest                         (stable only)
@@ -198,7 +198,7 @@ jobs:
           images: ${{ env.IMAGE_PREFIX }}/airwaves-gateway
           tags: |
             type=sha
-            type=raw,value=${{ steps.ctrlver.outputs.version }},enable=${{ steps.ctrlver.outputs.version != 'unknown' }}
+            type=raw,value=${{ steps.ctrlver.outputs.version }},enable=${{ needs.setup.outputs.is_stable == 'true' && steps.ctrlver.outputs.version != 'unknown' }}
             type=raw,value=${{ steps.ctrlver.outputs.version }}-${{ needs.setup.outputs.channel }}.${{ github.run_number }},enable=${{ needs.setup.outputs.is_stable != 'true' && steps.ctrlver.outputs.version != 'unknown' }}
             type=raw,value=${{ needs.setup.outputs.channel }},enable=${{ needs.setup.outputs.is_stable != 'true' }}
             type=raw,value=stable,enable=${{ needs.setup.outputs.is_stable == 'true' }}
@@ -274,7 +274,7 @@ jobs:
           images: ${{ env.IMAGE_PREFIX }}/airwaves-manager
           tags: |
             type=sha
-            type=raw,value=${{ steps.mgrver.outputs.version }},enable=${{ steps.mgrver.outputs.version != 'unknown' }}
+            type=raw,value=${{ steps.mgrver.outputs.version }},enable=${{ needs.setup.outputs.is_stable == 'true' && steps.mgrver.outputs.version != 'unknown' }}
             type=raw,value=${{ steps.mgrver.outputs.version }}-${{ needs.setup.outputs.channel }}.${{ github.run_number }},enable=${{ needs.setup.outputs.is_stable != 'true' && steps.mgrver.outputs.version != 'unknown' }}
             type=raw,value=${{ needs.setup.outputs.channel }},enable=${{ needs.setup.outputs.is_stable != 'true' }}
             type=raw,value=stable,enable=${{ needs.setup.outputs.is_stable == 'true' }}

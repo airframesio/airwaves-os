@@ -202,8 +202,8 @@ its own moving image tag, plus an immutable version tag and a `sha-` tag:
 
 | Git ref | Channel | Image tags published |
 |---|---|---|
-| push to `main` | **dev** | `dev`, `<version>`, `sha-…` |
-| push to `beta` branch | **beta** | `beta`, `<version>`, `sha-…` |
+| push to `main` | **dev** | `dev`, `<version>-dev.<run#>`, `sha-…` |
+| push to `beta` branch | **beta** | `beta`, `<version>-beta.<run#>`, `sha-…` |
 | push tag `v*` | **stable** | `stable`, `latest`, `<version>`, `sha-…` |
 | `workflow_dispatch` | choose (`auto` infers from branch) | as above |
 
@@ -214,8 +214,8 @@ its channel:
 
 - `stable.json` → immutable version tag (e.g. `1.0.3`) for reproducibility;
   bump on each stable release.
-- `beta.json` → `beta` (moving; republished on every `beta` branch push).
-- `dev.json` → `dev` (moving; republished on every `main` push).
+- `beta.json` → `<version>-beta.<run#>`.
+- `dev.json` → `<version>-dev.<run#>`.
 
 On apply, the host updater rewrites `docker-compose.yml` to the manifest's
 pinned tag before pulling, so a `dev` device runs `:dev`, a `beta` device runs
