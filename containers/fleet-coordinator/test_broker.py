@@ -45,6 +45,18 @@ class Pair(TestCase):
             broker.issue(dict(action="revoke", primary="p", node="12"), True, 3)
             hs.assert_called_with("nodes", "delete", "--force", "--identifier", "12")
 
+    def test_failed_issuance_can_retry(self):
+        broker.receipt.unlink()
+        with mock.patch.object(broker, "key", side_effect=OSError()):
+            with self.assertRaises(OSError):
+                broker.issue(dict(action="primary"), True, 1)
+        broker.issue(dict(action="primary"), True, 2)
+        ticket = self.ticket()
+        with mock.patch.object(broker, "key", side_effect=OSError()):
+            with self.assertRaises(OSError):
+                broker.issue(ticket, False, 3)
+        self.assertEqual(broker.issue(ticket, False, 4)["key"], "key2")
+
     def test_roles(self):
         for action in ["primary", "invite", "revoke"]:
             with self.assertRaises(ValueError):

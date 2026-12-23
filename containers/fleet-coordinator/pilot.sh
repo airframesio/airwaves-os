@@ -92,7 +92,8 @@ echo 'Managed pairing passed'
 # Queue events with the primary offline. Verify a real receiver restart
 # recovers the snapshot before bringing the primary back.
 api "$b" forwarding/config -X PUT -H 'Content-Type: application/json' \
-  -d '{"enabled":true,"target_ip":"fleet-vpn","target_port":9443,"mode":"all","decoders":[],"persist_queue":true}' >/dev/null
+  -d '{"enabled":true,"target_ip":"fleet-vpn","target_port":9443,"mode":"all","decoders":[]}' >/dev/null
+api "$b" fleet/vpn/checkpoint -X PUT -H 'Content-Type: application/json' -d true | jq -e '.persist_queue and .enabled and .mode=="all"'
 docker stop -t 1 "$a"
 docker run --rm --network "container:$b" --entrypoint python aw-fleet-pilot:dev -c '
 import socket,json
@@ -107,6 +108,7 @@ delivered(){ api "$a" messages | jq -e --arg b "$b" 'any(.[]; .source_node==$b a
 retry delivered
 echo 'Recovered queued telemetry after restart'
 retry paired
+api "$a" fleet/vpn/pause -X POST | jq -e .paused
 node=$(api "$b" fleet | jq -er .vpn.node_id)
 managed "$a" "{\"action\":\"revoke\",\"node\":\"$node\"}" | jq -e .accepted
 hscli nodes list -o json | jq -e 'length==1'

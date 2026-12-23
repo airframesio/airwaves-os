@@ -150,6 +150,7 @@ pub fn blocked(method: &str, path: &str) -> bool {
         || (method == "DELETE" && p == "/api/v1/airframes/account")
         || (method == "POST" && p == "/api/v1/fleet/pair")
         || under("/api/v1/fleet/vpn/managed")
+        || under("/api/v1/fleet/vpn/checkpoint")
         || under("/api/v1/fleet/vpn/resume")
         || (method == "PUT" && p == "/api/v1/forwarding/config" && crate::fleet_vpn::policy().is_some())
         || (method == "POST" && p == "/api/v1/system/install")

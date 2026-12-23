@@ -43,6 +43,7 @@ const CONFIG_SKIP: &[&str] = &[
     "device.json",       // the device link: issued again for new hardware
     "netinstall.json",   // first-boot enrollment, used once
     "fleet-vpn-staging",
+    "fleet-managed-staging",
     "fleet-vpn",         // machine keys, enrollment and local trust policy
     "backup-passphrase", // the passphrase itself
     "backups",           // backup state and temporary files

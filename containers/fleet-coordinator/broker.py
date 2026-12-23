@@ -38,14 +38,20 @@ def issue(body, owner, now):
             del pending[digest]
     if action == "join" and not owner:
         digest = hashlib.sha256(body["code"].encode()).digest()
-        nonce, _ = pending.pop(digest)
-        return dict(primary=receipt.read_text().strip(), key=key(2), nonce=nonce)
+        nonce, _ = pending[digest]
+        result = dict(primary=receipt.read_text().strip(), key=key(2), nonce=nonce)
+        del pending[digest]
+        return result
     if not owner:
         raise ValueError()
     if action == "primary":
         with receipt.open("x") as f:
             f.write("pending")
-        return dict(key=key(1))
+        try:
+            return dict(key=key(1))
+        except Exception:
+            receipt.unlink()
+            raise
     primary = body["primary"]
     if not re.fullmatch(r"[a-zA-Z0-9_-]{1,80}", primary) or primary in ("self", "pending"):
         raise ValueError()

@@ -86,13 +86,18 @@ pub async fn pair(
         "invite" | "revoke" if p.role == "primary" => {
             let n = fleet_vpn::network()
                 .await
-                .filter(|n| n.ready && n.role == "primary")
+                .filter(|n| n.role == "primary" && (n.ready || req.action == "revoke"))
                 .ok_or_else(denied)?;
             if fs::read_to_string(dir.join("server"))?.trim() != p.server {
                 return Err(denied());
             }
             if req.action == "revoke" {
-                let peer = n.target(&req.node.ok_or_else(denied)?).ok_or_else(denied)?;
+                let id = req.node.ok_or_else(denied)?;
+                let peer = n
+                    .peers
+                    .iter()
+                    .find(|peer| peer.id == id)
+                    .ok_or_else(denied)?;
                 body["node"] = json!(peer.id);
             } else {
                 body["nonce"] = json!(nonce)
@@ -149,7 +154,12 @@ pub async fn pair(
                 .as_str()
                 .filter(|k| !k.is_empty() && !k.contains(char::is_whitespace))
                 .ok_or_else(denied)?;
-            let staging = config_dir().join("fleet-vpn-staging");
+            let base = config_dir().join("fleet-managed-staging");
+            fs::DirBuilder::new()
+                .mode(0o700)
+                .recursive(true)
+                .create(&base)?;
+            let staging = base.join(nonce.to_string());
             fs::DirBuilder::new().mode(0o700).create(&staging)?;
             let install = || -> Result<(), AppError> {
                 if req.action == "join" {
