@@ -156,6 +156,23 @@ once and build `ULTRAFEEDER_CONFIG` from `ENABLE_MLAT`;
 `api.airplanes.live/feed-status` sees for the device's public address. No
 control app page yet.
 
+ADS-B networks (`src/adsb_networks.rs`, `data/adsb-networks.json`; docs/ADSB-NETWORKS.md):
+38 networks in one registry. Beast-only networks are fed by one app, the
+ADS-B Networks Feeder (catalog id `adsb-networks`, Ultrafeeder with no radio):
+`AIRWAVES_NETWORKS`, `AIRWAVES_MLAT_NETWORKS` and `AIRWAVES_FEEDER_IDS`
+become `ULTRAFEEDER_CONFIG` on every install and re-apply (`prepare`), with a
+feeder UUID per network kept while it is off. Networks with their own client
+(Flightradar24, FlightAware, Plane Finder, AirNav Radar, OpenSky, ADSBHub,
+RadarVirtuel, 1090MHz UK, sdrmap, Plane.Watch, Airplanes.live) have catalog
+apps whose keys `prepare` checks. ADSBHub reads SBS (`requires` kind `sbs`;
+xng serves SBS only while ADS-B is its only mode). `src/adsb_stats.rs` samples
+every feeder each minute (readsb stats.prom and mlat-client files in the
+feeder, each client's status file or log, adsb.lol/adsb.fi feed checks) for
+`GET /api/v1/adsb-networks` (status, MLAT, 24 h uptime, feeder IDs, links;
+keys never shown whole) and records AirNav/OpenSky IDs the clients make.
+`src/feeder_stats.rs` holds the parts other network lists reuse. Control app:
+ADS-B networks page.
+
 ## App catalog
 
 How to write a catalog entry, native screens (`control_page`), the app's own
