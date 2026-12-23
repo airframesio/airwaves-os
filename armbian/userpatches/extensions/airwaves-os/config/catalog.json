@@ -3281,6 +3281,16 @@
         "description": "The AIS messages from the source, sent to each network you pick."
       }
     ],
+    "bundled_features": [
+      {
+        "id": "ais-networks-control-page",
+        "kind": "control_page",
+        "label": "AIS networks",
+        "path": "/feeds/ais",
+        "entrypoint": "builtin:ais-networks",
+        "description": "Adds the AIS networks tab to Feeds: every network this device feeds, whether data is going out to each one, data sent, upload errors and 24 hours of uptime."
+      }
+    ],
     "links": [
       {
         "label": "AIS-catcher source",
