@@ -190,8 +190,10 @@ static STORE: LazyLock<tokio::sync::Mutex<Store>> = LazyLock::new(Default::defau
 static SAMPLING: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 /// Previous cumulative counters, for rates.
 static RATES: LazyLock<std::sync::Mutex<Rates>> = LazyLock::new(Default::default);
-/// IDs read from client logs, which are too long to read every minute.
-static LEARNED: LazyLock<std::sync::Mutex<HashMap<String, String>>> =
+/// IDs read from client logs, which are too long to read every minute, with
+/// the creation time of the container they came from: a re-created container
+/// (reinstall, new settings) is read again.
+static LEARNED: LazyLock<std::sync::Mutex<HashMap<String, (i64, String)>>> =
     LazyLock::new(Default::default);
 static CHECKS: LazyLock<tokio::sync::Mutex<HashMap<String, (Instant, NetworkCheck)>>> =
     LazyLock::new(Default::default);
@@ -200,15 +202,26 @@ fn rate(key: &str, total: u64) -> Option<f64> {
     RATES.lock().unwrap_or_else(|e| e.into_inner()).rate(key, total)
 }
 
+/// Keys are `<app>:<setting>`.
 fn learned(key: &str) -> Option<String> {
-    LEARNED.lock().unwrap_or_else(|e| e.into_inner()).get(key).cloned()
+    LEARNED.lock().unwrap_or_else(|e| e.into_inner()).get(key).map(|(_, v)| v.clone())
 }
 
-fn learn(key: &str, value: &str) {
-    LEARNED
-        .lock()
-        .unwrap_or_else(|e| e.into_inner())
-        .insert(key.to_string(), value.to_string());
+fn learn(key: &str, created: Option<i64>, value: &str) {
+    if let Some(created) = created {
+        LEARNED
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .insert(key.to_string(), (created, value.to_string()));
+    }
+}
+
+/// Drop IDs whose container is gone or was re-created since.
+fn forget_stale(states: &HashMap<String, (String, i64)>) {
+    LEARNED.lock().unwrap_or_else(|e| e.into_inner()).retain(|key, (created, _)| {
+        let app = key.split(':').next().unwrap_or_default();
+        states.get(app).is_some_and(|(_, c)| c == created)
+    });
 }
 
 // ---------------------------------------------------------------- parsers
@@ -441,6 +454,7 @@ async fn read_client(
     n: &Network,
     env: &HashMap<String, String>,
     running: bool,
+    created: Option<i64>,
 ) -> Reading {
     let app = n.app();
     let get = |k: &str| env.get(k).map(|v| v.trim().to_string()).unwrap_or_default();
@@ -594,7 +608,7 @@ async fn read_client(
                 .or_else(|| kv.get("key").cloned().filter(|k| !k.is_empty()));
             if let Some(key) = key {
                 if get("SHARING_KEY").is_empty() {
-                    learn("airnav-radar:SHARING_KEY", &key);
+                    learn("airnav-radar:SHARING_KEY", created, &key);
                 }
                 r.identity.push(fact("Sharing key", masked(&key)));
             }
@@ -604,7 +618,7 @@ async fn read_client(
                 None => {
                     let found = word_after(&logs(state, app, 3000).await, "This is your station serial number:");
                     if let Some(s) = &found {
-                        learn("airnav-radar:serial", s);
+                        learn("airnav-radar:serial", created, s);
                     }
                     found
                 }
@@ -627,7 +641,7 @@ async fn read_client(
                         .and_then(|l| number_after(l, "Got a new serial number:"))
                         .map(|n| n.to_string());
                     if let Some(s) = &found {
-                        learn("opensky-network:OPENSKY_SERIAL", s);
+                        learn("opensky-network:OPENSKY_SERIAL", created, s);
                     }
                     found
                 }
@@ -657,7 +671,7 @@ async fn read_client(
                 None => {
                     let found = word_after(&logs(state, app, 3000).await, "claim your station here:");
                     if let Some(c) = &found {
-                        learn("radarvirtuel:claim", c);
+                        learn("radarvirtuel:claim", created, c);
                     }
                     found
                 }
@@ -691,6 +705,7 @@ async fn take(state: &AppState) -> Result<Snapshot, AppError> {
             out.states.insert(id.to_string(), (c.state.clone(), c.created));
         }
     }
+    forget_stale(&out.states);
     for app in adsb_networks::feeder_apps().filter(|a| installed.iter().any(|i| i == a)) {
         let running = out.states.get(app).is_some_and(|(s, _)| s == "running");
         let env = recorded_app_env(&config, app);
@@ -716,7 +731,8 @@ async fn take(state: &AppState) -> Result<Snapshot, AppError> {
             continue;
         }
         let Some(n) = adsb_networks::networks().iter().find(|n| n.app() == app) else { continue };
-        let mut r = read_client(state, n, &env, running).await;
+        let created = out.states.get(app).map(|(_, c)| *c);
+        let mut r = read_client(state, n, &env, running, created).await;
         r.sent_bps = sent_bps;
         out.readings.insert(n.id.clone(), r);
     }
@@ -754,7 +770,11 @@ async fn sample(state: &AppState) -> Result<Snapshot, AppError> {
     let now = Utc::now().timestamp();
     let mut store = STORE.lock().await;
     for (id, r) in &snap.readings {
-        store.history.record(id, now, reading_up(r), r.sent_bps);
+        // A stopped or missing feeder is down, not unknown.
+        let app = adsb_networks::by_id(id).map(|n| n.app());
+        let running = app.and_then(|a| snap.states.get(a)).is_some_and(|(s, _)| s == "running");
+        let up = if running { reading_up(r) } else { Some(false) };
+        store.history.record(id, now, up, r.sent_bps);
     }
     store.history.retain(|id| snap.readings.contains_key(id));
     store.snapshot = snap.clone();
@@ -1007,6 +1027,21 @@ pub async fn get_overview(State(state): State<AppState>) -> Result<Json<Overview
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn learned_ids_go_with_their_container() {
+        learn("learn-test:SERIAL", Some(100), "-1408234");
+        learn("learn-test:SKIPPED", None, "x");
+        assert_eq!(learned("learn-test:SERIAL").as_deref(), Some("-1408234"));
+        assert_eq!(learned("learn-test:SKIPPED"), None);
+        let mut states = HashMap::from([("learn-test".to_string(), ("running".to_string(), 100))]);
+        forget_stale(&states);
+        assert!(learned("learn-test:SERIAL").is_some());
+        // Reinstalled: a new container, read again.
+        states.insert("learn-test".into(), ("running".into(), 200));
+        forget_stale(&states);
+        assert_eq!(learned("learn-test:SERIAL"), None);
+    }
 
     #[test]
     fn prom_connectors_and_values() {

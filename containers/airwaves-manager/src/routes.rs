@@ -312,7 +312,7 @@ fn inventory(config: &AirwavesConfig) -> Vec<Route> {
         };
         let occurrence = occurrences.entry(dest.clone()).or_insert(0usize);
         *occurrence += 1;
-        let enabled = !beast::paused(&ultra, &dest);
+        let enabled = !beast::paused(&ultra, record);
         let slot = key(&["ultrafeeder", &dest, &occurrence.to_string()]);
         let mut row = Route::new(&node, "native", &slot, &source("ultrafeeder"), "adsb", dest);
         row.enabled = enabled;

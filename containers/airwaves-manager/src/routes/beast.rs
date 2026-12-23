@@ -6,7 +6,7 @@ pub const APP: &str = "ultrafeeder";
 pub const FIELD: &str = "ULTRAFEEDER_CONFIG";
 const PAUSED: &str = "AIRWAVES_PAUSED_BEAST";
 
-pub(super) fn output(record: &str) -> Option<(String, String)> {
+fn parse(record: &str) -> Option<(String, u16)> {
     let mut fields = record.split(',').map(str::trim);
     if fields.next()? != "adsb" {
         return None;
@@ -19,12 +19,32 @@ pub(super) fn output(record: &str) -> Option<(String, String)> {
     ) {
         return None;
     }
+    Some((host, port))
+}
+
+pub(super) fn output(record: &str) -> Option<(String, String)> {
+    let (host, port) = parse(record)?;
     let dest = endpoint(&host, port, "tcp").0;
     Some((host, dest))
 }
 
-pub(super) fn paused(env: &Env, dest: &str) -> bool {
-    value(env, PAUSED).split(';').any(|v| v == dest)
+/// Every name a pause mask may hold for this connector: its destination now,
+/// and its address form. Masks saved before a network joined the ADS-B
+/// registry name the connector by its address.
+fn names(record: &str) -> Option<[String; 2]> {
+    let (host, port) = parse(record)?;
+    Some([
+        endpoint(&host, port, "tcp").0,
+        format!("endpoint:{}", key(&[&host, &port.to_string(), "tcp"])),
+    ])
+}
+
+fn masked(mask: &str, record: &str) -> bool {
+    names(record).is_some_and(|names| mask.split(';').any(|m| names.iter().any(|n| n == m)))
+}
+
+pub(super) fn paused(env: &Env, record: &str) -> bool {
+    masked(value(env, PAUSED), record)
 }
 
 pub fn filter_runtime(env: &mut Env) {
@@ -32,7 +52,7 @@ pub fn filter_runtime(env: &mut Env) {
         if let Some(raw) = env.get_mut(FIELD) {
             *raw = raw
                 .split(';')
-                .filter(|r| !output(r).is_some_and(|(_, dest)| mask.split(';').any(|d| d == dest)))
+                .filter(|r| !masked(&mask, r))
                 .collect::<Vec<_>>()
                 .join(";");
         }
@@ -84,10 +104,11 @@ pub(super) fn edit(
         .filter(|s| !s.is_empty())
         .map(String::from)
         .collect::<BTreeSet<_>>();
+    for name in names(connectors[index]).into_iter().flatten() {
+        mask.remove(&name);
+    }
     if action == Action::Pause {
         mask.insert(row.destination.clone());
-    } else {
-        mask.remove(&row.destination);
     }
     if action == Action::Remove {
         connectors.remove(index);
@@ -147,6 +168,26 @@ mod tests {
         filter_runtime(&mut runtime);
         assert_eq!(runtime["TZ"], "UTC");
         assert!(!runtime.contains_key(PAUSED));
+    }
+
+    #[test]
+    fn pause_saved_under_the_address_still_holds() {
+        // Before the network registry, feed.adsb.lol had no name of its own.
+        let mut c = station();
+        let legacy = format!("endpoint:{}", key(&["feed.adsb.lol", "30004", "tcp"]));
+        c.apps = json!([{"id":"ultrafeeder","env":{
+            "ULTRAFEEDER_CONFIG":"adsb,rx,30005,beast_in;adsb,feed.adsb.lol,30004,beast_reduce_plus_out,uuid=abc",
+            "AIRWAVES_PAUSED_BEAST": legacy,
+        }}]);
+        let row = inventory(&c)
+            .into_iter()
+            .find(|r| r.destination == "adsb-lol")
+            .unwrap();
+        assert!(!row.enabled);
+        assert_eq!(render(&c), "adsb,rx,30005,beast_in");
+        let resumed = edit(&c, &row, Resume).unwrap();
+        assert!(!recorded_app_env(&resumed, APP).contains_key(PAUSED));
+        assert!(render(&resumed).contains("feed.adsb.lol"));
     }
 
     #[test]
