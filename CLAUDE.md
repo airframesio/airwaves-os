@@ -173,6 +173,14 @@ keys never shown whole) and records AirNav/OpenSky IDs the clients make.
 `src/feeder_stats.rs` holds the parts other network lists reuse. Control app:
 Feeds, ADS-B networks tab (`/feeds/adsb`).
 
+Datalink networks (`src/datalink_networks.rs`, `data/datalink-networks.json`;
+docs/DATALINK-NETWORKS.md): networks besides Airframes that take ACARS, VDL2
+and HFDL (ADSB Italia). `XNG_DATALINK_NETWORKS` on xng makes the manager write
+`[outputs.airframes.<mode>] targets` (Airframes' ingest, then each network);
+with Feed Airframes off only the networks, `transport = "ports"` and
+`XNG_STATION_SYNC=off`. `GET /api/v1/datalink-networks` reads the station
+file back. Control app: Feeds overview.
+
 ## App catalog
 
 How to write a catalog entry, native screens (`control_page`), the app's own

@@ -492,6 +492,18 @@ mod tests {
     }
 
     #[test]
+    fn readsb_and_ultrafeeder_suggest_no_network_the_feeder_serves() {
+        // Each network is one pick in the ADS-B Networks Feeder (with its
+        // own feeder ID, MLAT and stats); a second, bare entry on the
+        // decoders would feed it twice.
+        for app in catalog().iter().filter(|a| matches!(a.id.as_str(), "readsb" | "ultrafeeder")) {
+            for f in &app.suggested_feeds {
+                assert_eq!(network_at(&f.host, f.port), None, "{}: {}", app.id, f.id);
+            }
+        }
+    }
+
+    #[test]
     fn registry_is_complete_and_consistent() {
         let all = networks();
         assert!(all.len() >= 38);

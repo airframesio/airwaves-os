@@ -54,6 +54,9 @@ fn endpoint(host: &str, port: u16, protocol: &str) -> (String, &'static str) {
             return (network.to_string(), "adsb");
         }
     }
+    if let Some((network, class)) = crate::datalink_networks::network_at(host, port, &protocol) {
+        return (network.to_string(), class);
+    }
     let (network, class) = match (host, port, protocol.as_str()) {
         ("feed.airframes.io", 5550, "udp") => ("airframes", "acars"),
         ("feed.airframes.io", 5552, "udp") | ("feed.airframes.io", 5553, "tcp") => {
@@ -348,6 +351,33 @@ fn inventory(config: &AirwavesConfig) -> Vec<Route> {
             rows.push(row);
         }
     }
+    // Other networks xng sends ACARS, VDL2 and HFDL to (station file rules
+    // in `xng::datalink_plan`). Read-only here: they change in the Feeds page.
+    let networks = crate::datalink_networks::chosen(&xng).unwrap_or_default();
+    let named = crate::xng::normalize_station_id(value(&xng, crate::xng::STATION_ID_KEY)).is_ok();
+    if installed.iter().any(|a| a == "xng") && named && !networks.is_empty() {
+        let feed = crate::xng::shared_station_id(&xng).is_some();
+        let mask = value(&xng, crate::xng::PAUSED);
+        let fed = |radio: &str, mode: &str| feed && !crate::xng::session_paused(mask, radio, mode);
+        let sharing = crate::xng::sharing_records(&xng);
+        for (radio, mode) in &sharing {
+            let via_airframes = sharing.iter().any(|(r, m)| m == mode && fed(r, m));
+            let serial = format!("serial:{}", crate::sdr::serial_key(radio));
+            for n in networks.iter().filter(|n| n.feeds.contains_key(mode.as_str())) {
+                let mut row = Route::new(
+                    &node,
+                    "network",
+                    &key(&["xng", &serial, mode, &n.id]),
+                    &serial,
+                    mode,
+                    n.id.clone(),
+                );
+                row.enabled = !via_airframes || fed(radio, mode);
+                row.source_app = Some("xng".into());
+                rows.push(row);
+            }
+        }
+    }
     rows.sort_by(|a, b| a.id.cmp(&b.id));
     rows
 }
@@ -609,6 +639,33 @@ mod tests {
         );
         c.apps[0]["env"]["XNG_FEED_AIRFRAMES"] = "false".into();
         assert!(inventory(&c).is_empty());
+    }
+
+    #[test]
+    fn xng_routes_to_other_networks_follow_the_station_file_rules() {
+        let mut c = station();
+        c.apps = json!([{"id":"xng","env":{"XNG_MODES":"A=acars+vdl2,B=acars,C=ais",
+            "XNG_STATION_ID":"TEST","XNG_FEED_AIRFRAMES":"true",
+            "XNG_DATALINK_NETWORKS":"adsbitalia"}}]);
+        let rows = inventory(&c);
+        let italia: Vec<_> = rows.iter().filter(|r| r.destination == "adsbitalia").collect();
+        assert_eq!(italia.len(), 3, "ACARS on A and B, VDL2 on A; not AIS");
+        assert!(italia.iter().all(|r| r.adapter == "network" && r.enabled));
+        assert!(validate(None, &c).is_ok());
+        // A paused for Airframes while B still feeds it: A's ACARS goes nowhere.
+        let token = crate::xng::session_token("A", "acars");
+        c.apps[0]["env"][crate::xng::PAUSED] = token.into();
+        let a_acars = inventory(&c)
+            .into_iter()
+            .find(|r| r.destination == "adsbitalia" && r.data_class == "acars" && !r.enabled);
+        assert!(a_acars.is_some());
+        // Airframes off: the networks only, every radio.
+        c.apps[0]["env"]["XNG_FEED_AIRFRAMES"] = "false".into();
+        let rows = inventory(&c);
+        assert_eq!(rows.len(), 3);
+        assert!(rows.iter().all(|r| r.destination == "adsbitalia" && r.enabled));
+        // A saved record to the same address names the network.
+        assert_eq!(endpoint("feed.adsbitalia.it", 5555, "UDP"), ("adsbitalia".into(), "vdl2"));
     }
 
     #[test]

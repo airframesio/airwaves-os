@@ -51,6 +51,15 @@ xng serves SBS only while ADS-B is its only mode, because its SBS output
 carries every mode's positions (ADS-C over ACARS included), which an ADS-B
 network must not get.
 
+The readsb and Ultrafeeder catalog entries no longer list these networks as
+suggested feeds: a network is one pick in the ADS-B Networks Feeder, with its
+own feeder ID, MLAT and stats, and a second entry on the decoder would feed
+it twice. A test keeps it that way.
+
+Some networks take more than ADS-B. ADSB Italia also takes ACARS, VDL2 and
+HFDL (from xng, see [DATALINK-NETWORKS.md](DATALINK-NETWORKS.md)) and AIS
+(the AIS Networks Feeder).
+
 ## Every network
 
 | [1090MHz UK](https://www.1090mhz.uk) | Own app (`radar1090-uk`) | its client | No | Required | Community | United Kingdom, Ireland and nearby |

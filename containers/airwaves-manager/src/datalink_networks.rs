@@ -1,0 +1,396 @@
+//! Networks other than Airframes that take ACARS, VDL2 and HFDL
+//! (`data/datalink-networks.json`).
+//!
+//! xng sends each mode to every target listed for it under
+//! `[outputs.airframes.<mode>] targets` (xng 0.37+), in the format that
+//! mode's decoder writes: acarsdec JSON for ACARS, dumpvdl2 JSON for VDL2,
+//! dumphfdl JSON over TCP for HFDL. The person picks networks in
+//! `XNG_DATALINK_NETWORKS` (ids, comma separated) and [`crate::xng::prepare`]
+//! lists their endpoints next to Airframes' for every mode a network takes.
+//! Airframes stays its own switch: with it off, only the networks get the
+//! messages, over plain ports (no feed gateway connection).
+//!
+//! `GET /api/v1/datalink-networks` says which networks are picked, which of
+//! their modes xng runs and sends (read back from the station file the
+//! manager wrote), and how many messages xng decoded on each mode in the
+//! last hour. Delivery itself can't be read back: UDP has no answer, so the
+//! network's own status page is linked instead.
+
+use std::collections::BTreeMap;
+use std::sync::OnceLock;
+
+use axum::{extract::State, Json};
+use serde::{Deserialize, Serialize};
+
+use crate::handlers::apps::{recorded_app_env, recorded_app_ids};
+use crate::ports::ConfigPort;
+use crate::{AppError, AppState};
+
+/// The xng setting that lists the networks, by id.
+pub const NETWORKS_KEY: &str = "XNG_DATALINK_NETWORKS";
+/// First xng that reads per-mode `targets`.
+pub const MIN_XNG: (u32, u32, u32) = (0, 37, 0);
+/// The modes these networks take, in the order they are shown.
+pub const MODES: [&str; 3] = ["acars", "vdl2", "hfdl"];
+
+const RAW: &str = include_str!("../data/datalink-networks.json");
+
+#[derive(Debug, Clone, Deserialize, Serialize, PartialEq)]
+pub struct Endpoint {
+    pub host: String,
+    pub port: u16,
+    pub protocol: String,
+}
+
+#[derive(Debug, Clone, Deserialize, Serialize)]
+pub struct Network {
+    pub id: String,
+    pub name: String,
+    pub website: String,
+    pub summary: String,
+    /// Endpoint by mode (`acars`, `vdl2`, `hfdl`).
+    pub feeds: BTreeMap<String, Endpoint>,
+    #[serde(default)]
+    pub check_url: Option<String>,
+    pub identified_by: String,
+    pub data_use: String,
+}
+
+#[derive(Deserialize)]
+struct Registry {
+    networks: Vec<Network>,
+}
+
+pub fn networks() -> &'static [Network] {
+    static NETWORKS: OnceLock<Vec<Network>> = OnceLock::new();
+    NETWORKS.get_or_init(|| {
+        serde_json::from_str::<Registry>(RAW)
+            .expect("data/datalink-networks.json is valid")
+            .networks
+    })
+}
+
+pub fn by_id(id: &str) -> Option<&'static Network> {
+    networks().iter().find(|n| n.id == id)
+}
+
+/// The networks picked in the xng settings, in registry order. An id this
+/// release doesn't know is refused rather than dropped, so a setting never
+/// looks saved while nothing is sent.
+pub fn chosen(
+    env: &std::collections::HashMap<String, String>,
+) -> Result<Vec<&'static Network>, String> {
+    let raw = env.get(NETWORKS_KEY).map(String::as_str).unwrap_or("");
+    let mut ids = Vec::new();
+    for id in raw
+        .split(|c: char| c == ',' || c == ';' || c.is_whitespace())
+        .map(|s| s.trim().to_ascii_lowercase())
+        .filter(|s| !s.is_empty())
+    {
+        if by_id(&id).is_none() {
+            return Err(format!(
+                "XNG can't send to the network '{id}': this Airwaves OS doesn't know it. Update Airwaves OS or turn it off."
+            ));
+        }
+        if !ids.contains(&id) {
+            ids.push(id);
+        }
+    }
+    Ok(networks().iter().filter(|n| ids.contains(&n.id)).collect())
+}
+
+/// An endpoint as xng's `targets` take it, with its transport in front.
+pub fn target(e: &Endpoint) -> String {
+    format!("{}://{}:{}", e.protocol, e.host, e.port)
+}
+
+/// The network and mode a feed address belongs to.
+pub fn network_at(host: &str, port: u16, protocol: &str) -> Option<(&'static str, &'static str)> {
+    let host = host.trim().trim_end_matches('.').to_ascii_lowercase();
+    // ADSB Italia takes these on its bare domain too.
+    let host = match host.as_str() {
+        "adsbitalia.it" => "feed.adsbitalia.it",
+        other => other,
+    };
+    let protocol = protocol.trim().to_ascii_lowercase();
+    networks().iter().find_map(|n| {
+        n.feeds
+            .iter()
+            .find(|(_, e)| e.host == host && e.port == port && e.protocol == protocol)
+            .and_then(|(mode, _)| MODES.iter().find(|m| **m == mode.as_str()))
+            .map(|mode| (n.id.as_str(), *mode))
+    })
+}
+
+// ---- status -------------------------------------------------------------
+
+#[derive(Serialize, Debug, PartialEq)]
+pub struct ModeStatus {
+    pub mode: &'static str,
+    /// xng has a radio on this mode (in the station file).
+    pub decoding: bool,
+    /// The station file sends this mode to the network.
+    pub sending: bool,
+    /// Messages xng decoded on this mode in the last hour, on this device.
+    pub messages_last_hour: u64,
+}
+
+#[derive(Serialize, Debug)]
+pub struct NetworkStatus {
+    #[serde(flatten)]
+    pub network: Network,
+    pub chosen: bool,
+    pub modes: Vec<ModeStatus>,
+}
+
+#[derive(Serialize, Debug)]
+pub struct XngStatus {
+    pub installed: bool,
+    /// The xng image reads per-mode targets.
+    pub supported: bool,
+    pub feeds_airframes: bool,
+    pub station_id: Option<String>,
+}
+
+#[derive(Serialize, Debug)]
+pub struct Overview {
+    pub xng: XngStatus,
+    pub networks: Vec<NetworkStatus>,
+}
+
+/// What a written station file runs and sends.
+#[derive(Default, Debug)]
+pub(crate) struct Written {
+    /// Modes with a session.
+    pub decoding: Vec<String>,
+    /// Targets by mode, for modes with a session that is fed.
+    pub targets: BTreeMap<String, Vec<String>>,
+}
+
+pub(crate) fn read_station(text: &str) -> Written {
+    let Ok(v) = text.parse::<toml::Table>() else {
+        return Written::default();
+    };
+    let sessions = v
+        .get("session")
+        .and_then(|s| s.as_array())
+        .cloned()
+        .unwrap_or_default();
+    let mut w = Written::default();
+    let af = v.get("outputs").and_then(|o| o.get("airframes"));
+    let enabled = af.and_then(|a| a.get("enabled")).and_then(|e| e.as_bool()) == Some(true);
+    for s in &sessions {
+        let Some(mode) = s.get("mode").and_then(|m| m.as_str()) else {
+            continue;
+        };
+        if !w.decoding.iter().any(|m| m == mode) {
+            w.decoding.push(mode.to_string());
+        }
+        let fed = s.get("feed").and_then(|f| f.as_bool()) != Some(false);
+        if !(enabled && fed) || w.targets.contains_key(mode) {
+            continue;
+        }
+        let targets = af
+            .and_then(|a| a.get(mode))
+            .and_then(|m| m.get("targets"))
+            .and_then(|t| t.as_array())
+            .map(|t| {
+                t.iter()
+                    .filter_map(|x| x.as_str().map(str::to_owned))
+                    .collect()
+            })
+            .unwrap_or_default();
+        w.targets.insert(mode.to_string(), targets);
+    }
+    w
+}
+
+pub(crate) fn build(
+    chosen: &[&'static Network],
+    written: &Written,
+    count: impl Fn(&str) -> u64,
+) -> Vec<NetworkStatus> {
+    networks()
+        .iter()
+        .map(|n| NetworkStatus {
+            network: n.clone(),
+            chosen: chosen.iter().any(|c| c.id == n.id),
+            modes: MODES
+                .iter()
+                .filter_map(|mode| {
+                    let e = n.feeds.get(*mode)?;
+                    let decoding = written.decoding.iter().any(|m| m == mode);
+                    Some(ModeStatus {
+                        mode,
+                        decoding,
+                        sending: written
+                            .targets
+                            .get(*mode)
+                            .is_some_and(|t| t.iter().any(|x| *x == target(e))),
+                        messages_last_hour: if decoding { count(mode) } else { 0 },
+                    })
+                })
+                .collect(),
+        })
+        .collect()
+}
+
+pub async fn get_overview(State(state): State<AppState>) -> Result<Json<Overview>, AppError> {
+    let config = state.config.read_config().await?;
+    let installed = recorded_app_ids(&config)
+        .iter()
+        .any(|a| a == crate::xng::APP_ID);
+    let env = recorded_app_env(&config, crate::xng::APP_ID);
+    // A setting this release doesn't know reads as nothing picked here; the
+    // save that wrote it was refused anyway.
+    let chosen = chosen(&env).unwrap_or_default();
+    let image = config
+        .apps
+        .as_array()
+        .into_iter()
+        .flatten()
+        .find(|a| a["id"] == crate::xng::APP_ID)
+        .and_then(|a| a["image"].as_str())
+        .unwrap_or("");
+    let written = if installed {
+        let path = crate::xng::apps_dir()
+            .join(crate::xng::APP_ID)
+            .join("station.toml");
+        tokio::fs::read_to_string(path)
+            .await
+            .map(|t| read_station(&t))
+            .unwrap_or_default()
+    } else {
+        Written::default()
+    };
+    Ok(Json(Overview {
+        xng: XngStatus {
+            installed,
+            supported: crate::xng::image_at_least(image, MIN_XNG),
+            feeds_airframes: crate::xng::shared_station_id(&env).is_some(),
+            station_id: env
+                .get(crate::xng::STATION_ID_KEY)
+                .and_then(|id| crate::xng::normalize_station_id(id).ok()),
+        },
+        networks: build(&chosen, &written, |mode| {
+            crate::message_stats::decoder_type_count(crate::xng::APP_ID, mode, 60)
+        }),
+    }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::collections::HashMap;
+
+    #[test]
+    fn registry_is_complete() {
+        assert!(!networks().is_empty());
+        for n in networks() {
+            assert!(!n.feeds.is_empty(), "{}: no feeds", n.id);
+            for (mode, e) in &n.feeds {
+                assert!(
+                    MODES.contains(&mode.as_str()),
+                    "{}: unknown mode {mode}",
+                    n.id
+                );
+                assert!(
+                    matches!(e.protocol.as_str(), "udp" | "tcp"),
+                    "{}: {mode} protocol",
+                    n.id
+                );
+                assert!(e.port > 0 && !e.host.is_empty());
+                // Never Airframes: xng feeds Airframes itself.
+                assert_ne!(e.host, "feed.airframes.io");
+            }
+            assert!(n.website.starts_with("https://"));
+            assert!(n
+                .check_url
+                .as_deref()
+                .is_none_or(|u| u.starts_with("https://")));
+            assert_eq!(n.id, n.id.to_ascii_lowercase());
+        }
+    }
+
+    #[test]
+    fn adsb_italia_endpoints() {
+        let n = by_id("adsbitalia").unwrap();
+        assert_eq!(target(&n.feeds["acars"]), "udp://feed.adsbitalia.it:5550");
+        assert_eq!(target(&n.feeds["vdl2"]), "udp://feed.adsbitalia.it:5555");
+        assert_eq!(target(&n.feeds["hfdl"]), "tcp://feed.adsbitalia.it:5556");
+        assert_eq!(
+            network_at("feed.adsbitalia.it", 5550, "UDP"),
+            Some(("adsbitalia", "acars"))
+        );
+        assert_eq!(
+            network_at("adsbitalia.it.", 5556, "tcp"),
+            Some(("adsbitalia", "hfdl"))
+        );
+        assert_eq!(network_at("feed.adsbitalia.it", 5556, "udp"), None);
+        // The ADS-B port belongs to the ADS-B registry, not this one.
+        assert_eq!(network_at("feed.adsbitalia.it", 31108, "tcp"), None);
+    }
+
+    #[test]
+    fn chosen_parses_and_refuses_unknown_ids() {
+        let env = |v: &str| HashMap::from([(NETWORKS_KEY.to_string(), v.to_string())]);
+        assert!(chosen(&HashMap::new()).unwrap().is_empty());
+        assert!(chosen(&env(" ")).unwrap().is_empty());
+        let picked = chosen(&env("ADSBItalia, adsbitalia")).unwrap();
+        assert_eq!(
+            picked.iter().map(|n| n.id.as_str()).collect::<Vec<_>>(),
+            ["adsbitalia"]
+        );
+        let err = chosen(&env("adsbitalia,nowhere")).unwrap_err();
+        assert!(err.contains("'nowhere'"), "{err}");
+    }
+
+    #[test]
+    fn status_reads_the_station_file() {
+        let text = r#"
+station-id = "XX-TEST"
+[outputs.airframes]
+enabled = true
+auto-suffix = true
+[outputs.airframes.acars]
+targets = ["feed.airframes.io:5550", "udp://feed.adsbitalia.it:5550"]
+[[session]]
+feed = true
+sdr = "driver=rtlsdr,serial=1"
+mode = "acars"
+[[session]]
+feed = true
+sdr = "driver=rtlsdr,serial=2"
+mode = "vdl2"
+[[session]]
+feed = false
+sdr = "driver=rtlsdr,serial=3"
+mode = "hfdl"
+"#;
+        let written = read_station(text);
+        assert_eq!(written.decoding, ["acars", "vdl2", "hfdl"]);
+        let picked = vec![by_id("adsbitalia").unwrap()];
+        let rows = build(&picked, &written, |m| if m == "acars" { 7 } else { 3 });
+        let modes = &rows
+            .iter()
+            .find(|r| r.network.id == "adsbitalia")
+            .unwrap()
+            .modes;
+        let get = |m: &str| modes.iter().find(|s| s.mode == m).unwrap();
+        assert_eq!(
+            get("acars"),
+            &ModeStatus {
+                mode: "acars",
+                decoding: true,
+                sending: true,
+                messages_last_hour: 7
+            }
+        );
+        // VDL2 runs but has no ADSB Italia target; HFDL isn't fed at all.
+        assert!(get("vdl2").decoding && !get("vdl2").sending);
+        assert!(get("hfdl").decoding && !get("hfdl").sending);
+        assert!(rows[0].chosen);
+        // Garbage reads as nothing running.
+        assert!(read_station("not = [toml").decoding.is_empty());
+    }
+}

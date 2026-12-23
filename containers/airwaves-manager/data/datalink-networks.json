@@ -1,0 +1,20 @@
+{
+  "version": 1,
+  "notes": "Networks other than Airframes that take ACARS, VDL2 and HFDL. XNG sends each mode to them in the format that mode's decoder writes (acarsdec JSON for ACARS, dumpvdl2 JSON for VDL2, dumphfdl JSON for HFDL), next to Airframes. Endpoints come from each network's own feeding page.",
+  "networks": [
+    {
+      "id": "adsbitalia",
+      "name": "ADSB Italia",
+      "website": "https://www.adsbitalia.it",
+      "summary": "Italian community network. Besides ADS-B and MLAT it takes ACARS, VDL2 and HFDL and shows them on its own site.",
+      "feeds": {
+        "acars": { "host": "feed.adsbitalia.it", "port": 5550, "protocol": "udp" },
+        "vdl2": { "host": "feed.adsbitalia.it", "port": 5555, "protocol": "udp" },
+        "hfdl": { "host": "feed.adsbitalia.it", "port": 5556, "protocol": "tcp" }
+      },
+      "check_url": "https://adsbitalia.it/status.html",
+      "identified_by": "Your station ID and your public IP address. A free ADSB Italia feeder account lets you claim the station.",
+      "data_use": "Shown on ADSB Italia's site with your station ID."
+    }
+  ]
+}
