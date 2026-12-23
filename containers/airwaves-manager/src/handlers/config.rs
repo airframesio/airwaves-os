@@ -200,14 +200,12 @@ fn restore_redacted(uploaded: &mut Value, current: &Value) {
                         Some(cur) => *v = cur.clone(),
                         None => orphaned.push(k.clone()),
                     }
-                } else if let Some(s) = v.as_str().filter(|s| s.contains(REDACTED)) {
-                    // A setting with a key masked inside it: the stored value
-                    // when that is what was masked. Anything else can't be
-                    // filled in, so it's dropped rather than saved masked.
-                    let secrets = current.as_object().map(embedded_secrets).unwrap_or_default();
-                    match current.get(k).and_then(Value::as_str) {
-                        Some(cur) if mask_embedded(cur, &secrets) == s => *v = Value::String(cur.to_owned()),
-                        _ => orphaned.push(k.clone()),
+                } else if v.as_str().is_some_and(|s| s.contains(REDACTED)) {
+                    // An embedded marker can only retain this exact
+                    // setting. Never insert a key into a changed destination.
+                    match current.get(k).and_then(Value::as_str).filter(|s| !s.contains(REDACTED)) {
+                        Some(cur) => *v = Value::String(cur.to_owned()),
+                        None => orphaned.push(k.clone()),
                     }
                 } else {
                     restore_redacted(v, current.get(k).unwrap_or(&Value::Null));
@@ -411,11 +409,17 @@ mod tests {
         let mut back = view.clone();
         restore_redacted(&mut back, &stored);
         assert_eq!(back, stored);
-        // A masked value that was changed can't be filled in: it's dropped.
+        // A changed destination must never receive the app's key.
         let mut edited = view.clone();
         edited[0]["env"]["ULTRAFEEDER_CONFIG"] = json!("adsb,example.org,30004,beast_out,uuid=__REDACTED__");
         restore_redacted(&mut edited, &stored);
-        assert!(edited[0]["env"].get("ULTRAFEEDER_CONFIG").is_none());
+        assert_eq!(edited[0]["env"]["ULTRAFEEDER_CONFIG"], cfg);
         assert_eq!(edited[0]["env"]["AUSSIEADSB_KEY"], key);
+        // Multiple sibling secrets also only restore the same stored
+        // setting, and nothing can be inferred for a new field.
+        let two = json!({"A_KEY":"a".repeat(16), "B_KEY":"b".repeat(16), "known":"x=old"});
+        let mut sent = json!({"known":"x=__REDACTED__", "unknown":"x=__REDACTED__"});
+        restore_redacted(&mut sent, &two);
+        assert_eq!(sent, json!({"known":"x=old"}));
     }
 }

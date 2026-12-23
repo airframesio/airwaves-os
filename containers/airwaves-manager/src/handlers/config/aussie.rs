@@ -82,8 +82,20 @@ pub(crate) fn restore(app: &str, edit: &mut Env, saved: &Env) -> Result<(), AppE
     if let Some(raw) = edit.get(IDS_KEY) {
         let mut ids = feeder_ids(raw);
         if let Some(key) = ids.remove(NETWORK) {
-            edit.entry(SECRET.into()).or_insert(key);
+            if edit.get(SECRET).is_none_or(|v| v == REDACTED) {
+                edit.insert(SECRET.into(), key);
+            }
             edit.insert(IDS_KEY.into(), format_ids(&ids));
+        }
+    }
+    // A dedicated key replacement without an IDs edit must supersede
+    // any packed copy still on disk from an older manager.
+    if !edit.contains_key(IDS_KEY) && edit.contains_key(SECRET) {
+        if let Some(raw) = saved.get(IDS_KEY) {
+            let mut ids = feeder_ids(raw);
+            if ids.remove(NETWORK).is_some() {
+                edit.insert(IDS_KEY.into(), format_ids(&ids));
+            }
         }
     }
     let prior = crate::adsb_networks::relay_plan(saved);
@@ -248,6 +260,43 @@ mod tests {
         edit.insert(SECRET.into(), KEY.into());
         restore(RELAY_APP, &mut edit, &saved).unwrap();
         assert_eq!(edit[PORTS_KEY], "aussieadsb=34567");
+    }
+
+    #[test]
+    fn legacy_and_dedicated_key_replacements_keep_the_right_port() {
+        let mut saved = settings();
+        let mut legacy = Env::from([
+            (SECRET.into(), REDACTED.into()),
+            (
+                IDS_KEY.into(),
+                "adsb-fi=public-id;aussieadsb=replacement-id".into(),
+            ),
+        ]);
+        assert!(restore(RELAY_APP, &mut legacy.clone(), &saved).is_err());
+        legacy.insert(PORTS_KEY.into(), "aussieadsb=32123".into());
+        restore(RELAY_APP, &mut legacy, &saved).unwrap();
+        assert_eq!(legacy[SECRET], "replacement-id");
+        assert_eq!(legacy[IDS_KEY], "adsb-fi=public-id");
+        assert_eq!(legacy[PORTS_KEY], "aussieadsb=32123");
+
+        // A new private setting must supersede a packed legacy key even
+        // when no public IDs were included in the partial settings edit.
+        saved.remove(SECRET);
+        saved.insert(
+            IDS_KEY.into(),
+            format!("adsb-fi=public-id;aussieadsb={KEY}"),
+        );
+        let mut private = Env::from([
+            (SECRET.into(), "replacement-id".into()),
+            (PORTS_KEY.into(), "aussieadsb=32123".into()),
+        ]);
+        restore(RELAY_APP, &mut private, &saved).unwrap();
+        saved.extend(private);
+        let plan = relay_plan(&saved);
+        assert_eq!(plan.ids[NETWORK], "replacement-id");
+        assert_eq!(plan.ids["adsb-fi"], "public-id");
+        assert_eq!(plan.ports[NETWORK], 32123);
+        assert!(!relay_config(&plan).contains(KEY));
     }
 
     #[test]

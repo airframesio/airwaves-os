@@ -110,9 +110,12 @@ fn resolve_install_keys(
     overrides: &mut std::collections::HashMap<String, String>,
     saved: &std::collections::HashMap<String, String>,
 ) -> Result<(), AppError> {
+    // A masked value can only reuse that exact stored setting. Never
+    // interpolate a sibling credential into caller-supplied text.
     for (key, value) in overrides {
-        if super::config::is_sensitive_key(key) && value == super::config::REDACTED {
-            *value = saved.get(key).filter(|s| !s.is_empty() && *s != super::config::REDACTED)
+        if value.contains(super::config::REDACTED) {
+            *value = saved.get(key)
+                .filter(|s| !s.is_empty() && !s.contains(super::config::REDACTED))
                 .ok_or_else(|| AppError::BadRequest(format!("Re-enter {key} for this app.")))?.clone();
         }
     }
@@ -126,7 +129,8 @@ fn apply_app_overrides(
 ) {
     for (k, v) in env {
         // Reapply already seeded this app with its recorded settings.
-        if super::config::is_sensitive_key(&k) && v == super::config::REDACTED {
+        // This includes combined settings with a credential masked inside.
+        if v.contains(super::config::REDACTED) {
             continue;
         }
         app.env.insert(k, v);
@@ -1251,6 +1255,37 @@ mod tests {
         resolve_install_keys(&mut update, &old).unwrap();
         assert_eq!(update["API_KEY"], "saved");
         assert!(!update.contains_key("TOKEN"));
+    }
+
+    #[test]
+    fn settings_shown_with_a_masked_key_are_filled_back_in() {
+        use std::collections::HashMap;
+        let key = "3f2a9c1e-77b0-4d1a-9b8e-0c5d2e6f1a44";
+        let cfg = format!("adsb,aussieadsb.com,41234,beast_reduce_plus_out,uuid={key}");
+        let shown = "adsb,aussieadsb.com,41234,beast_reduce_plus_out,uuid=__REDACTED__";
+        let saved = HashMap::from([("AUSSIEADSB_KEY".into(), key.to_string()), ("ULTRAFEEDER_CONFIG".into(), cfg.clone())]);
+        let mut install = HashMap::from([("ULTRAFEEDER_CONFIG".into(), shown.to_string())]);
+        resolve_install_keys(&mut install, &saved).unwrap();
+        assert_eq!(install["ULTRAFEEDER_CONFIG"], cfg);
+        let mut changed = HashMap::from([("ULTRAFEEDER_CONFIG".into(), shown.replace("aussieadsb.com", "example.org"))]);
+        resolve_install_keys(&mut changed, &saved).unwrap();
+        assert_eq!(changed["ULTRAFEEDER_CONFIG"], cfg);
+        let mut unrelated = HashMap::from([("NEW_FIELD".into(), shown.to_owned())]);
+        assert!(resolve_install_keys(&mut unrelated, &saved).is_err());
+        let mut fresh = HashMap::from([("ULTRAFEEDER_CONFIG".into(), shown.to_string())]);
+        assert!(resolve_install_keys(&mut fresh, &HashMap::new()).is_err());
+
+        let raw = include_str!(
+            "../../../../armbian/userpatches/extensions/airwaves-os/config/catalog.json"
+        );
+        let apps: Vec<CatalogApp> = serde_json::from_str(raw).unwrap();
+        let mut app = apps.into_iter().find(|a| a.id == "adsb-networks").unwrap();
+        app.env = saved.clone();
+        apply_app_overrides(&mut app, HashMap::from([
+            ("ULTRAFEEDER_CONFIG".into(), shown.to_string()),
+            ("AUSSIEADSB_KEY".into(), crate::handlers::config::REDACTED.into()),
+        ]), None);
+        assert_eq!(app.env, saved);
     }
 
     #[test]

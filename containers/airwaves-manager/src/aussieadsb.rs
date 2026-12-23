@@ -39,6 +39,8 @@ const STATUS_CACHE: Duration = Duration::from_secs(300);
 const ERROR_CACHE: Duration = Duration::from_secs(30);
 /// A reply is one small JSON object.
 const MAX_REPLY: usize = 64 * 1024;
+/// Most status answers kept at once (one per key looked up).
+const MAX_KEPT: usize = 32;
 
 fn client_version() -> String {
     concat!("airwaves-os/", env!("CARGO_PKG_VERSION")).to_string()
@@ -263,7 +265,7 @@ where
     });
     // Bound retained credentials without dropping in-flight work. A dropped
     // entry could let an older completion replace a newer reply for its key.
-    if cache.len() >= 32 && !cache.contains_key(key) {
+    if cache.len() >= MAX_KEPT && !cache.contains_key(key) {
         let oldest = cache.iter()
             .filter(|(_, e)| e.pending.is_none())
             .min_by_key(|(_, e)| e.answer.as_ref().map(|a| a.at))
