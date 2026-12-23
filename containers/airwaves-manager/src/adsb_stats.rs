@@ -1017,6 +1017,11 @@ pub async fn get_overview(State(state): State<AppState>) -> Result<Json<Overview
     };
     if any && !fresh {
         if let Err(e) = sample(&state).await {
+            // With no sample yet there is nothing true to serve: an empty
+            // snapshot would show every feeder as stopped.
+            if STORE.lock().await.snapshot.taken.is_none() {
+                return Err(e);
+            }
             tracing::debug!("ADS-B network sample failed, serving the last one: {e}");
         }
     }
