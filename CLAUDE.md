@@ -161,7 +161,7 @@ once and build `ULTRAFEEDER_CONFIG` from `ENABLE_MLAT`;
 control app page yet.
 
 ADS-B networks (`src/adsb_networks.rs`, `data/adsb-networks.json`; docs/ADSB-NETWORKS.md):
-38 networks in one registry. Beast-only networks are fed by one app, the
+44 networks in one registry. Beast-only networks are fed by one app, the
 ADS-B Networks Feeder (catalog id `adsb-networks`, Ultrafeeder with no radio):
 `AIRWAVES_NETWORKS`, `AIRWAVES_MLAT_NETWORKS` and `AIRWAVES_FEEDER_IDS`
 become `ULTRAFEEDER_CONFIG` on every install and re-apply (`prepare`), with a
