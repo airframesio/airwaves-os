@@ -129,6 +129,17 @@ pub fn feeder_apps() -> impl Iterator<Item = &'static str> {
     )
 }
 
+/// The setting a client fills in for itself on first start (AirNav's sharing
+/// key, OpenSky's serial). The manager records it afterwards, so the running
+/// container was made with it blank.
+pub fn learned_setting(app_id: &str) -> Option<&'static str> {
+    match app_id {
+        "airnav-radar" => Some("SHARING_KEY"),
+        "opensky-network" => Some("OPENSKY_SERIAL"),
+        _ => None,
+    }
+}
+
 pub fn is_feeder_app(id: &str) -> bool {
     feeder_apps().any(|a| a == id)
 }
@@ -325,6 +336,17 @@ fn yes_no(app: &mut CatalogApp, key: &str, on: &str, off: &str) {
 /// Settle the settings an ADS-B feeder app is created with. The result is
 /// what gets recorded, so IDs made here are kept. Other apps pass through.
 pub fn prepare(app: &mut CatalogApp) -> Result<(), AppError> {
+    if app.id != RELAY_APP && is_feeder_app(&app.id) {
+        // A client with a blank key starts and then fails at the network;
+        // refuse it before the working container is replaced.
+        if let Some(f) = app
+            .config_fields
+            .iter()
+            .find(|f| f.required && f.kind != "sdr" && value(&app.env, &f.key).is_empty())
+        {
+            return Err(AppError::BadRequest(format!("{} needs {}.", app.name, f.label)));
+        }
+    }
     match app.id.as_str() {
         RELAY_APP => prepare_relay(app)?,
         crate::airplaneslive::APP_ID => crate::airplaneslive::prepare(app),
@@ -441,12 +463,32 @@ mod tests {
         .unwrap()
     }
 
+    /// The catalog app with its required fields filled in, then `env`.
     fn app(id: &str, env: &[(&str, &str)]) -> CatalogApp {
         let mut a = catalog().into_iter().find(|a| a.id == id).expect(id);
+        for f in a.config_fields.clone() {
+            if f.required && f.kind != "sdr" {
+                let v = match f.key.as_str() {
+                    "FR24KEY" => "0123456789abcdef",
+                    "RADAR1090_KEY" => "0x0123456789ABCDEF",
+                    "RV_CONTRIB_EMAIL" => "a@b.c",
+                    _ => "x",
+                };
+                a.env.insert(f.key, v.into());
+            }
+        }
         for (k, v) in env {
             a.env.insert(k.to_string(), v.to_string());
         }
         a
+    }
+
+    #[test]
+    fn clients_need_their_required_fields() {
+        let err = prepare(&mut app("flightradar24", &[("FR24KEY", "  ")])).unwrap_err();
+        assert!(err.to_string().contains("Flightradar24"), "{err}");
+        assert!(prepare(&mut app("sdrmap", &[("SMPASSWORD", "")])).is_err());
+        assert!(prepare(&mut app("adsbhub", &[])).is_ok());
     }
 
     #[test]

@@ -126,7 +126,14 @@ local network.
 
 AirNav Radar and OpenSky make a sharing key or serial on first start when none
 is set. The sampler writes it into the app's settings, so a re-created
-container keeps the same station.
+container keeps the same station, and the app's settings in My apps show it
+whole for claiming. The value is tied to the container it was read from: a
+new container's own value replaces it. Pausing and resuming such a client from
+Feeds still works after the value is recorded, although the running container
+was made with the setting blank.
+
+Client apps refuse to install or re-apply while a required setting (a key, a
+password, an email address) is blank.
 
 Parts any other network list can reuse (history buckets, counter rates,
 reading files and logs in an app, recording learned IDs) are in

@@ -4203,7 +4203,7 @@
     "id": "airnav-radar",
     "name": "AirNav Radar Feeder",
     "description": "Feeds ADS-B aircraft data to AirNav Radar (formerly RadarBox) from an ADS-B source on this device, with optional MLAT. Feeders get a free business account.",
-    "long_description": "AirNav Radar is a commercial flight tracker, formerly called RadarBox. Feeders get a free business account. This app runs AirNav's client (rbfeeder) on a Beast stream from a source you pick (xng is recommended; readsb, Ultrafeeder or a receiver elsewhere on your network also work). Leave the sharing key blank and AirNav makes one on first start; Airwaves OS reads it from the client and keeps it, so the station stays the same after reinstalls and updates. Claim the station with that key. The ADS-B networks tab in Feeds shows the station serial, the packets sent each minute and a link to the station's page.",
+    "long_description": "AirNav Radar is a commercial flight tracker, formerly called RadarBox. Feeders get a free business account. This app runs AirNav's client (rbfeeder) on a Beast stream from a source you pick (xng is recommended; readsb, Ultrafeeder or a receiver elsewhere on your network also work). Leave the sharing key blank and AirNav makes one on first start; Airwaves OS reads it from the client and keeps it, so the station stays the same after reinstalls and updates. Claim the station with that key, which the app's settings in My apps show. The ADS-B networks tab in Feeds shows the station serial, the packets sent each minute and a link to the station's page.",
     "version": "latest-build-908",
     "category": "feeder",
     "image": "ghcr.io/sdr-enthusiasts/docker-airnavradar:latest-build-908",
@@ -4292,7 +4292,7 @@
     ],
     "install_notes": [
       "Needs an ADS-B source: xng with a radio on ADS-B (recommended), readsb, Ultrafeeder, or a receiver elsewhere on your network.",
-      "No key needed to start. Once it runs, copy the sharing key from the ADS-B networks tab in Feeds and claim the station at https://www.airnavradar.com/raspberry-pi/claim.",
+      "No key needed to start. Once it runs, Airwaves OS saves the sharing key in this app's settings (My apps, then AirNav Radar Feeder, then Settings; the ADS-B networks tab only shows part of it). Copy it from there and claim the station at https://www.airnavradar.com/raspberry-pi/claim.",
       "AirNav's client is built for 32-bit ARM. It runs on x86 through emulation and on ARM boards with 4 KB memory pages; kernels with 16 KB pages (some Raspberry Pi 5 setups) can't run it.",
       "The ADS-B networks tab in Feeds shows whether AirNav Radar is receiving your data, how much this device sends it, and 24 hours of uptime."
     ],
