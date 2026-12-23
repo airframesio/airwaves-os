@@ -3,6 +3,34 @@
   "_comment": "Plain-language notes for each Airwaves OS release, shown on the control panel's Updates page. Add an entry before pinning a release (scripts/pin-manifest.py checks). Areas: manager (System manager), control (Control panel), catalog (App catalog: app versions), system (host OS files and scripts).",
   "releases": [
     {
+      "version": "1.0.81",
+      "released": "2026-12-23",
+      "title": "Share ADS-B and ships with more networks",
+      "summary": "Feed 38 flight tracking networks and 22 ship tracking networks from Feeds, see each network's status, and send ACARS, VDL2 and HFDL to ADSB Italia.",
+      "changes": [
+        {
+          "area": "control",
+          "text": "Feeds has a new ADS-B networks tab. Choose any of 38 flight tracking networks and see whether each one is connected, its MLAT status and 24 hours of history."
+        },
+        {
+          "area": "catalog",
+          "text": "New apps for networks that use their own feeder: Flightradar24, FlightAware, Plane Finder, AirNav Radar, OpenSky Network, ADSBHub, RadarVirtuel, 1090MHz UK and sdrmap. The new ADS-B Networks Feeder app sends your ADS-B to every other network from one place."
+        },
+        {
+          "area": "control",
+          "text": "Share the ships your receiver hears with 22 ship tracking networks, including Airframes, aiscatcher.org, MarineTraffic, VesselFinder and ADSB Italia, from the new AIS tab in Feeds, with each network's status and 24 hours of history."
+        },
+        {
+          "area": "manager",
+          "text": "XNG can send ACARS, VDL2 and HFDL to ADSB Italia as well as Airframes. Turn it on under XNG to other networks on the Feeds overview. This needs XNG 0.37 or later."
+        },
+        {
+          "area": "control",
+          "text": "Import a feed plan from ADSB.world on the Feeds page to review the Airplanes.live and Plane.Watch setup it suggests, or save a station file for its planner. Nothing is uploaded unless you choose to."
+        }
+      ]
+    },
+    {
       "version": "1.0.80",
       "released": "2026-12-21",
       "title": "Pair remote stations securely and preview app updates",
