@@ -4,21 +4,21 @@
   "releases": [
     {
       "version": "1.0.83",
-      "released": "2026-12-23",
+      "released": "2026-12-28",
       "title": "Register with AussieADSB from Feeds, and xng 0.45.0",
       "summary": "Register your station with AussieADSB, or bring back one you registered before, right from Choose networks, with its key kept hidden. xng 0.45.0 is included.",
       "changes": [
         {
           "area": "control",
-          "text": "AussieADSB is now in Choose networks. Register your station there with the suburb and postcode of your antenna, or enter the key from an earlier registration to keep the same station. Its feed port is set up for you."
+          "text": "AussieADSB is now in Choose networks. Register your station there with the suburb and postcode of your antenna, or enter the key from an earlier registration to keep the same station. Before anything is sent, Feeds shows what AussieADSB receives and asks you to agree, and MLAT stays off unless you turn it on. A new key is shown once, so you can save it. Its feed port is set up for you."
         },
         {
           "area": "manager",
-          "text": "The AussieADSB station key is kept as a private setting. It's hidden in the settings, backups and logs, and the ADS-B networks overview shows only part of it."
+          "text": "The AussieADSB station key is kept as a private setting, used only with the feed port it was given. It's hidden in the settings, backups and logs, and the ADS-B networks overview shows only part of it."
         },
         {
           "area": "catalog",
-          "text": "The ADS-B Networks Feeder now sends to AussieADSB, for 45 networks in all."
+          "text": "The ADS-B Networks Feeder now sends to AussieADSB, one of its 34 networks. With the networks that have their own app, Airwaves OS feeds 45 ADS-B networks."
         },
         {
           "area": "catalog",
