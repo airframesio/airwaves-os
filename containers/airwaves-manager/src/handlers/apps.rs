@@ -110,15 +110,13 @@ fn resolve_install_keys(
     overrides: &mut std::collections::HashMap<String, String>,
     saved: &std::collections::HashMap<String, String>,
 ) -> Result<(), AppError> {
-    let secrets = super::config::embedded_secrets(saved.iter().map(|(k, v)| (k.as_str(), v.as_str())));
+    // A masked value can only reuse that exact stored setting. Never
+    // interpolate a sibling credential into caller-supplied text.
     for (key, value) in overrides {
-        if super::config::is_sensitive_key(key) && value == super::config::REDACTED {
-            *value = saved.get(key).filter(|s| !s.is_empty() && *s != super::config::REDACTED)
+        if value.contains(super::config::REDACTED) {
+            *value = saved.get(key)
+                .filter(|s| !s.is_empty() && !s.contains(super::config::REDACTED))
                 .ok_or_else(|| AppError::BadRequest(format!("Re-enter {key} for this app.")))?.clone();
-        } else if value.contains(super::config::REDACTED) {
-            // A setting shown with a key masked inside it.
-            *value = super::config::unmask_embedded(value, saved.get(key).map(String::as_str), &secrets)
-                .ok_or_else(|| AppError::BadRequest(format!("Re-enter {key} for this app.")))?;
         }
     }
     Ok(())
@@ -129,21 +127,12 @@ fn apply_app_overrides(
     env: std::collections::HashMap<String, String>,
     image_tag: Option<String>,
 ) {
-    let secrets = super::config::embedded_secrets(app.env.iter().map(|(k, v)| (k.as_str(), v.as_str())));
     for (k, v) in env {
         // Reapply already seeded this app with its recorded settings.
-        if super::config::is_sensitive_key(&k) && v == super::config::REDACTED {
+        // This includes combined settings with a credential masked inside.
+        if v.contains(super::config::REDACTED) {
             continue;
         }
-        // A setting shown with a key masked inside it is filled back in.
-        let v = if v.contains(super::config::REDACTED) {
-            match super::config::unmask_embedded(&v, app.env.get(&k).map(String::as_str), &secrets) {
-                Some(full) => full,
-                None => continue,
-            }
-        } else {
-            v
-        };
         app.env.insert(k, v);
     }
     if let Some(tag) = image_tag.as_deref() {
@@ -275,10 +264,10 @@ async fn install(state: AppState, req: InstallRequest) -> Result<Json<ContainerI
     // Reinstall can submit the same placeholders as a settings edit.
     // Resolve only requested secrets and only for the same recorded app.
     let mut overrides = req.env;
-    if overrides.values().any(|v| v.contains(super::config::REDACTED)) {
-        let config = state.config.read_config().await?;
-        resolve_install_keys(&mut overrides, &recorded_app_env(&config, &app.id))?;
-    }
+    let mut config = state.config.read_config().await?;
+    let saved = recorded_app_env(&config, &app.id);
+    super::config::aussie::restore(&app.id, &mut overrides, &saved)?;
+    resolve_install_keys(&mut overrides, &saved)?;
     apply_app_overrides(&mut app, overrides, req.image_tag);
     if app.id == crate::xng::APP_ID {
         crate::xng::clear_session_records(&mut app.env);
@@ -286,7 +275,6 @@ async fn install(state: AppState, req: InstallRequest) -> Result<Json<ContainerI
         return Err(AppError::BadRequest("Only xng can take radios from other apps.".into()));
     }
 
-    let mut config = state.config.read_config().await?;
     if let Some(expected) = req.receiver_revision.as_deref() {
         let client = crate::routes::receiver::find(&state, &app.id).await?;
         crate::routes::receiver::check(&config, &app.id, client.as_ref(), expected, true)?;
@@ -475,6 +463,8 @@ async fn reapply_with_reclaim(
     let pinned = is_pinned_tag(&app, image_tag.as_deref());
     // Restore sends the entire recorded map. Treat identical settings
     // like an automatic reapply, not a new source selection.
+    let mut env = env;
+    super::config::aussie::restore(requested_id, &mut env, &app.env)?;
     let changed = env.iter().any(|(key, value)| app.env.get(key) != Some(value));
     apply_app_overrides(&mut app, env, image_tag);
     if app.id == crate::xng::APP_ID {
@@ -1277,6 +1267,11 @@ mod tests {
         let mut install = HashMap::from([("ULTRAFEEDER_CONFIG".into(), shown.to_string())]);
         resolve_install_keys(&mut install, &saved).unwrap();
         assert_eq!(install["ULTRAFEEDER_CONFIG"], cfg);
+        let mut changed = HashMap::from([("ULTRAFEEDER_CONFIG".into(), shown.replace("aussieadsb.com", "example.org"))]);
+        resolve_install_keys(&mut changed, &saved).unwrap();
+        assert_eq!(changed["ULTRAFEEDER_CONFIG"], cfg);
+        let mut unrelated = HashMap::from([("NEW_FIELD".into(), shown.to_owned())]);
+        assert!(resolve_install_keys(&mut unrelated, &saved).is_err());
         let mut fresh = HashMap::from([("ULTRAFEEDER_CONFIG".into(), shown.to_string())]);
         assert!(resolve_install_keys(&mut fresh, &HashMap::new()).is_err());
 
