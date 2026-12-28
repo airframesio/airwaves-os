@@ -79,6 +79,13 @@ pub(crate) fn restore(app: &str, edit: &mut Env, saved: &Env) -> Result<(), AppE
         }
         return Ok(());
     }
+    // A padded marker (" __REDACTED__ ") is the marker: every check below
+    // must read the request the same way.
+    if let Some(v) = edit.get_mut(SECRET) {
+        if v.trim().len() != v.len() {
+            *v = v.trim().to_owned();
+        }
+    }
     if let Some(raw) = edit.get(IDS_KEY) {
         let mut ids = feeder_ids(raw);
         if let Some(key) = ids.remove(NETWORK) {
@@ -135,11 +142,15 @@ pub(crate) fn restore(app: &str, edit: &mut Env, saved: &Env) -> Result<(), AppE
     {
         // A fresh lookup may repair a lost or reassigned port, but only
         // when the caller supplies the real credential again.
-        let saved_port = *prior.ports.get(NETWORK).ok_or_else(missing)?;
-        if requested.is_some_and(|p| p != saved_port) {
-            return Err(missing());
+        match (prior.ports.get(NETWORK).copied(), requested) {
+            (Some(saved), Some(p)) if p != saved => return Err(missing()),
+            (Some(saved), _) => Some(saved),
+            (None, Some(_)) => return Err(missing()),
+            // A station that isn't fed keeps its key without a port, as
+            // prepare_relay allows; turning it on again asks for the port.
+            (None, None) if !crate::adsb_networks::relay_plan(edit).networks.iter().any(|id| id == NETWORK) => None,
+            (None, None) => return Err(missing()),
         }
-        Some(saved_port)
     } else {
         if !valid_feeder_id(&key) {
             return Err(missing());
@@ -364,6 +375,52 @@ mod tests {
         restore(RELAY_APP, &mut next, &edit).unwrap();
         assert!(relay_config(&relay_plan(&next))
             .contains(&format!("41234,beast_reduce_plus_out,uuid={KEY}")));
+    }
+
+    #[test]
+    fn reapplying_an_older_packed_key_is_not_a_settings_change() {
+        let mut legacy = settings();
+        legacy.remove(SECRET);
+        legacy.insert(IDS_KEY.into(), "adsb-fi=public-id;aussieadsb=oldkey99".into());
+        legacy.insert(CONFIG.into(), relay_config(&relay_plan(&legacy)));
+        let mut automatic = Env::new();
+        restore(RELAY_APP, &mut automatic, &legacy).unwrap();
+        assert!(!crate::handlers::apps::settings_changed(RELAY_APP, &automatic, &legacy));
+        let mut edit = Env::from([(IDS_KEY.into(), "adsb-fi=other-id".into())]);
+        restore(RELAY_APP, &mut edit, &legacy).unwrap();
+        assert!(crate::handlers::apps::settings_changed(RELAY_APP, &edit, &legacy));
+    }
+
+    #[test]
+    fn a_padded_marker_cannot_move_the_saved_key_to_another_port() {
+        for marker in [REDACTED.to_string(), format!(" {REDACTED} "), format!("{REDACTED}\n")] {
+            let mut edit = Env::from([
+                (SECRET.into(), marker.clone()),
+                (PORTS_KEY.into(), "aussieadsb=32123".into()),
+            ]);
+            assert!(restore(RELAY_APP, &mut edit, &settings()).is_err(), "{marker:?}");
+        }
+        let mut same = Env::from([(SECRET.into(), format!(" {REDACTED} "))]);
+        restore(RELAY_APP, &mut same, &settings()).unwrap();
+        assert_eq!(same[SECRET], KEY);
+        assert_eq!(same[PORTS_KEY], "aussieadsb=41234");
+    }
+
+    #[test]
+    fn a_station_that_isnt_fed_keeps_its_key_without_a_port() {
+        let mut saved = settings();
+        saved.insert(NETWORKS_KEY.into(), "adsb-fi".into());
+        saved.insert(PORTS_KEY.into(), String::new());
+        let mut view = serde_json::to_value(&saved).unwrap();
+        redact_secrets(&mut view);
+        let mut edit: Env = serde_json::from_value(view).unwrap();
+        restore(RELAY_APP, &mut edit, &saved).unwrap();
+        assert_eq!(edit[SECRET], KEY);
+        assert!(!relay_plan(&edit).ports.contains_key(NETWORK));
+        let mut on = edit.clone();
+        on.insert(NETWORKS_KEY.into(), "adsb-fi,aussieadsb".into());
+        on.insert(SECRET.into(), REDACTED.into());
+        assert!(restore(RELAY_APP, &mut on, &edit).is_err());
     }
 
     #[test]

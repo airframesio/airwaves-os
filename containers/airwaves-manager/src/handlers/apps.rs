@@ -411,6 +411,23 @@ pub async fn reapply_app(
     reapply_with_reclaim(state, requested_id, env, image_tag, &[], None).await
 }
 
+/// Whether a reapply's settings differ from the recorded ones. Both are
+/// compared in the form restore leaves them: a masked key filled back in, its
+/// port, or an older manager's packed key moved to its own setting is not a
+/// change.
+pub(crate) fn settings_changed(
+    app_id: &str,
+    env: &std::collections::HashMap<String, String>,
+    recorded: &std::collections::HashMap<String, String>,
+) -> bool {
+    let mut normalized = recorded.clone();
+    let recorded = match super::config::aussie::restore(app_id, &mut normalized, recorded) {
+        Ok(()) => &normalized,
+        Err(_) => recorded,
+    };
+    env.iter().any(|(key, value)| recorded.get(key) != Some(value))
+}
+
 async fn reapply_with_reclaim(
     state: &AppState,
     requested_id: &str,
@@ -465,7 +482,7 @@ async fn reapply_with_reclaim(
     // like an automatic reapply, not a new source selection.
     let mut env = env;
     super::config::aussie::restore(requested_id, &mut env, &app.env)?;
-    let changed = env.iter().any(|(key, value)| app.env.get(key) != Some(value));
+    let changed = settings_changed(requested_id, &env, &app.env);
     apply_app_overrides(&mut app, env, image_tag);
     if app.id == crate::xng::APP_ID {
         crate::xng::clear_session_records(&mut app.env);
