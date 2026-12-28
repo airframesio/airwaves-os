@@ -62,6 +62,12 @@ fn runtime_env_for_app(app: &CatalogApp) -> HashMap<String, String> {
     if app.id == crate::autorx::APP_ID {
         crate::autorx::strip_secrets(&mut env);
     }
+    // Ultrafeeder only needs the active connectors. Keep saved station
+    // credentials out of its environment while their networks are off.
+    if app.id == crate::adsb_networks::RELAY_APP {
+        env.remove(crate::adsb_networks::IDS_KEY);
+        env.remove(&crate::adsb_networks::station_key_setting(crate::aussieadsb::NETWORK));
+    }
     // The AIS relay reads its file; its networks and keys stay out of the container.
     if app.id == crate::ais_networks::RELAY_APP {
         crate::ais_networks::runtime_env(&mut env);
@@ -981,6 +987,22 @@ impl DockerAdapter {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn adsb_relay_does_not_pass_disabled_station_keys_to_the_container() {
+        let app = CatalogApp {
+            id: crate::adsb_networks::RELAY_APP.into(),
+            env: HashMap::from([
+                ("AUSSIEADSB_KEY".into(), "station-key".into()),
+                ("AIRWAVES_FEEDER_IDS".into(), "aussieadsb=station-key".into()),
+                ("ULTRAFEEDER_CONFIG".into(), "adsb,feed.adsb.fi,30004,beast_reduce_plus_out".into()),
+            ]),
+            ..Default::default()
+        };
+        let env = runtime_env_for_app(&app);
+        assert!(!env.values().any(|v| v.contains("station-key")));
+        assert_eq!(env["ULTRAFEEDER_CONFIG"], app.env["ULTRAFEEDER_CONFIG"]);
+    }
 
     fn acarsdec_with_gain(gain: &str) -> CatalogApp {
         let mut app = CatalogApp {
