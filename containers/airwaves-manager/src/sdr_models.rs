@@ -355,6 +355,11 @@ mod tests {
             identify(0x0bda, 0x2838, Some("RTLSDRBlog"), &["Blog V3"], None, &rtl).id,
             "rtl-sdr-blog-v3"
         );
+        // "Blog V4L" contains "Blog V4": the V4 Lite is listed first.
+        assert_eq!(
+            identify(0x0bda, 0x2838, Some("RTLSDRBlog"), &["Blog V4L"], None, &rtl).id,
+            "rtl-sdr-blog-v4l"
+        );
         assert_eq!(
             identify(
                 0x0bda,
