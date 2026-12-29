@@ -494,6 +494,24 @@
       "data_use": "Used in the Planescope app."
     },
     {
+      "id": "koluje",
+      "name": "Kołuje",
+      "website": "https://koluje.pl",
+      "summary": "Live 3D miniatures of airports, focused on accurate ground movement. Receivers near an airport help the most.",
+      "feed": "relay",
+      "beast": {
+        "host": "feed.koluje.pl",
+        "port": 30004
+      },
+      "mlat": null,
+      "operator": "commercial",
+      "account": "optional",
+      "region": "Europe, strongest in Poland",
+      "check_url": "https://adsb.koluje.pl/status",
+      "privacy_url": "https://adsb.koluje.pl/prywatnosc.html",
+      "data_use": "Shown on the Kołuje 3D airport views on the web and in its app."
+    },
+    {
       "id": "planelookout",
       "name": "PlaneLookout",
       "website": "https://planelookout.com",
