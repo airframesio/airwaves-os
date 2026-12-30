@@ -4,7 +4,7 @@
   "releases": [
     {
       "version": "1.0.85",
-      "released": "",
+      "released": "2026-12-30",
       "title": "UAT feeding, four more ADS-B networks, and your choice of decoder",
       "summary": "Feed UAT (978 MHz) aircraft, send to four more ADS-B networks including ADSB.co, and pick any decoder in guided setup. xng 0.48.0 is included.",
       "changes": [
