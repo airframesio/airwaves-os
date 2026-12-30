@@ -653,7 +653,7 @@ mod tests {
     #[test]
     fn registry_is_complete_and_consistent() {
         let all = networks();
-        assert!(all.len() >= 48);
+        assert!(all.len() >= 49);
         let ids: BTreeSet<_> = all.iter().map(|n| n.id.as_str()).collect();
         assert_eq!(ids.len(), all.len(), "network ids are unique");
         let apps: BTreeSet<_> = catalog().into_iter().map(|a| a.id).collect();
@@ -714,6 +714,7 @@ mod tests {
         assert_eq!(network_at("feed.skytrackinsights.com", 32004), Some("skytrack"));
         assert_eq!(network_at("feed.skystackaviation.com", 30004), Some("yonder"));
         assert_eq!(network_at("feed.bharatradar.com", 30004), Some("bharatradar"));
+        assert_eq!(network_at("feed.adsb.co", 30004), Some("adsb-co"));
         assert_eq!(network_at("feed.adsb.lol", 30005), None);
         let mut seen = BTreeSet::new();
         for n in networks() {

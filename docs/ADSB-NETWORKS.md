@@ -1,6 +1,6 @@
 # ADS-B networks
 
-Airwaves OS can share ADS-B with 48 flight tracking networks. Each one is a
+Airwaves OS can share ADS-B with 49 flight tracking networks. Each one is a
 choice the owner makes; nothing is shared until they pick it. Airframes does
 not take ADS-B: it goes to these partner networks.
 
@@ -143,6 +143,7 @@ in `relay.uat_source`.
 | [1090MHz UK](https://www.1090mhz.uk) | Own app (`radar1090-uk`) | its client | No | Required | Community | United Kingdom, Ireland and nearby |
 | [ADS-B Exchange](https://www.adsbexchange.com) | Feeder | `feed1.adsbexchange.com:30004` | `feed.adsbexchange.com:31090` | None | Commercial | Worldwide |
 | [ADSB Italia](https://www.adsbitalia.it) | Feeder | `feed.adsbitalia.it:31108` | `mlat.adsbitalia.it:41113` | None | Community | Italy and nearby |
+| [ADSB.co](https://www.adsb.co) | Feeder | `feed.adsb.co:30004` | `feed.adsb.co:30100` | None | Community | Worldwide |
 | [adsb.fi](https://adsb.fi) | Feeder | `feed.adsb.fi:30004` | `feed.adsb.fi:31090` | None | Community | Worldwide |
 | [adsb.lol](https://adsb.lol) | Feeder | `feed.adsb.lol:30004` | `feed.adsb.lol:31090` | None | Community | Worldwide |
 | [adsb.win](https://adsb.win) | Feeder | `feed.adsb.win:30004` | `mlat.adsb.win:31090` | None | Community | Worldwide |
