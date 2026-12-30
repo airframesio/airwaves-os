@@ -386,6 +386,15 @@ fn inventory(config: &AirwavesConfig) -> Vec<Route> {
             }
         }
     }
+    // The same networks fed by other decoders, through the manager.
+    let picks = crate::datalink_feed::plan(config);
+    for key in picks.sends.keys() {
+        let radio = source(key.app);
+        let slot = crate::routes::key(&[key.app, key.mode, &key.network]);
+        let mut row = Route::new(&node, "network", &slot, &radio, key.mode, key.network.clone());
+        row.source_app = Some(key.app.into());
+        rows.push(row);
+    }
     rows.sort_by(|a, b| a.id.cmp(&b.id));
     rows
 }
@@ -432,6 +441,7 @@ fn conflicts(rows: &mut [Route]) -> Conflicts {
 }
 
 pub fn validate(old: Option<&AirwavesConfig>, next: &AirwavesConfig) -> Result<(), AppError> {
+    crate::datalink_feed::check_doubled(old, next)?;
     let after = conflicts(&mut inventory(next));
     if after.is_empty() {
         return Ok(());

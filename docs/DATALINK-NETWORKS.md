@@ -1,9 +1,9 @@
 # Datalink networks
 
-xng sends the ACARS, VDL2 and HFDL messages it decodes to Airframes. It can
-send them to other networks too, at the same time or instead. Each network is
-a choice the owner makes on the Feeds page; nothing goes to one until they
-pick it.
+Networks besides Airframes that take ACARS, VDL2 and HFDL. Any of these
+decoders can supply them, alone or together: acarsdec, dumpvdl2, dumphfdl,
+ACARS Router and xng. The owner picks which decoders send to each network on
+the Feeds page; nothing goes to one until they do.
 
 The list is `containers/airwaves-manager/data/datalink-networks.json` (read by
 `src/datalink_networks.rs`): each network's name, website, status page, how it
@@ -14,7 +14,40 @@ mode.
 |---|---|---|---|
 | ADSB Italia | UDP `feed.adsbitalia.it:5550` | UDP `feed.adsbitalia.it:5555` | TCP `feed.adsbitalia.it:5556` |
 
-## How it works
+## Decoders other than xng
+
+These decoders can't all send to several places themselves (docker-dumpvdl2
+only serves ZeroMQ, docker-acarsdec takes one extra output), so the manager
+(`src/datalink_feed.rs`) reads their messages and sends each network a copy.
+Turning a network on or off doesn't restart the decoder.
+
+| Decoder | Modes | How the manager reads it |
+|---|---|---|
+| acarsdec | ACARS | It pushes JSON to `airwaves-manager:5555` (`ACARSDEC_COMMAND_EXTRA`) |
+| dumpvdl2 | VDL2 | ZeroMQ, `airwaves-dumpvdl2:5555` |
+| dumphfdl | HFDL | It pushes JSON to `airwaves-manager:5555` (`DUMP_HFDL_COMMAND_EXTRA`) |
+| ACARS Router | all three | ZeroMQ, `airwaves-acars-router:45550`, `45555` and `45556` |
+
+ACARS Router brings in decoders with no app here, such as vdlm2dec, and
+decoders on other computers.
+
+- **Setting.** `preferences.datalink_feeds` in the device config:
+  `{"station_id": "XX-KSEA", "networks": {"adsbitalia": ["acarsdec"]}}`,
+  written by `PUT /api/v1/datalink-networks/{id}/decoders` with
+  `{"decoders": [...], "station_id": "..."}`. Removing an app removes its
+  picks.
+- **Station ID.** Messages go out as `XX-KSEA-ACARS`, `-VDL2`, `-HFDL`,
+  whatever the decoder's own feed ID is, because decoders ship with the same
+  default everywhere. Without one set here, xng's is used. Messages from ACARS
+  Router keep the ID their own decoder gave them.
+- **Twice.** A pick that would send a network the same messages twice is
+  refused: ACARS Router plus a decoder it gets messages from, or acarsdec when
+  its own output setting already points at the network.
+- **Trouble.** Messages wait up to five minutes for a TCP network that can't
+  be reached, then are dropped. While the manager restarts, nothing is sent.
+- **Adding a decoder.** Add it to `DECODERS` in `src/datalink_feed.rs`.
+
+## xng
 
 - **Setting.** `XNG_DATALINK_NETWORKS` on the xng app lists the networks by id
   (`adsbitalia`). The Feeds page sets it; an id this release doesn't know is
@@ -43,14 +76,11 @@ mode.
 ## Stats
 
 `GET /api/v1/datalink-networks` returns each network with `chosen` and, per
-mode, `decoding` (a radio runs it), `sending` (the station file sends it to
-the network) and `messages_last_hour` (what xng decoded on that mode on this
-device). Delivery can't be read back (UDP has no answer), so each network's
-status page is linked for that. The route inventory lists these routes
-(adapter `network`, read-only), so a second route from the same radio to the
-same network shows as a duplicate.
-
-## Other decoders
-
-acarsdec, dumpvdl2 and dumphfdl can send to the same endpoints with their own
-output settings. The Feeds page only manages xng.
+mode, `decoding` (an xng radio runs it), `sending` (the station file sends it
+to the network) and `messages_last_hour` (what xng decoded on that mode).
+`decoders` on each network lists the other decoders with `chosen` and, per
+mode, `sent_last_hour` and any `error`; the top-level `decoders` says which are
+installed and `ready`. Delivery can't be read back (UDP has no answer), so each
+network's status page is linked for that. The route inventory lists these
+routes (adapter `network`, read-only), so a second route from the same radio to
+the same network shows as a duplicate.
