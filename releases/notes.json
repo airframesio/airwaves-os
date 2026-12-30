@@ -4,7 +4,7 @@
   "releases": [
     {
       "version": "1.0.84",
-      "released": "2026-12-29",
+      "released": "2026-12-30",
       "title": "RTL-SDR Blog V4 support, with xng 0.46.0",
       "summary": "xng 0.46.0 works with RTL-SDR Blog V4 and V4L dongles, and Airwaves OS tells the two apart.",
       "changes": [

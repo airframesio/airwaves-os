@@ -421,7 +421,7 @@
     "changelog": [
       {
         "version": "0.46.0",
-        "released": "2026-12-29",
+        "released": "2026-12-30",
         "changes": [
           "RTL-SDR Blog V4 and V4L dongles are supported. The image now includes an RTL-SDR driver that knows them; with the older one a V4 started normally but was tuned to the wrong frequency, so it received nothing. Not yet tried on a real V4 or V4L.",
           "HF works on a V4 or V4L by tuning the HF frequency itself, with no direct sampling or converter offset to set."
