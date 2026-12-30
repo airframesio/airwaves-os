@@ -311,7 +311,12 @@ fn normalized_host(host: &str) -> String {
 }
 
 pub fn xng_host(host: &str) -> bool {
-    normalized_host(host) == "airwaves-xng"
+    app_host(host, crate::xng::APP_ID)
+}
+
+/// The host is this app's container.
+pub fn app_host(host: &str, app_id: &str) -> bool {
+    normalized_host(host).strip_prefix("airwaves-") == Some(app_id)
 }
 
 fn current_source(host: &str, port: Option<String>, candidates: &[Candidate]) -> Current {

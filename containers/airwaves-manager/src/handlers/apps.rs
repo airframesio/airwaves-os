@@ -59,8 +59,8 @@ pub struct InstallRequest {
     /// generic.
     #[serde(default)]
     pub env: std::collections::HashMap<String, String>,
-    /// xng only: radios (device ids) to take from apps that aren't using
-    /// them (see `xng_radios`).
+    /// Radios (device ids) to take from apps that aren't using them, or
+    /// from xng (see `xng_radios`).
     #[serde(default)]
     pub reclaim: Vec<String>,
     /// Optional image tag/version to install (e.g. "latest" or "v3.2"). When
@@ -77,8 +77,8 @@ pub struct UpdateAppConfigRequest {
     /// Environment overrides to persist and apply to the installed app.
     #[serde(default)]
     pub env: std::collections::HashMap<String, String>,
-    /// xng only: radios (device ids) to take from apps that aren't using
-    /// them (see `xng_radios`).
+    /// Radios (device ids) to take from apps that aren't using them, or
+    /// from xng (see `xng_radios`).
     #[serde(default)]
     pub reclaim: Vec<String>,
     /// Optional image tag/version to use while recreating the app container.
@@ -271,8 +271,6 @@ async fn install(state: AppState, req: InstallRequest) -> Result<Json<ContainerI
     apply_app_overrides(&mut app, overrides, req.image_tag);
     if app.id == crate::xng::APP_ID {
         crate::xng::clear_session_records(&mut app.env);
-    } else if !req.reclaim.is_empty() {
-        return Err(AppError::BadRequest("Only xng can take radios from other apps.".into()));
     }
 
     if let Some(expected) = req.receiver_revision.as_deref() {
@@ -280,7 +278,7 @@ async fn install(state: AppState, req: InstallRequest) -> Result<Json<ContainerI
         crate::routes::receiver::check(&config, &app.id, client.as_ref(), expected, true)?;
     }
     let before = config.clone();
-    let released = crate::xng_radios::plan_reclaim(&state, &req.reclaim, &mut config).await?;
+    let released = crate::xng_radios::plan_reclaim(&state, &app.id, &req.reclaim, &mut config).await?;
     let recorded_ids = recorded_app_ids(&config);
     let acarshub_installed = recorded_ids.iter().any(|id| id == "acarshub");
     configure_acarsdec_output_policy(&mut app, acarshub_installed)?;
@@ -317,6 +315,11 @@ async fn install(state: AppState, req: InstallRequest) -> Result<Json<ContainerI
         crate::routes::validate(Some(&before), &config)?;
     }
     crate::routes::check_apps(&config, &app, &bundled_apps)?;
+    // Nothing may fail on the settings once another app has been stopped.
+    crate::xng_radios::check_sources_stay(&app.env, &released).map_err(AppError::BadRequest)?;
+    if app.id == crate::autorx::APP_ID {
+        crate::autorx::check(&app, &config)?;
+    }
     crate::xng_radios::commit_reclaim(&state, &before, &config, &released).await?;
     if app.id == crate::xng::APP_ID {
         crate::xng::prepare(&mut app, &config, &devices).await?;
@@ -387,9 +390,6 @@ pub async fn update_app_config(
         .strip_prefix("airwaves-")
         .map(str::to_string)
         .unwrap_or(id);
-    if !req.reclaim.is_empty() && requested_id != crate::xng::APP_ID {
-        return Err(AppError::BadRequest("Only xng can take radios from other apps.".into()));
-    }
     crate::routes::receiver::finish(req.receiver_revision.is_some(), async move {
         reapply_with_reclaim(
             &state, &requested_id, req.env, req.image_tag, &req.reclaim,
@@ -471,7 +471,7 @@ async fn reapply_with_reclaim(
         }
     }
     let before = config.clone();
-    let released = crate::xng_radios::plan_reclaim(state, reclaim, &mut config).await?;
+    let released = crate::xng_radios::plan_reclaim(state, requested_id, reclaim, &mut config).await?;
     let mut app = app.clone();
     crate::xng::local_defaults(&mut app);
     for (k, v) in recorded_app_env(&config, requested_id) {
@@ -542,6 +542,11 @@ async fn reapply_with_reclaim(
     let image_changed = recorded_app_image(&config, &app.id).is_some_and(|(image, _)| image != app.image);
     if changed || image_changed || !released.is_empty() {
         crate::routes::check_apps(&config, &app, &bundled_apps)?;
+    }
+    // Nothing may fail on the settings once another app has been stopped.
+    crate::xng_radios::check_sources_stay(&app.env, &released).map_err(AppError::BadRequest)?;
+    if app.id == crate::autorx::APP_ID {
+        crate::autorx::check(&app, &config)?;
     }
     crate::xng_radios::commit_reclaim(state, &before, &config, &released).await?;
     if app.id == crate::xng::APP_ID {
@@ -1352,6 +1357,27 @@ mod tests {
         }
         let pw = catalog.iter().find(|a| a.id == "plane-watch").expect("plane-watch");
         assert!(pw.config_fields.iter().any(|f| f.key == "API_KEY" && f.format.as_deref() == Some("uuid")));
+    }
+
+    /// Guided setup installs these with nothing but a radio, so each needs a
+    /// radio field and defaults for everything else it can't run without.
+    #[test]
+    fn baked_catalog_decoders_can_be_set_up_from_a_radio() {
+        let catalog = baked_catalog();
+        for app in catalog.iter().filter(|a| !a.decodes.is_empty()) {
+            assert!(app.requires_sdr && !app.sdr_types.is_empty(), "{}: decodes without a radio", app.id);
+            for mode in &app.decodes {
+                assert!(crate::xng::MODES.contains(&mode.as_str()), "{}: unknown mode {mode}", app.id);
+            }
+            let radios = app.config_fields.iter().filter(|f| f.kind == "sdr" && f.required);
+            assert_eq!(radios.count(), 1, "{}: needs one required radio field", app.id);
+            for f in app.config_fields.iter().filter(|f| f.kind != "sdr" && f.required) {
+                assert!(!f.default.is_empty(), "{}: {} has no default", app.id, f.key);
+            }
+        }
+        for mode in ["adsb", "uat", "acars", "vdl2", "hfdl", "ais", "sonde"] {
+            assert!(catalog.iter().any(|a| a.decodes.iter().any(|m| m == mode)), "no decoder app for {mode}");
+        }
     }
 
     #[test]

@@ -830,6 +830,9 @@
     "sdr_types": [
       "rtl_sdr"
     ],
+    "decodes": [
+      "adsb"
+    ],
     "env": {
       "READSB_DEVICE_TYPE": "rtlsdr",
       "READSB_GAIN": "autogain",
@@ -1014,6 +1017,9 @@
     "sdr_types": [
       "rtl_sdr"
     ],
+    "decodes": [
+      "adsb"
+    ],
     "env": {
       "READSB_DEVICE_TYPE": "rtlsdr",
       "READSB_GAIN": "autogain",
@@ -1179,6 +1185,9 @@
     "sdr_types": [
       "rtl_sdr",
       "airspy"
+    ],
+    "decodes": [
+      "acars"
     ],
     "env": {
       "SOAPYSDR": "driver=rtlsdr",
@@ -1355,6 +1364,9 @@
       "rtl_sdr",
       "airspy"
     ],
+    "decodes": [
+      "vdl2"
+    ],
     "env": {
       "SOAPYSDR": "driver=rtlsdr",
       "FREQUENCIES": "136.650;136.800;136.975",
@@ -1462,6 +1474,9 @@
       "rtl_sdr",
       "airspy",
       "airspy_hf"
+    ],
+    "decodes": [
+      "hfdl"
     ],
     "env": {
       "SOAPYSDR": "driver=rtlsdr",
@@ -1685,6 +1700,9 @@
     "sdr_types": [
       "rtl_sdr",
       "airspy"
+    ],
+    "decodes": [
+      "ais"
     ],
     "env": {
       "TZ": "UTC",
@@ -1991,6 +2009,9 @@
     "requires_sdr": true,
     "sdr_types": [
       "rtl_sdr"
+    ],
+    "decodes": [
+      "sonde"
     ],
     "env": {
       "TZ": "UTC",
@@ -2613,6 +2634,9 @@
     "sdr_types": [
       "airspy"
     ],
+    "decodes": [
+      "adsb"
+    ],
     "env": {
       "AIRSPY_ADSB_SERIAL": "",
       "AIRSPY_ADSB_RF_GAIN": "auto",
@@ -2733,6 +2757,9 @@
     "requires_sdr": true,
     "sdr_types": [
       "rtl_sdr"
+    ],
+    "decodes": [
+      "uat"
     ],
     "env": {
       "TZ": "UTC",

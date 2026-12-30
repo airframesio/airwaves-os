@@ -25,6 +25,7 @@ devices as `/etc/airwaves/catalog.json` and served by the manager at
   "ports": [{ "container_port": 8080, "host_port": 8095, "protocol": "tcp" }],
   "requires_sdr": true,
   "sdr_types": ["rtl_sdr", "airspy"],
+  "decodes": ["acars"],               // signals guided setup offers it for, see below
   "env": { "TZ": "UTC" },             // defaults; install wizard values go on top
   "config_fields": [],                // install wizard fields, see ConfigField
   "command": [],                      // optional exec-form command with {{ENV}} tokens
@@ -41,10 +42,23 @@ devices as `/etc/airwaves/catalog.json` and served by the manager at
 Rules the manager tests enforce (`cargo test baked_catalog`):
 
 - `image` is pinned to a tag and `version` equals that tag.
+- An app with `decodes` has `sdr_types`, exactly one required `sdr` field, and
+  a default for every other required field.
 - A `control_page` feature has a `path`; a `web_app` feature has a `port`
   that the entry publishes as a `host_port`.
 - Screenshots live under `/app-screenshots/<id>/` or are https URLs, have a
   caption, and name only features the entry declares.
+
+### Guided setup (`decodes`)
+
+A decoder that lists the signals it receives in `decodes` is offered in guided
+setup next to every other decoder for them, on radios of its `sdr_types`. Use
+the mode ids of `xng::MODES` (`adsb`, `uat`, `acars`, `vdl2`, `hfdl`, `ais`,
+`sonde`, ...). Guided setup gives the app a radio of its own, fills in the
+required `sdr` field, and shows the other required fields with their defaults.
+No decoder is preselected unless it already does the job on the device. Leave
+`decodes` out when the app needs more than that before it can run; rtl_airband,
+for example, needs a channel list.
 
 ## 2. Outputs
 
