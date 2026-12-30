@@ -4,9 +4,8 @@
 //! that needs an ADS-B Beast stream) and what it serves in `provides`. The
 //! install flow asks the person to pick a source:
 //!
-//! - an app on this device that serves it (`providers`, best first: the
-//!   first is the recommended one), reached on the app network as
-//!   `airwaves-<id>:<port>`, or
+//! - an app on this device that serves it (any catalog app whose `provides`
+//!   matches), reached on the app network as `airwaves-<id>:<port>`, or
 //! - when the entry allows it, a host and port elsewhere on the network.
 //!
 //! `GET /api/v1/apps/{id}/sources` lists the candidates with what each still
@@ -53,6 +52,8 @@ pub struct Candidate {
     pub running: bool,
     /// Can be picked now.
     pub ready: bool,
+    /// Always false: no decoder is favored over another. Kept for control
+    /// apps that read it.
     pub recommended: bool,
     /// What keeps it from being picked, or what will happen when it is.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -100,6 +101,23 @@ pub struct Facts {
     pub xng_ais: bool,
     /// Apps whose NMEA output answers now (xng, the AIS-catcher app).
     pub nmea_open: Vec<String>,
+    /// xng's radios on UAT, and whether its UAT outputs answer now.
+    pub xng_uat: crate::xng::UatState,
+}
+
+/// Kinds xng serves from its own UAT decoding.
+fn uat_kind(kind: &str) -> bool {
+    matches!(kind, "uat" | "uat_json")
+}
+
+/// The radio an app can't do without, when an RTL-SDR won't do.
+fn special_radio(app: &CatalogApp) -> Option<&'static str> {
+    use crate::domain::SdrType::*;
+    match app.sdr_types.as_slice() {
+        [Airspy] => Some("an Airspy R2 or Mini"),
+        [SdrPlay] => Some("an SDRplay"),
+        _ => None,
+    }
 }
 
 fn compatible(req: &AppRequirement, output: &AppProvides) -> bool {
@@ -135,7 +153,7 @@ fn supports_image(output: &AppProvides, image: &str) -> bool {
     semver::VersionReq::parse(range).is_ok_and(|req| req.matches(&version))
 }
 
-/// Resolve one output per app. Keep ports stable across manager and decoder upgrades.
+/// Resolve one output per app, in catalog order. Keep ports stable across manager and decoder upgrades.
 fn providers<'a>(
     req: &AppRequirement,
     catalog: &'a [CatalogApp],
@@ -174,12 +192,6 @@ fn providers<'a>(
             }
         }
     }
-    out.sort_by_key(|(a, _, _)| {
-        req.providers
-            .iter()
-            .position(|id| id == &a.id)
-            .unwrap_or(usize::MAX)
-    });
     out
 }
 
@@ -189,10 +201,9 @@ pub fn candidates(
     for_app: &str,
     facts: &Facts,
 ) -> Vec<Candidate> {
-    providers(req, catalog, for_app, facts)
+    let mut out: Vec<Candidate> = providers(req, catalog, for_app, facts)
         .into_iter()
-        .enumerate()
-        .map(|(i, (a, output, supported))| {
+        .map(|(a, output, supported)| {
             let installed = facts.installed.iter().any(|id| id == &a.id);
             let running = facts.states.get(&a.id).is_some_and(|s| s == "running");
             let mut c = Candidate {
@@ -203,13 +214,16 @@ pub fn candidates(
                 installed,
                 running,
                 ready: installed && running && supported,
-                recommended: i == 0,
+                recommended: false,
                 note: None,
                 action: None,
                 action_path: None,
             };
             if !installed {
-                c.note = Some(format!("{} isn't installed yet.", a.name));
+                c.note = Some(match special_radio(a) {
+                    Some(radio) => format!("{} isn't installed yet. It needs {radio}.", a.name),
+                    None => format!("{} isn't installed yet.", a.name),
+                });
                 c.action = Some("install");
             } else if !supported {
                 c.note = Some(format!(
@@ -228,7 +242,12 @@ pub fn candidates(
             } else if a.id == crate::xng::APP_ID && xng_kind(&req.kind) {
                 if facts.xng.unsafe_source {
                     c.ready = false;
-                    c.note = Some("Use one live 1090 MHz receiver without UAT or HFDL in xng, or choose another ADS-B source. Mixed display frames cannot be forwarded.".into());
+                    let image = facts.images.get(&a.id).map(String::as_str).unwrap_or_default();
+                    c.note = Some(if crate::xng::image_splits_feeds(image) {
+                        "xng can feed ADS-B from one live 1090 MHz radio. Leave only one on ADS-B, or choose another source."
+                    } else {
+                        "Use one live 1090 MHz receiver without UAT or HFDL in xng, or choose another ADS-B source. Mixed display frames cannot be forwarded."
+                    }.into());
                     c.action = Some("configure");
                     c.action_path = Some("/airframes");
                 } else if !facts.xng.adsb {
@@ -249,6 +268,18 @@ pub fn candidates(
                 } else if req.kind == "sbs" && !facts.xng.sbs {
                     c.note = Some("xng restarts once to turn on its SBS output.".into());
                 }
+            } else if a.id == crate::xng::APP_ID && uat_kind(&req.kind) {
+                if !facts.xng_uat.uat {
+                    c.ready = false;
+                    c.note = Some(
+                        "None of xng's radios is on UAT (978 MHz). Set one to UAT in xng's radio settings first."
+                            .into(),
+                    );
+                    c.action = Some("configure");
+                    c.action_path = Some("/airframes");
+                } else if !facts.xng_uat.serving {
+                    c.note = Some("xng restarts once to turn on its UAT output.".into());
+                }
             } else if req.kind == "nmea" {
                 if a.id == crate::xng::APP_ID && !facts.xng_ais {
                     c.ready = false;
@@ -264,7 +295,11 @@ pub fn candidates(
             }
             c
         })
-        .collect()
+        .collect();
+    // What can be picked now comes first, then what is installed; within
+    // each, by name.
+    out.sort_by_key(|c| (!c.ready, !c.installed, c.name.to_lowercase()));
+    out
 }
 
 fn env_value<'a>(env: &'a HashMap<String, String>, key: &str) -> &'a str {
@@ -289,7 +324,7 @@ fn current_source(host: &str, port: Option<String>, candidates: &[Candidate]) ->
     }
 }
 
-fn valid_host(h: &str) -> bool {
+pub(crate) fn valid_host(h: &str) -> bool {
     !h.is_empty()
         && h.len() <= 253
         && h.chars()
@@ -308,8 +343,14 @@ pub fn check(
     // Commit host and port normalization only after every input passes.
     let mut env = app.env.clone();
     let mut reapply = Vec::new();
-    for req in app.requires.clone() {
+    let inputs = app.requires.iter().map(|r| (r, false)).chain(app.optional_inputs.iter().map(|r| (r, true)));
+    for (req, optional) in inputs {
         let host = env_value(&app.env, &req.host_key).to_string();
+        if optional && host.is_empty() {
+            // Spaces alone would reach the container and count as a host.
+            env.insert(req.host_key.clone(), String::new());
+            continue;
+        }
         let normalized = normalized_host(&host);
         let host = if normalized
             .strip_prefix(PREFIX)
@@ -317,13 +358,13 @@ pub fn check(
         {
             env.insert(req.host_key.clone(), normalized.clone());
             normalized
-        } else if xng_kind(&req.kind) && xng_host(&host) {
+        } else if (xng_kind(&req.kind) || uat_kind(&req.kind)) && xng_host(&host) {
             env.insert(req.host_key.clone(), "airwaves-xng".into());
             "airwaves-xng".to_string()
         } else {
             host
         };
-        let cands = candidates(&req, catalog, &app.id, facts);
+        let cands = candidates(req, catalog, &app.id, facts);
         if host.is_empty() {
             let names: Vec<&str> = cands.iter().map(|c| c.name.as_str()).collect();
             return Err(AppError::BadRequest(format!(
@@ -367,6 +408,7 @@ pub fn check(
                 "beast" => on_xng && !facts.xng.beast,
                 "sbs" => on_xng && !facts.xng.sbs,
                 "nmea" => !facts.nmea_open.contains(&c.app_id),
+                "uat" | "uat_json" => on_xng && !facts.xng_uat.serving,
                 _ => false,
             };
             if output_off && !reapply.contains(&c.app_id) {
@@ -414,7 +456,7 @@ pub async fn facts(state: &AppState, config: &AirwavesConfig) -> Facts {
             Some((id.to_string(), c.state))
         })
         .collect();
-    let mut xng = crate::xng::adsb_state();
+    let mut xng = crate::xng::adsb_state(images.get(crate::xng::APP_ID).map(String::as_str).unwrap_or_default());
     // The station file says what xng starts with, not what the running xng
     // does (a re-apply can write the file and then fail to pull the image):
     // count Beast as on only when the running xng answers on its port.
@@ -427,6 +469,10 @@ pub async fn facts(state: &AppState, config: &AirwavesConfig) -> Facts {
     }
     if xng.sbs {
         xng.sbs = running && crate::planewatch::reachable(&host, SBS_PORT).await;
+    }
+    let mut xng_uat = crate::xng::uat_state();
+    if xng_uat.serving {
+        xng_uat.serving = running && crate::planewatch::reachable(&host, crate::adsb_networks::UAT_PORT).await;
     }
     // Same for NMEA: xng's file must name the output and the port must answer;
     // the AIS-catcher app serves it once re-created with the current catalog.
@@ -447,6 +493,7 @@ pub async fn facts(state: &AppState, config: &AirwavesConfig) -> Facts {
         xng,
         xng_ais: ais.ais,
         nmea_open,
+        xng_uat,
     }
 }
 
@@ -454,6 +501,23 @@ pub async fn facts(state: &AppState, config: &AirwavesConfig) -> Facts {
 pub async fn get_sources(
     State(state): State<AppState>,
     Path(id): Path<String>,
+) -> Result<Json<Vec<RequirementView>>, AppError> {
+    views(state, id, |a| &a.requires).await
+}
+
+/// `GET /api/v1/apps/{id}/optional-sources`: the same for `optional_inputs`.
+/// Separate, because control apps treat every entry of `sources` as needed.
+pub async fn get_optional_sources(
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+) -> Result<Json<Vec<RequirementView>>, AppError> {
+    views(state, id, |a| &a.optional_inputs).await
+}
+
+async fn views(
+    state: AppState,
+    id: String,
+    inputs: fn(&CatalogApp) -> &Vec<AppRequirement>,
 ) -> Result<Json<Vec<RequirementView>>, AppError> {
     let catalog = crate::handlers::apps::load_catalog().await;
     let app = catalog
@@ -465,7 +529,7 @@ pub async fn get_sources(
     let installed = facts.installed.iter().any(|i| i == &app.id);
     let env = crate::handlers::apps::recorded_app_env(&config, &app.id);
     Ok(Json(
-        app.requires
+        inputs(app)
             .iter()
             .map(|req| {
                 let candidates = candidates(req, &catalog, &app.id, &facts);
@@ -570,8 +634,10 @@ mod tests {
                     .iter()
                     .map(|c| c.app_id.as_str())
                     .collect::<Vec<_>>(),
-                ["xng", "readsb", "ultrafeeder"]
+                ["ultrafeeder", "airspy-adsb", "readsb", "xng"]
             );
+            assert!(choices.iter().all(|c| !c.recommended));
+            assert!(choices[1].note.as_deref().unwrap().contains("needs an Airspy R2 or Mini"));
             assert_eq!(choices[0].action, Some("install"));
             app.env.insert(req.host_key.clone(), "airwaves-xng".into());
             facts.installed.push("xng".into());
@@ -582,10 +648,9 @@ mod tests {
                 facts
                     .images
                     .insert("xng".into(), format!("registry:5000/xng:{tag}"));
-                assert_eq!(
-                    candidates(&req, &apps, id, &facts)[0].action,
-                    Some("configure")
-                );
+                let c = candidates(&req, &apps, id, &facts);
+                let xng = c.iter().find(|c| c.app_id == "xng").unwrap();
+                assert_eq!(xng.action, Some("configure"));
                 assert!(check(&mut app, &apps, &facts).is_err());
             }
             facts
@@ -659,14 +724,20 @@ mod tests {
     }
 
     #[test]
-    fn candidates_follow_the_entry_order_then_other_providers() {
+    fn candidates_favor_no_decoder() {
         let f = feeder("", "");
         let c = candidates(&f.requires[0], &catalog(), "feeder", &Facts::default());
         let ids: Vec<&str> = c.iter().map(|c| c.app_id.as_str()).collect();
-        assert_eq!(ids, ["xng", "readsb", "ultrafeeder"]);
-        assert!(c[0].recommended && !c[1].recommended);
-        assert!(c.iter().all(|c| !c.ready && c.action == Some("install")));
-        assert_eq!(c[0].host, "airwaves-xng");
+        // By name, whatever order the entry lists them in.
+        assert_eq!(ids, ["readsb", "ultrafeeder", "xng"]);
+        assert!(c.iter().all(|c| !c.recommended && !c.ready && c.action == Some("install")));
+        assert_eq!(c[2].host, "airwaves-xng");
+        // One that can be picked now comes first.
+        let mut facts = Facts { installed: vec!["ultrafeeder".into(), "xng".into()], ..Default::default() };
+        facts.states.insert("ultrafeeder".into(), "running".into());
+        let c = candidates(&f.requires[0], &catalog(), "feeder", &facts);
+        let ids: Vec<&str> = c.iter().map(|c| c.app_id.as_str()).collect();
+        assert_eq!(ids, ["ultrafeeder", "xng", "readsb"]);
     }
 
     #[test]
@@ -723,6 +794,68 @@ mod tests {
     }
 
     #[test]
+    fn optional_uat_source_is_checked_only_when_picked() {
+        let apps = baked();
+        for (id, port) in [("adsb-networks", "30978"), ("airplanes-live", "30978"), ("flightaware", "30978"), ("airnav-radar", "30979")] {
+            let mut app = apps.iter().find(|a| a.id == id).unwrap().clone();
+            let req = app.optional_inputs[0].clone();
+            app.env.insert("BEASTHOST".into(), "airwaves-readsb".into());
+            let mut facts = Facts { installed: vec!["readsb".into()], ..Default::default() };
+            facts.states.insert("readsb".into(), "running".into());
+            check(&mut app, &apps, &facts).unwrap();
+            assert_eq!(app.env[&req.host_key], "", "{id}: UAT is off by default");
+            app.env.insert(req.host_key.clone(), "  ".into());
+            check(&mut app, &apps, &facts).unwrap();
+            assert_eq!(app.env[&req.host_key], "", "{id}: spaces are no source");
+            // dump978 must be installed and running once it is picked.
+            app.env.insert(req.host_key.clone(), "airwaves-dump978".into());
+            assert!(check(&mut app, &apps, &facts).is_err(), "{id}");
+            facts.installed.push("dump978".into());
+            facts.states.insert("dump978".into(), "running".into());
+            app.env.insert(req.port_key.clone().unwrap(), "1".into());
+            check(&mut app, &apps, &facts).unwrap();
+            assert_eq!(app.env[req.port_key.as_ref().unwrap()], port, "{id}");
+            // A 1090 MHz decoder isn't a UAT source.
+            app.env.insert(req.host_key.clone(), "airwaves-readsb".into());
+            assert!(check(&mut app, &apps, &facts).is_err(), "{id}");
+        }
+    }
+
+    #[test]
+    fn xng_supplies_uat_once_a_radio_is_on_it() {
+        let apps = baked();
+        for id in ["adsb-networks", "airplanes-live", "flightaware", "airnav-radar"] {
+            let mut app = apps.iter().find(|a| a.id == id).unwrap().clone();
+            let req = app.optional_inputs[0].clone();
+            let mut facts = Facts { installed: vec!["readsb".into(), "xng".into()], ..Default::default() };
+            facts.states.insert("readsb".into(), "running".into());
+            facts.states.insert("xng".into(), "running".into());
+            let pick = |facts: &Facts| {
+                candidates(&req, &apps, id, facts).into_iter().find(|c| c.app_id == "xng").unwrap()
+            };
+            app.env.insert("BEASTHOST".into(), "airwaves-readsb".into());
+            app.env.insert(req.host_key.clone(), "airwaves-xng".into());
+            // An xng without the output can't be picked, whatever its radios do.
+            facts.xng_uat.uat = true;
+            facts.images.insert("xng".into(), "ghcr.io/airframesio/xng:0.47.0".into());
+            assert!(!pick(&facts).ready, "{id}");
+            assert!(check(&mut app, &apps, &facts).is_err(), "{id}");
+            facts.images.insert("xng".into(), "ghcr.io/airframesio/xng:0.48.0".into());
+            facts.xng_uat.uat = false;
+            let c = pick(&facts);
+            assert!(!c.ready && c.action_path == Some("/airframes"), "{id}");
+            assert!(check(&mut app, &apps, &facts).is_err(), "{id}");
+            // A radio on 978 MHz: xng restarts once to serve it, then not again.
+            facts.xng_uat.uat = true;
+            assert!(pick(&facts).ready && pick(&facts).note.unwrap().contains("restarts once"));
+            assert_eq!(check(&mut app, &apps, &facts).unwrap(), vec!["xng".to_string()], "{id}");
+            facts.xng_uat.serving = true;
+            assert!(pick(&facts).note.is_none());
+            assert!(check(&mut app, &apps, &facts).unwrap().is_empty(), "{id}");
+        }
+    }
+
+    #[test]
     fn check_reapplies_xng_without_beast() {
         let mut facts = Facts {
             installed: vec!["xng".into()],
@@ -757,11 +890,11 @@ mod tests {
         facts.states.insert("ais-catcher".into(), "running".into());
         facts.images.insert("xng".into(), "ghcr.io/airframesio/xng:0.43.2".into());
         let c = candidates(req, &catalog, &relay.id, &facts);
-        assert_eq!(c.iter().map(|c| c.app_id.as_str()).collect::<Vec<_>>(), ["xng", "ais-catcher"]);
+        assert_eq!(c.iter().map(|c| c.app_id.as_str()).collect::<Vec<_>>(), ["ais-catcher", "xng"]);
         assert!(c.iter().all(|c| c.port == crate::ais_networks::NMEA_PORT));
         // xng without a radio on AIS can't serve it; AIS-catcher restarts once.
-        assert!(!c[0].ready && c[0].action == Some("configure"));
-        assert!(c[1].ready && c[1].note.as_deref().unwrap().contains("restarts once"));
+        assert!(!c[1].ready && c[1].action == Some("configure"));
+        assert!(c[0].ready && c[0].note.as_deref().unwrap().contains("restarts once"));
 
         let mut app = relay.clone();
         app.env.insert("NMEAHOST".into(), "airwaves-xng".into());
@@ -774,8 +907,8 @@ mod tests {
         facts.xng_ais = true;
         facts.nmea_open = vec!["ais-catcher".into()];
         let c = candidates(req, &catalog, &relay.id, &facts);
-        assert!(c[0].ready && c[0].note.as_deref().unwrap().contains("restarts once"));
-        assert!(c[1].ready && c[1].note.is_none());
+        assert!(c[1].ready && c[1].note.as_deref().unwrap().contains("restarts once"));
+        assert!(c[0].ready && c[0].note.is_none());
         assert!(check(&mut app, &catalog, &facts).unwrap().is_empty());
         app.env.insert("NMEAHOST".into(), "airwaves-xng".into());
         assert_eq!(check(&mut app, &catalog, &facts).unwrap(), vec!["xng".to_string()]);

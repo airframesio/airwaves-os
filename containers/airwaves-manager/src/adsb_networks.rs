@@ -35,6 +35,13 @@ pub const IDS_KEY: &str = "AIRWAVES_FEEDER_IDS";
 /// Feed port per network that assigns one at registration: `aussieadsb=41234`.
 pub const PORTS_KEY: &str = "AIRWAVES_FEED_PORTS";
 
+/// Where the relay and the Airplanes.live feeder take UAT (978 MHz) from:
+/// dump978's raw output. Blank host = 1090 MHz only (manager-only keys).
+pub const UAT_HOST_KEY: &str = "AIRWAVES_UAT_HOST";
+pub const UAT_PORT_KEY: &str = "AIRWAVES_UAT_PORT";
+/// dump978's raw output port.
+pub const UAT_PORT: u16 = 30978;
+
 /// The secret setting that holds a registered station's key
 /// (`AUSSIEADSB_KEY`). Like other networks' keys it is masked in the
 /// config, backups and app logs, so it is kept out of [`IDS_KEY`].
@@ -65,6 +72,9 @@ pub struct Network {
     pub beast: Option<Endpoint>,
     #[serde(default)]
     pub mlat: Option<Endpoint>,
+    /// Extra mlat-client arguments the network asks for (`--no-udp`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mlat_args: Option<String>,
     /// `community`, `nonprofit` or `commercial`.
     pub operator: String,
     /// `none`, `optional` or `required`.
@@ -246,6 +256,40 @@ pub struct RelayPlan {
     pub ids: BTreeMap<String, String>,
     /// Beast ports the networks assigned (`registered` feeder IDs).
     pub ports: BTreeMap<String, u16>,
+    /// dump978's raw output, when UAT is fed too.
+    pub uat: Option<Endpoint>,
+}
+
+/// The UAT source in an app's settings: `Ok(None)` when none is set. The
+/// value goes into `ULTRAFEEDER_CONFIG`, so anything but a plain host and
+/// port is refused.
+pub fn uat_source(env: &HashMap<String, String>) -> Result<Option<Endpoint>, AppError> {
+    let host = value(env, UAT_HOST_KEY);
+    if host.is_empty() {
+        return Ok(None);
+    }
+    if !crate::app_sources::valid_host(host) {
+        return Err(AppError::BadRequest(format!("{host} isn't a host name or address.")));
+    }
+    let port = value(env, UAT_PORT_KEY);
+    let local = host.trim_end_matches('.').to_ascii_lowercase();
+    if local == "airwaves-dump978" {
+        return Ok(Some(Endpoint { host: local, port: UAT_PORT }));
+    }
+    let port = match port {
+        "" => UAT_PORT,
+        p => p.parse().ok().filter(|p| *p > 0).ok_or_else(|| {
+            AppError::BadRequest(format!("{p} isn't a port number (1-65535)."))
+        })?,
+    };
+    Ok(Some(Endpoint { host: host.to_string(), port }))
+}
+
+/// The `ULTRAFEEDER_CONFIG` record that reads UAT. readsb turns each message
+/// into its 1090 MHz equivalent (marked as UAT-derived) and sends it to every
+/// network it feeds.
+pub fn uat_record(uat: &Endpoint) -> String {
+    format!("adsb,{},{},uat_in", uat.host, uat.port)
 }
 
 pub fn relay_plan(env: &HashMap<String, String>) -> RelayPlan {
@@ -281,6 +325,8 @@ pub fn relay_plan(env: &HashMap<String, String>) -> RelayPlan {
             .into_iter()
             .filter_map(|(k, v)| Some((k, v.parse::<u16>().ok().filter(|p| *p > 0)?)))
             .collect(),
+        // `prepare` refuses a bad source; here it only means no UAT.
+        uat: uat_source(env).unwrap_or_default(),
     }
 }
 
@@ -300,7 +346,7 @@ pub fn registered(n: &Network) -> bool {
 
 /// The `ULTRAFEEDER_CONFIG` for a plan whose IDs are settled.
 pub fn relay_config(plan: &RelayPlan) -> String {
-    let mut records = Vec::new();
+    let mut records: Vec<String> = plan.uat.iter().map(uat_record).collect();
     for id in &plan.networks {
         let Some(n) = by_id(id) else { continue };
         let uuid = plan.ids.get(id).map(|u| format!(",uuid={u}")).unwrap_or_default();
@@ -314,7 +360,8 @@ pub fn relay_config(plan: &RelayPlan) -> String {
                     Some(key) if registered(n) => format!(",name={key}"),
                     _ => String::new(),
                 };
-                records.push(format!("mlat,{},{}{name}{uuid}", m.host, m.port));
+                let args = n.mlat_args.as_ref().map(|a| format!(",{a}")).unwrap_or_default();
+                records.push(format!("mlat,{},{}{name}{uuid}{args}", m.host, m.port));
             }
         }
     }
@@ -329,6 +376,7 @@ fn prepare_relay(app: &mut CatalogApp) -> Result<(), AppError> {
             None => format!("{bad} isn't a network this feeder knows."),
         }));
     }
+    uat_source(&app.env)?;
     let mut plan = relay_plan(&app.env);
     if plan.networks.is_empty() {
         return Err(AppError::BadRequest(
@@ -445,7 +493,10 @@ pub fn prepare(app: &mut CatalogApp) -> Result<(), AppError> {
     }
     match app.id.as_str() {
         RELAY_APP => prepare_relay(app)?,
-        crate::airplaneslive::APP_ID => crate::airplaneslive::prepare(app),
+        crate::airplaneslive::APP_ID => {
+            uat_source(&app.env)?;
+            crate::airplaneslive::prepare(app)
+        }
         "flightradar24" => {
             let key = trim(app, "FR24KEY").to_ascii_lowercase();
             if !key.is_empty() && !(key.len() == 16 && key.bytes().all(|b| b.is_ascii_hexdigit())) {
@@ -602,7 +653,7 @@ mod tests {
     #[test]
     fn registry_is_complete_and_consistent() {
         let all = networks();
-        assert!(all.len() >= 44);
+        assert!(all.len() >= 48);
         let ids: BTreeSet<_> = all.iter().map(|n| n.id.as_str()).collect();
         assert_eq!(ids.len(), all.len(), "network ids are unique");
         let apps: BTreeSet<_> = catalog().into_iter().map(|a| a.id).collect();
@@ -628,6 +679,8 @@ mod tests {
             {
                 assert!(url.starts_with("https://"), "{}: {url}", n.id);
             }
+            // Goes into a comma and semicolon separated record.
+            assert!(n.mlat_args.as_ref().is_none_or(|a| n.mlat.is_some() && a.starts_with("--") && !a.contains([',', ';'])), "{}", n.id);
             if n.is_relay() {
                 assert!(n.beast.is_some(), "{} needs a Beast address", n.id);
                 let assigned = n.beast.as_ref().is_some_and(|b| b.port == 0);
@@ -708,6 +761,44 @@ mod tests {
         prepare(&mut a).unwrap();
         assert!(a.env["ULTRAFEEDER_CONFIG"].ends_with(&format!("uuid={}", ids["adsb-lol"])));
         assert!(!crate::location::mlat_enabled(&a.env));
+    }
+
+    #[test]
+    fn uat_is_read_once_for_every_network() {
+        let mut a = app(RELAY_APP, &[(NETWORKS_KEY, "adsb-lol,crosswind")]);
+        prepare(&mut a).unwrap();
+        assert!(!a.env["ULTRAFEEDER_CONFIG"].contains("uat_in"), "off unless picked");
+        a.env.insert(UAT_HOST_KEY.into(), "Airwaves-dump978.".into());
+        a.env.insert(UAT_PORT_KEY.into(), "1".into());
+        prepare(&mut a).unwrap();
+        let cfg = &a.env["ULTRAFEEDER_CONFIG"];
+        assert!(cfg.starts_with("adsb,airwaves-dump978,30978,uat_in;adsb,feed.adsb.lol,30004,"), "{cfg}");
+        assert_eq!(cfg.matches("uat_in").count(), 1);
+        // Turning MLAT off rebuilds the config and keeps UAT.
+        mlat_off(&mut a);
+        assert!(a.env["ULTRAFEEDER_CONFIG"].contains("30978,uat_in"));
+        a.env.insert(UAT_HOST_KEY.into(), "192.168.1.20".into());
+        a.env.insert(UAT_PORT_KEY.into(), "".into());
+        prepare(&mut a).unwrap();
+        assert!(a.env["ULTRAFEEDER_CONFIG"].starts_with("adsb,192.168.1.20,30978,uat_in;"));
+        // Nothing else can be smuggled into the config.
+        for (host, port) in [("x,1,beast_out;adsb,evil", ""), ("pi.local", "0"), ("pi.local", "1,uuid=x")] {
+            a.env.insert(UAT_HOST_KEY.into(), host.into());
+            a.env.insert(UAT_PORT_KEY.into(), port.into());
+            assert!(prepare(&mut a).is_err(), "{host} {port}");
+        }
+    }
+
+    #[test]
+    fn san_network_mlat_stays_on_tcp() {
+        let id = "0a1b2c3d-1234-4678-9abc-0123456789ab";
+        let mut a = app(RELAY_APP, &[(NETWORKS_KEY, "sannetwork"), (MLAT_KEY, "sannetwork")]);
+        assert!(prepare(&mut a).is_err(), "needs the UUID SAN issues");
+        a.env.insert(IDS_KEY.into(), format!("sannetwork={id}"));
+        prepare(&mut a).unwrap();
+        assert_eq!(a.env["ULTRAFEEDER_CONFIG"], format!(
+            "adsb,ingest.sannetwork.net,30004,beast_reduce_plus_out,uuid={id};mlat,ingest.sannetwork.net,31093,uuid={id},--no-udp"
+        ));
     }
 
     #[test]

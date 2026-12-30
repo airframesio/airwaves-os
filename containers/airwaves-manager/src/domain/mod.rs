@@ -347,6 +347,12 @@ pub struct CatalogApp {
     /// Beast stream for a feeder. See `app_sources.rs` and docs/APP-SDK.md.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub requires: Vec<AppRequirement>,
+    /// Data this app can also use when the owner picks a source, such as UAT
+    /// (978 MHz) for an ADS-B feeder. Same shape as `requires`; a blank host
+    /// means none. Kept apart from `requires` because managers before 1.0.85
+    /// refuse an app with any unset requirement.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub optional_inputs: Vec<AppRequirement>,
     /// Data this app serves to other apps on the device (the other half of
     /// `requires`).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -367,7 +373,8 @@ pub struct StreamCapability {
 /// Something an app needs another app to serve, such as an ADS-B source.
 #[derive(Debug, Serialize, Deserialize, Clone, Default)]
 pub struct AppRequirement {
-    /// What is needed: `beast` (Mode S / ADS-B in Beast binary format).
+    /// What is needed: `beast` (Mode S / ADS-B in Beast binary format), `uat`
+    /// (dump978's raw 978 MHz messages), `uat_json` (the same, decoded), ...
     pub kind: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub capability: Option<StreamCapability>,

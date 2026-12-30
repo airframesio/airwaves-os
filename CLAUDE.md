@@ -161,17 +161,22 @@ once and build `ULTRAFEEDER_CONFIG` from `ENABLE_MLAT`;
 control app page yet.
 
 ADS-B networks (`src/adsb_networks.rs`, `data/adsb-networks.json`; docs/ADSB-NETWORKS.md):
-46 networks in one registry. Beast-only networks are fed by one app, the
+49 networks in one registry. Beast-only networks are fed by one app, the
 ADS-B Networks Feeder (catalog id `adsb-networks`, Ultrafeeder with no radio):
 `AIRWAVES_NETWORKS`, `AIRWAVES_MLAT_NETWORKS` and `AIRWAVES_FEEDER_IDS`
 become `ULTRAFEEDER_CONFIG` on every install and re-apply (`prepare`), with a
 feeder UUID per network kept while it is off. AussieADSB assigns each station
 a key and a Beast port when it registers (`src/aussieadsb.rs`, from the setup
-dialog; key in the secret `AUSSIEADSB_KEY`, port in `AIRWAVES_FEED_PORTS`). Networks with their own client
+dialog; key in the secret `AUSSIEADSB_KEY`, port in `AIRWAVES_FEED_PORTS`). UAT
+(978 MHz) is an optional second source from dump978 or xng 0.48+ (`AIRWAVES_UAT_HOST`,
+`uat_in`; FlightAware and AirNav use `UAT_RECEIVER_HOST`), declared in the
+catalog's `optional_inputs`. Networks with their own client
 (Flightradar24, FlightAware, Plane Finder, AirNav Radar, OpenSky, ADSBHub,
 RadarVirtuel, 1090MHz UK, sdrmap, Plane.Watch, Airplanes.live) have catalog
 apps whose keys `prepare` checks. ADSBHub reads SBS (`requires` kind `sbs`;
-xng serves SBS only while ADS-B is its only mode). `src/adsb_stats.rs` samples
+xng older than 0.48 serves SBS only while ADS-B is its only mode; `mode-s-only`
+lifts that). No decoder is favored as a source: `app_sources.rs` lists every
+catalog app that `provides` the kind, ready ones first, then by name. `src/adsb_stats.rs` samples
 every feeder each minute (readsb stats.prom and mlat-client files in the
 feeder, each client's status file or log, adsb.lol/adsb.fi feed checks) for
 `GET /api/v1/adsb-networks` (status, MLAT, 24 h uptime, feeder IDs, links;

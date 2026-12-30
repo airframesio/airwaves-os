@@ -3,6 +3,19 @@
   "about": "Known SDR models for Airwaves OS. A radio matches the first model whose usb ids match and whose match strings (when given) appear in its USB manufacturer, product or serial string (case-insensitive). Otherwise it takes its driver's fallback. max_rate_msps is the highest rate Airwaves plans the radio at; usable MHz is 80% of it (the part of a capture clear of the anti-alias roll-off, as xng uses). rates_msps lists the only rates a radio can run; rate_range_msps gives the span of the others. bytes_per_sample is USB traffic per complex sample in the radio's native format. controls lists the settings a radio takes beyond mode and gain (bias tee, gain stages, filters, antenna ports, notch filters), which Airwaves passes to xng.",
   "models": [
     {
+      "id": "rtl-sdr-blog-v4l",
+      "name": "RTL-SDR Blog V4L",
+      "driver": "rtl_sdr",
+      "usb": [["0bda", "2838"]],
+      "match": { "product": ["Blog V4L"] },
+      "rate_range_msps": [[0.225, 0.3], [0.9, 3.2]],
+      "max_rate_msps": 2.4,
+      "tuning_mhz": [[0.5, 1766]],
+      "bytes_per_sample": 2,
+      "notes": "The V4 Lite: R828S tuner with a built-in HF upconverter, so HF and MF without direct sampling.",
+      "controls": { "bias_tee": true }
+    },
+    {
       "id": "rtl-sdr-blog-v4",
       "name": "RTL-SDR Blog V4",
       "driver": "rtl_sdr",

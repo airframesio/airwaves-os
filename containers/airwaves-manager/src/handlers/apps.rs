@@ -1336,7 +1336,7 @@ mod tests {
     fn baked_catalog_requirements_have_providers() {
         let catalog = baked_catalog();
         for app in &catalog {
-            for req in &app.requires {
+            for req in app.requires.iter().chain(&app.optional_inputs) {
                 assert!(app.env.contains_key(&req.host_key), "{}: {} not in env", app.id, req.host_key);
                 if let Some(pk) = &req.port_key {
                     assert!(app.env.contains_key(pk), "{}: {pk} not in env", app.id);
@@ -1349,10 +1349,7 @@ mod tests {
             }
         }
         let pw = catalog.iter().find(|a| a.id == "plane-watch").expect("plane-watch");
-        assert_eq!(pw.requires[0].providers[0], "xng", "xng is the recommended ADS-B source");
         assert!(pw.config_fields.iter().any(|f| f.key == "API_KEY" && f.format.as_deref() == Some("uuid")));
-        let al = catalog.iter().find(|a| a.id == "airplanes-live").expect("airplanes-live");
-        assert_eq!(al.requires[0].providers[0], "xng", "xng is the recommended ADS-B source");
     }
 
     #[test]

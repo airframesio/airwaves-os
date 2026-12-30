@@ -126,11 +126,26 @@ pub const CHANNELS_KEY: &str = "XNG_CHANNELS";
 const BEAST_LISTEN: &str = "0.0.0.0:30005";
 /// xng's SBS (BaseStation) output inside the app network, for feeders that
 /// read SBS (ADSBHub). xng puts every mode's positions on it, so it is only
-/// on when ADS-B is xng's only mode.
+/// on when ADS-B is xng's only mode, or the image can keep the others off it
+/// ([`image_splits_feeds`]).
 const SBS_LISTEN: &str = "0.0.0.0:30003";
 /// xng's NMEA (AIVDM) TCP output inside the app network, for the AIS Networks
 /// Feeder (`provides: nmea`). On whenever a radio is on AIS.
 const NMEA_LISTEN: &str = "0.0.0.0:10110";
+/// xng's UAT (978 MHz) outputs inside the app network, in dump978's formats
+/// and on its ports (`provides: uat`, `uat_json`). On whenever a radio is on
+/// UAT and the image has them.
+const UAT_RAW_LISTEN: &str = "0.0.0.0:30978";
+const UAT_JSON_LISTEN: &str = "0.0.0.0:30979";
+/// First xng with `uat-raw`, `uat-json` and `mode-s-only`. Older images
+/// refuse a station file that has them.
+pub const FEED_OUTPUTS_XNG: (u32, u32, u32) = (0, 48, 0);
+
+/// True when the image serves UAT to feeders and can keep positions converted
+/// from UAT, HFDL and ACARS off its Beast and SBS outputs.
+pub fn image_splits_feeds(image: &str) -> bool {
+    image_at_least(image, FEED_OUTPUTS_XNG)
+}
 
 /// What the station file the manager last wrote says about ADS-B: whether a
 /// radio is on adsb, and whether the Beast output is on (files written by
@@ -142,14 +157,15 @@ pub struct AdsbState {
     pub unsafe_source: bool,
     /// The SBS output is on (Beast is safe and every radio is on ADS-B).
     pub sbs: bool,
-    /// Every radio is on ADS-B, so an SBS output would carry nothing else.
+    /// An SBS output would carry nothing but ADS-B: every radio is on it, or
+    /// xng keeps the other modes off.
     pub only_adsb: bool,
 }
 
-/// The current Beast server shares a bus with display traffic. UAT and
-/// HFDL can synthesize squitters. Multiple 1090 receivers mix clocks.
-/// Restrict the socket until a native per-receiver output is available.
-fn beast_source<'a>(sessions: impl Iterator<Item = (&'a str, &'a str)>) -> AdsbState {
+/// xng's Beast server shares a bus with display traffic: UAT and HFDL can
+/// synthesize squitters, unless xng keeps them off (`split`: the station
+/// file's `mode-s-only`). Multiple 1090 receivers mix clocks either way.
+fn beast_source<'a>(sessions: impl Iterator<Item = (&'a str, &'a str)>, split: bool) -> AdsbState {
     let mut state = AdsbState::default();
     let mut only_adsb = true;
     for (mode, sdr) in sessions {
@@ -160,23 +176,24 @@ fn beast_source<'a>(sessions: impl Iterator<Item = (&'a str, &'a str)>) -> AdsbS
                 Some("driver=rtlsdr" | "driver=airspy" | "driver=hackrf" | "driver=sdrplay")
             );
             state.adsb = true;
-        } else if matches!(mode, "uat" | "hfdl") || !MODES.contains(&mode) {
+        } else if !split && (matches!(mode, "uat" | "hfdl") || !MODES.contains(&mode)) {
             state.unsafe_source = true;
         }
     }
     state.unsafe_source &= state.adsb;
     state.beast = state.adsb && !state.unsafe_source;
-    state.only_adsb = state.adsb && only_adsb;
-    state.sbs = state.beast && only_adsb;
+    state.only_adsb = state.adsb && (only_adsb || split);
+    state.sbs = state.beast && state.only_adsb;
     state
 }
 
-fn planned_beast(sessions: &[Session]) -> bool {
-    beast_source(sessions.iter().map(|s| (s.mode.as_str(), s.sdr.as_str()))).beast
+/// The ADS-B outputs a plan gets; `split` as in [`beast_source`].
+fn planned_adsb(sessions: &[Session], split: bool) -> AdsbState {
+    beast_source(sessions.iter().map(|s| (s.mode.as_str(), s.sdr.as_str())), split)
 }
 
-fn planned_sbs(sessions: &[Session]) -> bool {
-    beast_source(sessions.iter().map(|s| (s.mode.as_str(), s.sdr.as_str()))).sbs
+fn planned_uat(sessions: &[Session], split: bool) -> bool {
+    split && sessions.iter().any(|s| s.mode == "uat")
 }
 
 fn planned_nmea(sessions: &[Session]) -> bool {
@@ -186,10 +203,49 @@ fn planned_nmea(sessions: &[Session]) -> bool {
 /// Whether an xng change must be checked against the feeders that read its
 /// outputs: when XNG_MODES changed, or when the plan drops an output the
 /// running station has (the same modes plan differently once a radio is
-/// added, removed or taken by another app). `planned` is (beast, sbs, nmea).
-fn sources_need_check(modes_changed: bool, running: AdsbState, ais: AisState, planned: (bool, bool, bool)) -> bool {
-    let (beast, sbs, nmea) = planned;
-    modes_changed || (running.beast && !beast) || (running.sbs && !sbs) || (ais.ais && !nmea)
+/// added, removed or taken by another app).
+fn sources_need_check(modes_changed: bool, running: Serving, planned: Serving) -> bool {
+    modes_changed
+        || (running.beast && !planned.beast)
+        || (running.sbs && !planned.sbs)
+        || (running.nmea && !planned.nmea)
+        || (running.uat && !planned.uat)
+}
+
+/// The outputs feeders can read from xng.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+struct Serving {
+    beast: bool,
+    sbs: bool,
+    nmea: bool,
+    uat: bool,
+}
+
+/// What the station file the manager last wrote says about UAT: whether a
+/// radio is on it, and whether xng serves it to feeders.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct UatState {
+    pub uat: bool,
+    pub serving: bool,
+}
+
+pub fn uat_state_of(station_toml: &str) -> UatState {
+    let Ok(v) = toml::from_str::<toml::Table>(station_toml) else {
+        return UatState::default();
+    };
+    let uat = v
+        .get("session")
+        .and_then(|s| s.as_array())
+        .is_some_and(|s| s.iter().any(|s| s.get("mode").and_then(|m| m.as_str()) == Some("uat")));
+    let output = |name: &str| v.get("outputs").and_then(|o| o.get(name)).is_some();
+    UatState { uat, serving: uat && output("uat-raw") && output("uat-json") }
+}
+
+/// [`uat_state_of`] for the installed xng's station file.
+pub fn uat_state() -> UatState {
+    std::fs::read_to_string(apps_dir().join(APP_ID).join("station.toml"))
+        .map(|t| uat_state_of(&t))
+        .unwrap_or_default()
 }
 
 /// What the station file the manager last wrote says about AIS: whether a
@@ -224,17 +280,29 @@ pub fn ais_state() -> AisState {
         .unwrap_or_default()
 }
 
-pub fn adsb_state_of(station_toml: &str) -> AdsbState {
+/// `image` is the one xng runs: an image that can split its feeds serves
+/// ADS-B from any plan once it is re-applied, even if the file predates that.
+pub fn adsb_state_of(station_toml: &str, image: &str) -> AdsbState {
     let Ok(v) = toml::from_str::<toml::Table>(station_toml) else {
         return AdsbState::default();
     };
     let Some(sessions) = v.get("session").and_then(|s| s.as_array()) else {
         return AdsbState::default();
     };
-    let mut state = beast_source(sessions.iter().map(|s| (
+    let source = |split| beast_source(sessions.iter().map(|s| (
         s.get("mode").and_then(|m| m.as_str()).unwrap_or(""),
         s.get("sdr").and_then(|m| m.as_str()).unwrap_or(""),
-    )));
+    )), split);
+    let split = v
+        .get("outputs")
+        .and_then(|o| o.get("mode-s-only"))
+        .and_then(|b| b.as_bool())
+        .unwrap_or(false);
+    // What the running xng serves safely, and what a re-applied one could.
+    let now = source(split);
+    let mut state = source(split || image_splits_feeds(image));
+    state.beast &= now.beast;
+    state.sbs &= now.sbs;
     let output = |name: &str| {
         v.get("outputs")
             .and_then(|o| o.get(name))
@@ -247,9 +315,9 @@ pub fn adsb_state_of(station_toml: &str) -> AdsbState {
 }
 
 /// [`adsb_state_of`] for the installed xng's station file.
-pub fn adsb_state() -> AdsbState {
+pub fn adsb_state(image: &str) -> AdsbState {
     std::fs::read_to_string(apps_dir().join(APP_ID).join("station.toml"))
-        .map(|t| adsb_state_of(&t))
+        .map(|t| adsb_state_of(&t, image))
         .unwrap_or_default()
 }
 
@@ -1043,6 +1111,16 @@ struct Outputs {
     /// NMEA (AIVDM) TCP server for the AIS Networks Feeder; only with a radio on AIS.
     #[serde(skip_serializing_if = "Option::is_none")]
     nmea_tcp: Option<&'static str>,
+    /// Keep converted UAT, HFDL and ACARS positions off `beast` and `sbs`;
+    /// only for images that know it.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    mode_s_only: bool,
+    /// UAT TCP servers in dump978's formats, for the ADS-B feeders; only with
+    /// a radio on UAT.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    uat_raw: Option<&'static str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    uat_json: Option<&'static str>,
 }
 
 /// `[outputs.sonde]`: radiosonde history and uploads.
@@ -1581,6 +1659,8 @@ struct ExtraSharing {
     /// Other networks that take ACARS, VDL2 and HFDL
     /// ([`crate::datalink_networks`]).
     networks: Vec<&'static crate::datalink_networks::Network>,
+    /// The image can split its feeds ([`image_splits_feeds`]).
+    split: bool,
 }
 
 /// Where each datalink mode goes when other networks are picked, and which
@@ -1664,6 +1744,8 @@ fn render_station_full(
         &extra.networks,
     );
     let others_only = !feed_airframes && !datalink.modes.is_empty();
+    let adsb = planned_adsb(sessions, extra.split);
+    let uat = planned_uat(sessions, extra.split);
     let file = StationFile {
         station_id,
         outputs: Outputs {
@@ -1679,9 +1761,12 @@ fn render_station_full(
             },
             airband: airband_outputs,
             sonde,
-            beast: planned_beast(sessions).then_some(BEAST_LISTEN),
-            sbs: planned_sbs(sessions).then_some(SBS_LISTEN),
+            beast: adsb.beast.then_some(BEAST_LISTEN),
+            sbs: adsb.sbs.then_some(SBS_LISTEN),
             nmea_tcp: planned_nmea(sessions).then_some(NMEA_LISTEN),
+            mode_s_only: extra.split && adsb.beast,
+            uat_raw: uat.then_some(UAT_RAW_LISTEN),
+            uat_json: uat.then_some(UAT_JSON_LISTEN),
         },
         session: sessions
             .iter()
@@ -2003,29 +2088,36 @@ pub async fn prepare(
 
     // Reject a change before touching station.toml if it would strand a
     // configured feeder. The user can switch that feeder to another source.
-    // A restored mixed plan must still decode locally. Its new station
-    // file omits Beast, so it cannot continue forwarding synthesized frames.
+    // A restored mixed plan must still decode locally. An image that can't
+    // split its feeds gets no Beast output then, so it cannot continue
+    // forwarding synthesized frames.
     // The same XNG_MODES can still plan differently (a radio added or gone),
     // so a plan that drops an output the running station has is checked too.
     let prior = crate::handlers::apps::recorded_app_env(config, APP_ID);
-    let (beast, sbs) = (planned_beast(&sessions), planned_sbs(&sessions));
-    if sources_need_check(
-        prior.get(MODES_KEY) != env.get(MODES_KEY),
-        adsb_state(),
-        ais_state(),
-        (beast, sbs, planned_nmea(&sessions)),
-    ) {
+    let split = image_splits_feeds(&app.image);
+    let AdsbState { beast, sbs, .. } = planned_adsb(&sessions, split);
+    let planned = Serving { beast, sbs, nmea: planned_nmea(&sessions), uat: planned_uat(&sessions, split) };
+    let was = adsb_state(&app.image);
+    let running = Serving { beast: was.beast, sbs: was.sbs, nmea: ais_state().ais, uat: uat_state().serving };
+    if sources_need_check(prior.get(MODES_KEY) != env.get(MODES_KEY), running, planned) {
         for id in crate::adsb_networks::feeder_apps() {
             let settings = crate::handlers::apps::recorded_app_env(config, id);
             let on_xng = |k: &str| settings.get(k).is_some_and(|host| crate::app_sources::xng_host(host));
             if !beast && on_xng("BEASTHOST") {
                 return Err(AppError::BadRequest(format!(
-                    "{id} uses xng for ADS-B. Keep one 1090 MHz radio without UAT or HFDL, or change the feeder source first."
+                    "{id} uses xng for ADS-B. Keep one 1090 MHz radio{}, or change the feeder source first.",
+                    if split { "" } else { " without UAT or HFDL" }
                 )));
             }
             if !sbs && on_xng("SBSHOST") {
                 return Err(AppError::BadRequest(format!(
-                    "{id} uses xng's SBS output, which needs ADS-B to be xng's only mode. Change the feeder source first."
+                    "{id} uses xng's SBS output, which needs {}. Change the feeder source first.",
+                    if split { "one 1090 MHz radio" } else { "ADS-B to be xng's only mode" }
+                )));
+            }
+            if !planned.uat && [crate::adsb_networks::UAT_HOST_KEY, "UAT_RECEIVER_HOST"].iter().any(|k| on_xng(k)) {
+                return Err(AppError::BadRequest(format!(
+                    "{id} uses xng for UAT. Keep a radio on UAT (978 MHz), or change the feeder's UAT source first."
                 )));
             }
         }
@@ -2154,6 +2246,7 @@ pub async fn prepare(
             stdc: opted_in(env, STDC_KEY),
             paused: env.get(PAUSED).cloned().unwrap_or_default(),
             networks: networks.clone(),
+            split,
         },
     );
     let dir = apps_dir().join(APP_ID);
@@ -3141,10 +3234,28 @@ mod tests {
             assert!(!out.contains("beast ="));
             let mut old: toml::Value = toml::from_str(&out).unwrap();
             old["outputs"].as_table_mut().unwrap().insert("beast".into(), BEAST_LISTEN.into());
-            let state = adsb_state_of(&toml::to_string(&old).unwrap());
+            let old = toml::to_string(&old).unwrap();
+            let state = adsb_state_of(&old, "xng:0.47.0");
             assert!(state.adsb && state.unsafe_source && !state.beast);
+            // The file predates an xng that can keep them apart: usable once
+            // it is re-applied, except with two receivers.
+            let state = adsb_state_of(&old, "xng:0.48.0");
+            assert!(!state.beast && state.unsafe_source == (mode == "adsb"));
+
+            let extra = ExtraSharing { split: true, ..Default::default() };
+            let out = render_station_full("XX", false, None, &sessions, &Airband::default(), None, extra);
+            let state = adsb_state_of(&out, "xng:0.48.0");
+            let one = mode != "adsb";
+            assert_eq!((state.beast, state.sbs, state.unsafe_source), (one, one, !one), "{mode}");
+            assert_eq!(out.contains("mode-s-only = true"), one);
+            let uat = mode == "uat";
+            assert_eq!(uat_state_of(&out), UatState { uat, serving: uat });
+            assert_eq!(out.contains("uat-raw = \"0.0.0.0:30978\""), uat);
+            assert_eq!(out.contains("uat-json = \"0.0.0.0:30979\""), uat);
         }
-        assert!(!beast_source([("adsb", "file")].into_iter()).beast);
+        assert!(!beast_source([("adsb", "file")].into_iter(), true).beast);
+        assert!(!image_splits_feeds("ghcr.io/airframesio/xng:0.47.0"));
+        assert!(image_splits_feeds("ghcr.io/airframesio/xng:0.48.0"));
     }
 
     #[test]
@@ -3155,7 +3266,7 @@ mod tests {
             ..Default::default()
         }];
         let out = render_station("XX", true, None, &s, &Airband::default());
-        assert_eq!(adsb_state_of(&out), AdsbState::default());
+        assert_eq!(adsb_state_of(&out, "xng:0.47.0"), AdsbState::default());
         s.push(Session {
             sdr: "driver=rtlsdr,serial=B".into(),
             mode: "adsb".into(),
@@ -3166,36 +3277,37 @@ mod tests {
         assert_eq!(v["outputs"]["beast"].as_str(), Some("0.0.0.0:30005"));
         // ACARS shares xng: its positions would reach an SBS output.
         assert!(!out.contains("sbs ="));
-        assert_eq!(adsb_state_of(&out), AdsbState { adsb: true, beast: true, unsafe_source: false, sbs: false, only_adsb: false });
+        assert_eq!(adsb_state_of(&out, "xng:0.47.0"), AdsbState { adsb: true, beast: true, unsafe_source: false, sbs: false, only_adsb: false });
         // A file from an older manager: adsb radio, no Beast output.
         let old = out.replace("beast = \"0.0.0.0:30005\"\n", "");
-        assert_eq!(adsb_state_of(&old), AdsbState { adsb: true, beast: false, unsafe_source: false, sbs: false, only_adsb: false });
+        assert_eq!(adsb_state_of(&old, "xng:0.47.0"), AdsbState { adsb: true, beast: false, unsafe_source: false, sbs: false, only_adsb: false });
         // ADS-B alone: SBS too.
         s.remove(0);
         let out = render_station("XX", true, None, &s, &Airband::default());
         let v: toml::Value = toml::from_str(&out).unwrap();
         assert_eq!(v["outputs"]["sbs"].as_str(), Some("0.0.0.0:30003"));
-        assert_eq!(adsb_state_of(&out), AdsbState { adsb: true, beast: true, unsafe_source: false, sbs: true, only_adsb: true });
-        assert_eq!(adsb_state_of("not toml ["), AdsbState::default());
+        assert_eq!(adsb_state_of(&out, "xng:0.47.0"), AdsbState { adsb: true, beast: true, unsafe_source: false, sbs: true, only_adsb: true });
+        assert_eq!(adsb_state_of("not toml [", "xng:0.47.0"), AdsbState::default());
     }
 
     #[test]
     fn feeder_sources_are_checked_when_a_running_output_goes() {
-        let none = AdsbState::default();
-        let no_ais = AisState::default();
-        let ais = AisState { ais: true, nmea: true };
+        let none = Serving::default();
+        let all = Serving { beast: true, sbs: true, nmea: true, uat: true };
         // Same modes, same outputs: nothing to check.
-        assert!(!sources_need_check(false, none, ais, (false, false, true)));
+        assert!(!sources_need_check(false, all, all));
+        assert!(!sources_need_check(false, none, none));
         // A changed XNG_MODES is always checked.
-        assert!(sources_need_check(true, none, no_ais, (false, false, false)));
-        // Same modes, but the AIS radio is gone from the plan.
-        assert!(sources_need_check(false, none, ais, (false, false, false)));
-        // Old station files without the NMEA output still had an AIS radio.
-        assert!(sources_need_check(false, none, AisState { ais: true, nmea: false }, (false, false, false)));
-        let adsb = AdsbState { beast: true, sbs: true, ..AdsbState::default() };
-        assert!(sources_need_check(false, adsb, no_ais, (false, true, false)));
-        assert!(sources_need_check(false, adsb, no_ais, (true, false, false)));
-        assert!(!sources_need_check(false, adsb, no_ais, (true, true, false)));
+        assert!(sources_need_check(true, none, none));
+        // Same modes, but one output is gone from the plan.
+        for planned in [
+            Serving { beast: false, ..all },
+            Serving { sbs: false, ..all },
+            Serving { nmea: false, ..all },
+            Serving { uat: false, ..all },
+        ] {
+            assert!(sources_need_check(false, all, planned));
+        }
     }
 
     #[test]
