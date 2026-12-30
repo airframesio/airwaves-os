@@ -5,12 +5,12 @@
     {
       "version": "1.0.84",
       "released": "2026-12-30",
-      "title": "RTL-SDR Blog V4 support, with xng 0.46.0",
-      "summary": "xng 0.46.0 works with RTL-SDR Blog V4 and V4L dongles, and Airwaves OS tells the two apart.",
+      "title": "RTL-SDR Blog V4 support, with xng 0.46.1",
+      "summary": "xng 0.46.1 works with RTL-SDR Blog V4 and V4L dongles, and Airwaves OS tells the two apart.",
       "changes": [
         {
           "area": "catalog",
-          "text": "xng 0.46.0 includes an RTL-SDR driver that supports the RTL-SDR Blog V4 and V4L. Before, xng started on a V4 but tuned it to the wrong frequency, so it received nothing. Update Feed Airframes to get it. This hasn't been tried on a real V4 or V4L yet."
+          "text": "xng 0.46.1 includes an RTL-SDR driver that supports the RTL-SDR Blog V4 and V4L. Before, xng started on a V4 but tuned it to the wrong frequency, so it received nothing. Update Feed Airframes to get it. This hasn't been tried on a real V4 or V4L yet."
         },
         {
           "area": "manager",
