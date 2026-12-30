@@ -944,6 +944,25 @@
       "signup_url": "https://www.sannetwork.net/join?lang=en#data-feed",
       "data_use": "Shown on the SAN Network maps and shared with anyone for non-commercial use. Not sold.",
       "claim_note": "Sign in to SAN Network, create an ADS-B connection under Feed Data and paste its UUID. Claim the station there once data arrives; MLAT also needs the antenna's position saved there."
+    },
+    {
+      "id": "adsb-co",
+      "name": "ADSB.co",
+      "website": "https://www.adsb.co",
+      "summary": "Independent network that works to close coverage gaps and reach regions other networks miss, with MLAT.",
+      "feed": "relay",
+      "beast": {
+        "host": "feed.adsb.co",
+        "port": 30004
+      },
+      "mlat": {
+        "host": "feed.adsb.co",
+        "port": 30100
+      },
+      "operator": "community",
+      "account": "none",
+      "region": "Worldwide",
+      "data_use": "Shown on the ADSB.co map."
     }
   ]
 }
