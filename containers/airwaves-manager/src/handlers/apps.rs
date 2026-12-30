@@ -1336,7 +1336,7 @@ mod tests {
     fn baked_catalog_requirements_have_providers() {
         let catalog = baked_catalog();
         for app in &catalog {
-            for req in &app.requires {
+            for req in app.requires.iter().chain(&app.optional_inputs) {
                 assert!(app.env.contains_key(&req.host_key), "{}: {} not in env", app.id, req.host_key);
                 if let Some(pk) = &req.port_key {
                     assert!(app.env.contains_key(pk), "{}: {pk} not in env", app.id);

@@ -289,7 +289,7 @@ fn current_source(host: &str, port: Option<String>, candidates: &[Candidate]) ->
     }
 }
 
-fn valid_host(h: &str) -> bool {
+pub(crate) fn valid_host(h: &str) -> bool {
     !h.is_empty()
         && h.len() <= 253
         && h.chars()
@@ -308,8 +308,12 @@ pub fn check(
     // Commit host and port normalization only after every input passes.
     let mut env = app.env.clone();
     let mut reapply = Vec::new();
-    for req in app.requires.clone() {
+    let inputs = app.requires.iter().map(|r| (r, false)).chain(app.optional_inputs.iter().map(|r| (r, true)));
+    for (req, optional) in inputs {
         let host = env_value(&app.env, &req.host_key).to_string();
+        if optional && host.is_empty() {
+            continue;
+        }
         let normalized = normalized_host(&host);
         let host = if normalized
             .strip_prefix(PREFIX)
@@ -323,7 +327,7 @@ pub fn check(
         } else {
             host
         };
-        let cands = candidates(&req, catalog, &app.id, facts);
+        let cands = candidates(req, catalog, &app.id, facts);
         if host.is_empty() {
             let names: Vec<&str> = cands.iter().map(|c| c.name.as_str()).collect();
             return Err(AppError::BadRequest(format!(
@@ -455,6 +459,23 @@ pub async fn get_sources(
     State(state): State<AppState>,
     Path(id): Path<String>,
 ) -> Result<Json<Vec<RequirementView>>, AppError> {
+    views(state, id, |a| &a.requires).await
+}
+
+/// `GET /api/v1/apps/{id}/optional-sources`: the same for `optional_inputs`.
+/// Separate, because control apps treat every entry of `sources` as needed.
+pub async fn get_optional_sources(
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+) -> Result<Json<Vec<RequirementView>>, AppError> {
+    views(state, id, |a| &a.optional_inputs).await
+}
+
+async fn views(
+    state: AppState,
+    id: String,
+    inputs: fn(&CatalogApp) -> &Vec<AppRequirement>,
+) -> Result<Json<Vec<RequirementView>>, AppError> {
     let catalog = crate::handlers::apps::load_catalog().await;
     let app = catalog
         .iter()
@@ -465,7 +486,7 @@ pub async fn get_sources(
     let installed = facts.installed.iter().any(|i| i == &app.id);
     let env = crate::handlers::apps::recorded_app_env(&config, &app.id);
     Ok(Json(
-        app.requires
+        inputs(app)
             .iter()
             .map(|req| {
                 let candidates = candidates(req, &catalog, &app.id, &facts);
@@ -720,6 +741,31 @@ mod tests {
             Vec::<String>::new()
         );
         assert_eq!(f.env["BEASTPORT"], "30005");
+    }
+
+    #[test]
+    fn optional_uat_source_is_checked_only_when_picked() {
+        let apps = baked();
+        for (id, port) in [("adsb-networks", "30978"), ("airplanes-live", "30978"), ("flightaware", "30978"), ("airnav-radar", "30979")] {
+            let mut app = apps.iter().find(|a| a.id == id).unwrap().clone();
+            let req = app.optional_inputs[0].clone();
+            app.env.insert("BEASTHOST".into(), "airwaves-readsb".into());
+            let mut facts = Facts { installed: vec!["readsb".into()], ..Default::default() };
+            facts.states.insert("readsb".into(), "running".into());
+            check(&mut app, &apps, &facts).unwrap();
+            assert_eq!(app.env[&req.host_key], "", "{id}: UAT is off by default");
+            // dump978 must be installed and running once it is picked.
+            app.env.insert(req.host_key.clone(), "airwaves-dump978".into());
+            assert!(check(&mut app, &apps, &facts).is_err(), "{id}");
+            facts.installed.push("dump978".into());
+            facts.states.insert("dump978".into(), "running".into());
+            app.env.insert(req.port_key.clone().unwrap(), "1".into());
+            check(&mut app, &apps, &facts).unwrap();
+            assert_eq!(app.env[req.port_key.as_ref().unwrap()], port, "{id}");
+            // A 1090 MHz decoder isn't a UAT source.
+            app.env.insert(req.host_key.clone(), "airwaves-readsb".into());
+            assert!(check(&mut app, &apps, &facts).is_err(), "{id}");
+        }
     }
 
     #[test]

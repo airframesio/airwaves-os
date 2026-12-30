@@ -183,6 +183,15 @@ and config changes are refused while the chosen source can't serve the
 data; updates go ahead with the recorded source. Every provider listed must
 `provide` the kind (`cargo test baked_catalog`).
 
+### Optional inputs (`optional_inputs`)
+
+Data an app can also use, but runs without, goes in `optional_inputs`: same
+fields as `requires`, with `host_key` and `port_key` in `env` (host blank).
+A blank host means none and is never filled in for the owner; a chosen source
+is checked like a required one. `GET /api/v1/apps/<id>/optional-sources` lists
+the candidates. Keep these out of `requires`: managers before 1.0.85 refuse an
+app with any unset requirement. The ADS-B feeders use it for UAT.
+
 ### Versioned streams (AW-101)
 
 `requires` declares an input and `provides` declares an output. The manager
@@ -223,7 +232,8 @@ Manual network sources remain subject to `allow_custom` and are unverified.
 Kinds so far: `beast` (the ADS-B network feeders need it; xng, readsb and Ultrafeeder
 serve it), `sbs` (BaseStation text on port 30003; ADSBHub needs it; readsb,
 Ultrafeeder, the ADS-B Networks Feeder and xng serve it, xng only while ADS-B
-is its only mode), `nmea` (AIS as AIVDM text over TCP on port 10110, capability
+is its only mode), `uat` and `uat_json` (978 MHz from dump978, raw on port 30978
+and decoded on 30979; capability radio `978mhz`, mode `uat`), `nmea` (AIS as AIVDM text over TCP on port 10110, capability
 radio `marine-vhf`, mode `ais`; the AIS Networks Feeder needs it; xng serves it
 while a radio is on AIS, the AIS-catcher app with `-S 10110`) and `sonde_telemetry` (radiosonde_auto_rx's web API on port 5000,
 which the manager reads for the Map; no app requires it yet). A requirement

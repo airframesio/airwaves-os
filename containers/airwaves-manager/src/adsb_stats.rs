@@ -120,6 +120,8 @@ pub struct RelayView {
     pub state: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub source: Option<SourceStatus>,
+    /// The UAT (978 MHz) source, when one is picked.
+    pub uat_source: Option<SourceStatus>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub sent_bytes_per_s: Option<f64>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -419,6 +421,20 @@ async fn read_relay(
             reachable,
             host,
             port,
+        });
+    }
+    if let Some(uat) = &plan.uat {
+        let from_prom = prom.as_ref().and_then(|p| {
+            p.connectors.get(&(uat.host.to_ascii_lowercase(), uat.port.to_string())).map(|s| *s > 0)
+        });
+        out.relay.uat_source = Some(SourceStatus {
+            app_id: uat.host.strip_prefix("airwaves-").map(str::to_string),
+            reachable: match from_prom {
+                Some(up) => up,
+                None => crate::planewatch::reachable(&uat.host, uat.port).await,
+            },
+            host: uat.host.clone(),
+            port: uat.port,
         });
     }
     if let Some(p) = &prom {

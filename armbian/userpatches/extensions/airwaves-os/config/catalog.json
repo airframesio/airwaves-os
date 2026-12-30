@@ -2573,13 +2573,38 @@
     "long_description": "dump978 receives UAT traffic on 978 MHz, including ADS-B traffic and FIS-B weather products in the United States.",
     "install_notes": [
       "Use this only where 978 MHz UAT is active, primarily the United States.",
-      "Use a separate SDR from any 1090 MHz ADS-B receiver."
+      "Use a separate SDR from any 1090 MHz ADS-B receiver.",
+      "To share what it hears, pick it as the UAT source in the ADS-B Networks Feeder, FlightAware, AirNav Radar or Airplanes.live app."
     ],
     "outputs": [
       {
         "kind": "tracking",
         "label": "978 MHz UAT messages",
         "description": "Decoded UAT traffic and weather products."
+      }
+    ],
+    "provides": [
+      {
+        "kind": "uat",
+        "capability": {
+          "version": 1,
+          "transport": "tcp",
+          "radio": "978mhz",
+          "mode": "uat",
+          "origin": "decoder"
+        },
+        "port": 30978
+      },
+      {
+        "kind": "uat_json",
+        "capability": {
+          "version": 1,
+          "transport": "tcp",
+          "radio": "978mhz",
+          "mode": "uat",
+          "origin": "decoder"
+        },
+        "port": 30979
       }
     ],
     "suggested_feeds": [
@@ -3432,6 +3457,8 @@
     "env": {
       "BEASTHOST": "",
       "BEASTPORT": "30005",
+      "AIRWAVES_UAT_HOST": "",
+      "AIRWAVES_UAT_PORT": "30978",
       "LAT": "",
       "LONG": "",
       "ALT": "",
@@ -3459,6 +3486,22 @@
         "default": "30005",
         "required": false,
         "help": "30005 for apps on this device."
+      },
+      {
+        "key": "AIRWAVES_UAT_HOST",
+        "label": "UAT source",
+        "kind": "text",
+        "default": "",
+        "required": false,
+        "help": "Optional, United States only: where 978 MHz UAT comes from. airwaves-dump978, or the address of a dump978 elsewhere on your network. Leave blank for 1090 MHz only."
+      },
+      {
+        "key": "AIRWAVES_UAT_PORT",
+        "label": "UAT source port",
+        "kind": "number",
+        "default": "30978",
+        "required": false,
+        "help": "30978 for the dump978 app."
       },
       {
         "key": "MLAT_USER",
@@ -3526,7 +3569,8 @@
       "Needs an ADS-B source: xng with a radio on ADS-B (recommended), readsb, Ultrafeeder, or a receiver elsewhere on your network.",
       "No sign up. Once it runs, open https://airplanes.live/myfeed from the same network to see your feed.",
       "MLAT uses the location in Settings, which must be exact and include the antenna's altitude.",
-      "Already sending to Airplanes.live from the ADS-B Ultrafeeder app? Use one or the other, not both."
+      "Already sending to Airplanes.live from the ADS-B Ultrafeeder app? Use one or the other, not both.",
+      "In the United States, add the dump978 app with its own radio and pick it as the UAT source to feed 978 MHz aircraft too."
     ],
     "outputs": [
       {
@@ -3549,6 +3593,26 @@
     "tmpfs": [
       "/run:exec,size=256M",
       "/var/log"
+    ],
+    "optional_inputs": [
+      {
+        "kind": "uat",
+        "capability": {
+          "version": 1,
+          "transport": "tcp",
+          "radio": "978mhz",
+          "mode": "uat",
+          "origin": "decoder"
+        },
+        "label": "UAT source",
+        "description": "Optional. In the United States many light aircraft send their position on 978 MHz (UAT) instead of 1090 MHz. Pick dump978 to send those to Airplanes.live too.",
+        "host_key": "AIRWAVES_UAT_HOST",
+        "port_key": "AIRWAVES_UAT_PORT",
+        "providers": [
+          "dump978"
+        ],
+        "allow_custom": true
+      }
     ],
     "requires": [
       {
@@ -3590,7 +3654,7 @@
   {
     "id": "adsb-networks",
     "name": "ADS-B Networks Feeder",
-    "description": "Feeds ADS-B aircraft data to any of 34 community flight tracking networks at once (adsb.lol, adsb.fi, ADS-B Exchange and more), with optional MLAT. No accounts needed for most.",
+    "description": "Feeds ADS-B aircraft data to any of 37 community flight tracking networks at once (adsb.lol, adsb.fi, ADS-B Exchange and more), with optional MLAT. No accounts needed for most.",
     "long_description": "Most community flight trackers take the same thing: a Beast stream of the aircraft your receiver hears, and optionally MLAT timing. This app sends one ADS-B source (xng is recommended; readsb, Ultrafeeder or a receiver elsewhere on your network also work) to every network you pick on the ADS-B networks tab in Feeds, each over its own connection with its own feeder ID, so networks can't link your feeds to each other. MLAT is a separate choice per network and needs an exact antenna location. The ADS-B networks tab in Feeds shows, for every network, whether the connection is up, whether MLAT is in sync and with how many peers, how much data goes out, and 24 hours of uptime. Networks that need their own client software (Flightradar24, FlightAware and others) are separate apps. It runs the Ultrafeeder image with no radio and its map turned off.",
     "version": "latest-build-1007",
     "category": "feeder",
@@ -3602,6 +3666,8 @@
     "env": {
       "BEASTHOST": "",
       "BEASTPORT": "30005",
+      "AIRWAVES_UAT_HOST": "",
+      "AIRWAVES_UAT_PORT": "30978",
       "AIRWAVES_NETWORKS": "",
       "AIRWAVES_MLAT_NETWORKS": "",
       "AIRWAVES_FEEDER_IDS": "",
@@ -3634,6 +3700,22 @@
         "help": "30005 for apps on this device."
       },
       {
+        "key": "AIRWAVES_UAT_HOST",
+        "label": "UAT source",
+        "kind": "text",
+        "default": "",
+        "required": false,
+        "help": "Optional, United States only: where 978 MHz UAT comes from. airwaves-dump978, or the address of a dump978 elsewhere on your network. Leave blank for 1090 MHz only."
+      },
+      {
+        "key": "AIRWAVES_UAT_PORT",
+        "label": "UAT source port",
+        "kind": "number",
+        "default": "30978",
+        "required": false,
+        "help": "30978 for the dump978 app."
+      },
+      {
         "key": "AIRWAVES_NETWORKS",
         "label": "Networks",
         "kind": "text",
@@ -3663,7 +3745,7 @@
         "kind": "text",
         "default": "",
         "required": false,
-        "help": "One feeder ID per network, as id=ID separated by semicolons. Use a registered ID for Skydex, SkyTrack Insights and Yonder. Other networks get a persistent ID automatically unless you supply one."
+        "help": "One feeder ID per network, as id=ID separated by semicolons. Use a registered ID for SAN Network, Skydex, SkyTrack Insights and Yonder. Other networks get a persistent ID automatically unless you supply one."
       },
       {
         "key": "AIRWAVES_FEED_PORTS",
@@ -3708,9 +3790,10 @@
     "install_notes": [
       "Needs an ADS-B source: xng with a radio on ADS-B (recommended), readsb, Ultrafeeder, or a receiver elsewhere on your network.",
       "Pick the networks on the ADS-B networks tab in Feeds. Each gets its own connection and feeder ID; read each network's data use there before you turn it on.",
-      "Most networks need no account. Register first for Skydex, SkyTrack Insights and Yonder. SkyTrack also requires email verification.",
+      "Most networks need no account. Register first for SAN Network, Skydex, SkyTrack Insights and Yonder. SkyTrack also requires email verification.",
       "MLAT uses the location in Settings, which must be exact and include the antenna's altitude.",
-      "A network you already feed from the Ultrafeeder app or its own app is refused here, so it doesn't get the same aircraft twice."
+      "A network you already feed from the Ultrafeeder app or its own app is refused here, so it doesn't get the same aircraft twice.",
+      "In the United States, add the dump978 app with its own radio and pick it as the UAT source to feed 978 MHz aircraft too. It goes to every network you pick."
     ],
     "outputs": [
       {
@@ -3722,6 +3805,26 @@
     "tmpfs": [
       "/run:exec,size=256M",
       "/var/log"
+    ],
+    "optional_inputs": [
+      {
+        "kind": "uat",
+        "capability": {
+          "version": 1,
+          "transport": "tcp",
+          "radio": "978mhz",
+          "mode": "uat",
+          "origin": "decoder"
+        },
+        "label": "UAT source",
+        "description": "Optional. In the United States many light aircraft send their position on 978 MHz (UAT) instead of 1090 MHz. Pick dump978 to send those to every network you feed too.",
+        "host_key": "AIRWAVES_UAT_HOST",
+        "port_key": "AIRWAVES_UAT_PORT",
+        "providers": [
+          "dump978"
+        ],
+        "allow_custom": true
+      }
     ],
     "requires": [
       {
@@ -3904,6 +4007,8 @@
     "env": {
       "BEASTHOST": "",
       "BEASTPORT": "30005",
+      "UAT_RECEIVER_HOST": "",
+      "UAT_RECEIVER_PORT": "30978",
       "RECEIVER_TYPE": "relay",
       "FEEDER_ID": "",
       "LAT": "",
@@ -3937,6 +4042,22 @@
         "default": "30005",
         "required": false,
         "help": "30005 for apps on this device."
+      },
+      {
+        "key": "UAT_RECEIVER_HOST",
+        "label": "UAT source",
+        "kind": "text",
+        "default": "",
+        "required": false,
+        "help": "Optional, United States only: where 978 MHz UAT comes from. airwaves-dump978, or the address of a dump978 elsewhere on your network. Leave blank for 1090 MHz only."
+      },
+      {
+        "key": "UAT_RECEIVER_PORT",
+        "label": "UAT source port",
+        "kind": "number",
+        "default": "30978",
+        "required": false,
+        "help": "30978 for the dump978 app."
       },
       {
         "key": "ALLOW_MLAT",
@@ -3979,7 +4100,8 @@
       "No key needed to start. After it runs, claim the feeder at https://flightaware.com/adsb/piaware/claim from the same network (sign up first at https://flightaware.com/account/join/).",
       "The feeder ID is kept across reinstalls. Moving from another PiAware? Paste its feeder ID.",
       "For MLAT, also set the receiver location on your FlightAware stats page.",
-      "The ADS-B networks tab in Feeds shows whether FlightAware is receiving your data, how much this device sends it, and 24 hours of uptime."
+      "The ADS-B networks tab in Feeds shows whether FlightAware is receiving your data, how much this device sends it, and 24 hours of uptime.",
+      "In the United States, add the dump978 app with its own radio and pick it as the UAT source to feed 978 MHz aircraft too."
     ],
     "outputs": [
       {
@@ -3994,6 +4116,26 @@
     "tmpfs": [
       "/run:exec,size=64M",
       "/var/log"
+    ],
+    "optional_inputs": [
+      {
+        "kind": "uat",
+        "capability": {
+          "version": 1,
+          "transport": "tcp",
+          "radio": "978mhz",
+          "mode": "uat",
+          "origin": "decoder"
+        },
+        "label": "UAT source",
+        "description": "Optional. In the United States many light aircraft send their position on 978 MHz (UAT) instead of 1090 MHz. Pick dump978 to send those to FlightAware too.",
+        "host_key": "UAT_RECEIVER_HOST",
+        "port_key": "UAT_RECEIVER_PORT",
+        "providers": [
+          "dump978"
+        ],
+        "allow_custom": true
+      }
     ],
     "requires": [
       {
@@ -4177,6 +4319,8 @@
     "env": {
       "BEASTHOST": "",
       "BEASTPORT": "30005",
+      "UAT_RECEIVER_HOST": "",
+      "UAT_RECEIVER_PORT": "30979",
       "SHARING_KEY": "",
       "LAT": "",
       "LONG": "",
@@ -4208,6 +4352,22 @@
         "default": "30005",
         "required": false,
         "help": "30005 for apps on this device."
+      },
+      {
+        "key": "UAT_RECEIVER_HOST",
+        "label": "UAT source",
+        "kind": "text",
+        "default": "",
+        "required": false,
+        "help": "Optional, United States only: where 978 MHz UAT comes from. airwaves-dump978, or the address of a dump978 elsewhere on your network. Leave blank for 1090 MHz only."
+      },
+      {
+        "key": "UAT_RECEIVER_PORT",
+        "label": "UAT source port",
+        "kind": "number",
+        "default": "30979",
+        "required": false,
+        "help": "30979 for the dump978 app."
       },
       {
         "key": "ENABLE_MLAT",
@@ -4257,13 +4417,34 @@
       "Needs an ADS-B source: xng with a radio on ADS-B (recommended), readsb, Ultrafeeder, or a receiver elsewhere on your network.",
       "No key needed to start. Once it runs, Airwaves OS saves the sharing key in this app's settings (My apps, then AirNav Radar Feeder, then Settings; the ADS-B networks tab only shows part of it). Copy it from there and claim the station at https://www.airnavradar.com/raspberry-pi/claim.",
       "AirNav's client is built for 32-bit ARM. It runs on x86 through emulation and on ARM boards with 4 KB memory pages; kernels with 16 KB pages (some Raspberry Pi 5 setups) can't run it.",
-      "The ADS-B networks tab in Feeds shows whether AirNav Radar is receiving your data, how much this device sends it, and 24 hours of uptime."
+      "The ADS-B networks tab in Feeds shows whether AirNav Radar is receiving your data, how much this device sends it, and 24 hours of uptime.",
+      "In the United States, add the dump978 app with its own radio and pick it as the UAT source to feed 978 MHz aircraft too."
     ],
     "outputs": [
       {
         "kind": "tracking",
         "label": "Forwarded ADS-B data",
         "description": "ADS-B positions fed to AirNav Radar."
+      }
+    ],
+    "optional_inputs": [
+      {
+        "kind": "uat_json",
+        "capability": {
+          "version": 1,
+          "transport": "tcp",
+          "radio": "978mhz",
+          "mode": "uat",
+          "origin": "decoder"
+        },
+        "label": "UAT source",
+        "description": "Optional. In the United States many light aircraft send their position on 978 MHz (UAT) instead of 1090 MHz. Pick dump978 to send those to AirNav Radar too.",
+        "host_key": "UAT_RECEIVER_HOST",
+        "port_key": "UAT_RECEIVER_PORT",
+        "providers": [
+          "dump978"
+        ],
+        "allow_custom": true
       }
     ],
     "requires": [
