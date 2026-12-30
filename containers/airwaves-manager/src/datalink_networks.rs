@@ -360,12 +360,6 @@ fn with_decoders(
             }
         }
     }
-    if let Some(app) = crate::datalink_feed::doubled(config, &update.decoders) {
-        return bad(format!(
-            "ACARS Router already passes on what {app} decodes, so {} would get it twice. Pick one of them.",
-            network.name
-        ));
-    }
     if let Some(id) = update.station_id.as_deref().filter(|id| !id.trim().is_empty()) {
         picks.station_id = Some(crate::xng::normalize_station_id(id).map_err(AppError::BadRequest)?);
     }

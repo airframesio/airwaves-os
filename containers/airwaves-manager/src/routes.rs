@@ -441,6 +441,7 @@ fn conflicts(rows: &mut [Route]) -> Conflicts {
 }
 
 pub fn validate(old: Option<&AirwavesConfig>, next: &AirwavesConfig) -> Result<(), AppError> {
+    crate::datalink_feed::check_doubled(old, next)?;
     let after = conflicts(&mut inventory(next));
     if after.is_empty() {
         return Ok(());

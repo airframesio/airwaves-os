@@ -188,6 +188,22 @@ pub fn doubled(config: &AirwavesConfig, apps: &BTreeSet<String>) -> Option<&'sta
         .map(|d| d.app)
 }
 
+/// Refuse a change (to the picks or to an app's settings) that would start
+/// sending a network the same messages twice.
+pub fn check_doubled(old: Option<&AirwavesConfig>, next: &AirwavesConfig) -> Result<(), crate::AppError> {
+    let find = |c: &AirwavesConfig| -> BTreeSet<(String, &'static str)> {
+        picks(c).networks.into_iter().filter_map(|(id, apps)| Some((id, doubled(c, &apps)?))).collect()
+    };
+    let before = old.map(find).unwrap_or_default();
+    let Some((id, app)) = find(next).into_iter().find(|d| !before.contains(d)) else {
+        return Ok(());
+    };
+    let network = by_id(&id).map_or(id.as_str(), |n| n.name.as_str());
+    Err(crate::AppError::BadRequest(format!(
+        "ACARS Router would pass on what {app} decodes, so {network} would get it twice. Send from only one of them (Feeds, Datalink networks)."
+    )))
+}
+
 /// `line` as the networks get it: the decoder's JSON under the station ID.
 /// None when it isn't a JSON object.
 fn stamped(app: &str, mode: &str, line: &str, station: &str) -> Option<String> {
@@ -619,7 +635,22 @@ mod tests {
         let pulls = json!([{"id":"dumpvdl2"},{"id":"acars-router","env":{"AR_RECV_ZMQ_VDLM2":"airwaves-dumpvdl2:5555"}}]);
         assert_eq!(doubled(&config(pulls.clone(), json!(null)), &both), Some("dumpvdl2"));
         let alone = BTreeSet::from(["dumpvdl2".to_string()]);
-        assert_eq!(doubled(&config(pulls, json!(null)), &alone), None);
+        assert_eq!(doubled(&config(pulls.clone(), json!(null)), &alone), None);
+
+        // Connecting the two later is refused as well, through any settings change.
+        let feeds = json!({"station_id":"XX","networks":{"adsbitalia":["acars-router","dumpvdl2"]}});
+        let apart = config(json!([{"id":"dumpvdl2"},{"id":"acars-router"}]), feeds.clone());
+        let router = |source: &str| crate::domain::CatalogApp {
+            id: "acars-router".into(),
+            env: HashMap::from([("AR_RECV_ZMQ_VDLM2".to_string(), source.to_string())]),
+            ..Default::default()
+        };
+        let err = crate::routes::check_apps(&apart, &router("airwaves-dumpvdl2:5555"), &[]).unwrap_err();
+        assert!(err.to_string().contains("ADSB Italia would get it twice"), "{err}");
+        assert!(crate::routes::check_apps(&apart, &router("192.168.1.20:45555"), &[]).is_ok());
+        // One that is already there doesn't block other changes.
+        let joined = config(pulls, feeds);
+        assert!(check_doubled(Some(&joined), &joined).is_ok());
     }
 
     #[test]
