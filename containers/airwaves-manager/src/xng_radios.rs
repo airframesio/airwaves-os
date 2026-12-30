@@ -15,12 +15,14 @@
 //!   serial; fix those on the Hardware page first.
 //! - `unsupported`: xng has no driver for it.
 //!
-//! Installing or reconfiguring xng with `reclaim: [device ids]` hands those
-//! radios to xng: the other app is stopped, its SDR setting is cleared, and
-//! its record notes where the radio went (`sdr_released`). It stays
+//! Installing or reconfiguring an app with `reclaim: [device ids]` frees
+//! those radios for it: the other app is stopped, its SDR setting is cleared,
+//! and its record notes where the radio went (`sdr_released`). It stays
 //! installed, and starts again once it has a radio (its settings) or the
 //! user gives the radio back. Only `reclaimable` radios can be taken; a
-//! running app has to be stopped by the user first.
+//! running app has to be stopped by the user first. xng is the exception,
+//! because it runs many radios and its settings can turn one off: another
+//! app can take xng's radios only all together, which stops xng.
 
 use axum::extract::State;
 use axum::Json;
@@ -130,6 +132,8 @@ pub struct RadiosResponse {
     pub host: Host,
     /// The xng image can run several modes on one radio.
     pub shared_radios: bool,
+    /// Any app can take radios with `reclaim`, not just xng.
+    pub any_app_reclaims: bool,
 }
 
 /// The host's resources, as the setup sizes decoding against them.
@@ -419,6 +423,7 @@ pub async fn list(state: &AppState) -> Result<RadiosResponse, AppError> {
             .iter()
             .find(|a| a.id == crate::xng::APP_ID)
             .is_none_or(|a| crate::xng::image_shares_radios(&a.image)),
+        any_app_reclaims: true,
     })
 }
 
@@ -454,9 +459,55 @@ fn release_from_env(
     taken
 }
 
+/// Which app gives up each radio `for_app` asks for. Radios that are free or
+/// already its own need nothing.
+fn owners_to_release(
+    radios: &[Radio],
+    device_ids: &[String],
+    for_app: &str,
+) -> Result<HashMap<String, Vec<String>>, String> {
+    let mut by_app: HashMap<String, Vec<String>> = HashMap::new();
+    for id in device_ids {
+        let radio = radios
+            .iter()
+            .find(|r| &r.id == id)
+            .ok_or_else(|| format!("Radio {id} isn't connected any more."))?;
+        match (radio.usage.state, radio.usage.app_id.as_deref()) {
+            ("free", _) => {}
+            (_, Some(app)) if app == for_app => {}
+            ("reclaimable" | "xng", Some(app)) => {
+                by_app.entry(app.to_string()).or_default().push(id.clone())
+            }
+            (_, app) => {
+                return Err(format!(
+                    "{} is in use by {}. Stop that app first, then try again.",
+                    radio.name,
+                    app.unwrap_or("another app")
+                ))
+            }
+        }
+    }
+    // xng keeps running on what is left, so a single radio is turned off in
+    // its own settings, which rewrite its station file.
+    if let Some(taken) = by_app.get(crate::xng::APP_ID) {
+        // By owner, not state: a radio with a shared serial is still xng's.
+        let on_xng = |r: &Radio| {
+            r.usage.app_id.as_deref().is_some_and(|ids| ids.split(", ").any(|id| id == crate::xng::APP_ID))
+        };
+        if let Some(kept) = radios.iter().find(|r| on_xng(r) && !taken.contains(&r.id)) {
+            return Err(format!(
+                "xng still uses {}. Turn off the radio you want in xng's settings first, then try again.",
+                kept.name
+            ));
+        }
+    }
+    Ok(by_app)
+}
+
 /// Stage releases on a private config until all route checks pass.
 pub async fn plan_reclaim(
     state: &AppState,
+    for_app: &str,
     device_ids: &[String],
     config: &mut AirwavesConfig,
 ) -> Result<Vec<String>, AppError> {
@@ -464,25 +515,10 @@ pub async fn plan_reclaim(
         return Ok(Vec::new());
     }
     let listing = list(state).await?;
-    let mut by_app: HashMap<String, Vec<String>> = HashMap::new();
-    for id in device_ids {
-        let radio =
-            listing.radios.iter().find(|r| &r.id == id).ok_or_else(|| {
-                AppError::BadRequest(format!("Radio {id} isn't connected any more."))
-            })?;
-        match (radio.usage.state, radio.usage.app_id.as_deref()) {
-            ("reclaimable", Some(app)) => {
-                by_app.entry(app.to_string()).or_default().push(id.clone())
-            }
-            ("free" | "xng", _) => {}
-            (_, app) => {
-                return Err(AppError::BadRequest(format!(
-                    "{} is in use by {}. Stop that app first, then try again.",
-                    radio.name,
-                    app.unwrap_or("another app")
-                )))
-            }
-        }
+    let by_app =
+        owners_to_release(&listing.radios, device_ids, for_app).map_err(AppError::BadRequest)?;
+    if by_app.contains_key(crate::xng::APP_ID) {
+        crate::xng::check_can_stop(config).map_err(AppError::BadRequest)?;
     }
 
     let devices = devices(state, config).await?;
@@ -511,12 +547,16 @@ pub async fn plan_reclaim(
                     };
                     let fields = release_from_env(&mut env, device);
                     notes.push(serde_json::json!({
-                        "to": crate::xng::APP_ID,
+                        "to": for_app,
                         "device_id": id,
                         "serial": device.serial,
                         "fields": fields,
                         "at": chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Secs, true),
                     }));
+                }
+                // Unplugged radios too, or xng could start on its old plan.
+                if app_id == crate::xng::APP_ID {
+                    crate::xng::clear_session_records(&mut env);
                 }
                 rec["env"] = serde_json::to_value(&env).unwrap_or_default();
                 rec["sdr_released"] = serde_json::Value::Array(notes);
@@ -530,6 +570,16 @@ pub async fn plan_reclaim(
         ));
     }
     Ok(released)
+}
+
+/// An app can't take its radio from the app it reads from.
+pub fn check_sources_stay(env: &HashMap<String, String>, released: &[String]) -> Result<(), String> {
+    match released.iter().find(|id| env.values().any(|v| crate::app_sources::app_host(v, id))) {
+        Some(id) => Err(format!(
+            "This app reads from {id}, which would stop to give up its radio. Choose another source or another radio."
+        )),
+        None => Ok(()),
+    }
 }
 
 pub async fn commit_reclaim(
@@ -555,7 +605,7 @@ pub async fn commit_reclaim(
             .any(|c| c.name == cname && c.state == "running");
         if running {
             state.docker.stop_container(&cname).await?;
-            tracing::info!("xng: stopped {app_id} to take its radio");
+            tracing::info!("stopped {app_id} to hand over its radio");
         }
     }
     config.apps = planned.apps.clone();
@@ -563,7 +613,7 @@ pub async fn commit_reclaim(
     Ok(())
 }
 
-/// Why an app may not start: it gave its radio to xng and has no other.
+/// Why an app may not start: it gave its radio to another app and has no other.
 pub fn start_blocked(config: &AirwavesConfig, app_id: &str) -> Option<String> {
     let rec = config
         .apps
@@ -683,6 +733,78 @@ mod tests {
             .state,
             "conflict"
         );
+    }
+
+    fn radio(id: &str, state: &'static str, app: Option<&str>) -> Radio {
+        let d = dev(id, SdrType::RtlSdr, app, "assigned");
+        Radio {
+            id: d.id.clone(),
+            name: format!("Radio {id}"),
+            device_type: d.device_type.clone(),
+            vendor_id: d.vendor_id,
+            product_id: d.product_id,
+            serial: d.serial.clone(),
+            key: radio_key(&d),
+            usb: None,
+            usb_port: None,
+            modes: Vec::new(),
+            capture: Capture::of(&d),
+            suggested_mode: None,
+            current: None,
+            usage: Usage { state, app_id: app.map(str::to_string), app_name: None, reason: None },
+        }
+    }
+
+    #[test]
+    fn any_app_can_take_idle_radios_but_not_running_ones() {
+        let radios = [
+            radio("a", "free", None),
+            radio("b", "reclaimable", Some("acarsdec")),
+            radio("c", "in_use", Some("ultrafeeder")),
+            radio("d", "in_use", Some("readsb")),
+        ];
+        let ids = |l: &[&str]| l.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        let taken = owners_to_release(&radios, &ids(&["a", "b", "d"]), "readsb").unwrap();
+        assert_eq!(taken, HashMap::from([("acarsdec".to_string(), ids(&["b"]))]));
+        assert!(owners_to_release(&radios, &ids(&["c"]), "readsb").unwrap_err().contains("ultrafeeder"));
+        assert!(owners_to_release(&radios, &ids(&["gone"]), "readsb").is_err());
+    }
+
+    #[test]
+    fn xng_hands_over_all_its_radios_or_none() {
+        let radios = [radio("a", "xng", Some("xng")), radio("b", "xng", Some("xng"))];
+        let ids = |l: &[&str]| l.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        assert!(owners_to_release(&radios, &ids(&["a"]), "readsb").unwrap_err().contains("Radio b"));
+        let taken = owners_to_release(&radios, &ids(&["a", "b"]), "readsb").unwrap();
+        assert_eq!(taken["xng"].len(), 2);
+        // Its own radios are nothing to give up.
+        assert!(owners_to_release(&radios, &ids(&["a"]), "xng").unwrap().is_empty());
+        // A radio whose serial another one shares is still xng's.
+        for (state, owner) in [("ambiguous", "xng"), ("conflict", "readsb, xng")] {
+            let radios = [radio("a", "xng", Some("xng")), radio("b", state, Some(owner))];
+            assert!(owners_to_release(&radios, &ids(&["a"]), "readsb").unwrap_err().contains("Radio b"));
+        }
+    }
+
+    #[test]
+    fn an_app_cannot_stop_the_app_it_reads_from() {
+        let env = |host: &str| HashMap::from([("BEASTHOST".to_string(), host.to_string())]);
+        let released = ["xng".to_string()];
+        assert!(check_sources_stay(&env("airwaves-xng"), &released).unwrap_err().contains("xng"));
+        assert!(check_sources_stay(&env("airwaves-readsb"), &released).is_ok());
+        assert!(check_sources_stay(&env("airwaves-xng"), &[]).is_ok());
+    }
+
+    #[test]
+    fn a_released_xng_loses_its_radio_records() {
+        let mut env = HashMap::from([
+            ("XNG_SDR_1".to_string(), "driver=rtlsdr,serial=00000001".to_string()),
+            (crate::sdr::sdr_id_env_key("XNG_SDR_1"), "a".to_string()),
+            ("XNG_MODES".to_string(), "00000001=adsb".to_string()),
+        ]);
+        release_from_env(&mut env, &dev("a", SdrType::RtlSdr, Some("xng"), "assigned"));
+        assert!(crate::sdr::references_from_env(&env).is_empty());
+        assert_eq!(env["XNG_MODES"], "00000001=adsb");
     }
 
     #[test]

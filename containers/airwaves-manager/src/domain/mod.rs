@@ -357,6 +357,11 @@ pub struct CatalogApp {
     /// `requires`).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub provides: Vec<AppProvides>,
+    /// Signals this app decodes with a radio of its own, by the mode ids
+    /// `xng::MODES` uses (`adsb`, `acars`, `ais`...). Guided setup offers the
+    /// app for them. xng leaves it empty: its modes depend on the radio.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub decodes: Vec<String>,
 }
 
 /// AW-101. The enclosing requires/provides list sets the direction.

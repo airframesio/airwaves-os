@@ -762,12 +762,17 @@ pub(crate) fn write_private(path: &std::path::Path, bytes: &[u8]) -> std::io::Re
     result
 }
 
+/// The station.cfg these settings make, or why they can't be used. Writes
+/// nothing, so it can run before a radio is taken from another app.
+pub fn check(app: &CatalogApp, config: &AirwavesConfig) -> Result<String, AppError> {
+    render_station_cfg(&app.env, station_position(&app.env, config)).map_err(AppError::BadRequest)
+}
+
 /// Write auto_rx's station.cfg before its container is (re)created. Errors
 /// are the person's to fix (a missing callsign, a bad address). Commit the
 /// result once the container is up; dropping it restores the old file.
 pub async fn prepare(app: &CatalogApp, config: &AirwavesConfig) -> Result<StationCfg, AppError> {
-    let cfg = render_station_cfg(&app.env, station_position(&app.env, config))
-        .map_err(AppError::BadRequest)?;
+    let cfg = check(app, config)?;
     let lock = APPLY.clone().lock_owned().await;
     let dir = crate::xng::apps_dir().join(APP_ID);
     std::fs::create_dir_all(&dir)

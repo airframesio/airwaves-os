@@ -1941,6 +1941,46 @@ pub fn local_defaults(app: &mut CatalogApp) {
     }
 }
 
+/// Feeders that read an output of xng's which `planned` no longer has. The
+/// owner has to give such a feeder another source first.
+fn check_dependents(config: &AirwavesConfig, planned: Serving, split: bool) -> Result<(), String> {
+    let Serving { beast, sbs, .. } = planned;
+    for id in crate::adsb_networks::feeder_apps() {
+        let settings = crate::handlers::apps::recorded_app_env(config, id);
+        let on_xng = |k: &str| settings.get(k).is_some_and(|host| crate::app_sources::xng_host(host));
+        if !beast && on_xng("BEASTHOST") {
+            return Err(format!(
+                "{id} uses xng for ADS-B. Keep one 1090 MHz radio{}, or change the feeder source first.",
+                if split { "" } else { " without UAT or HFDL" }
+            ));
+        }
+        if !sbs && on_xng("SBSHOST") {
+            return Err(format!(
+                "{id} uses xng's SBS output, which needs {}. Change the feeder source first.",
+                if split { "one 1090 MHz radio" } else { "ADS-B to be xng's only mode" }
+            ));
+        }
+        if !planned.uat && [crate::adsb_networks::UAT_HOST_KEY, "UAT_RECEIVER_HOST"].iter().any(|k| on_xng(k)) {
+            return Err(format!(
+                "{id} uses xng for UAT. Keep a radio on UAT (978 MHz), or change the feeder's UAT source first."
+            ));
+        }
+    }
+    let relay = crate::handlers::apps::recorded_app_env(config, crate::ais_networks::RELAY_APP);
+    let relay_on_xng = relay
+        .get(crate::ais_networks::HOST_KEY)
+        .is_some_and(|host| crate::app_sources::xng_host(host));
+    if relay_on_xng && !planned.nmea {
+        return Err("The AIS Networks Feeder uses xng for AIS. Keep a radio on AIS, or change the feeder's source first.".into());
+    }
+    Ok(())
+}
+
+/// xng can hand all its radios to other apps: no feeder reads from it.
+pub(crate) fn check_can_stop(config: &AirwavesConfig) -> Result<(), String> {
+    check_dependents(config, Serving::default(), true)
+}
+
 /// Write the station file for `app` (the xng catalog entry with the user's
 /// env merged in) and give the container the whole USB bus, since its
 /// sessions can open any attached SDR.
@@ -2100,36 +2140,7 @@ pub async fn prepare(
     let was = adsb_state(&app.image);
     let running = Serving { beast: was.beast, sbs: was.sbs, nmea: ais_state().ais, uat: uat_state().serving };
     if sources_need_check(prior.get(MODES_KEY) != env.get(MODES_KEY), running, planned) {
-        for id in crate::adsb_networks::feeder_apps() {
-            let settings = crate::handlers::apps::recorded_app_env(config, id);
-            let on_xng = |k: &str| settings.get(k).is_some_and(|host| crate::app_sources::xng_host(host));
-            if !beast && on_xng("BEASTHOST") {
-                return Err(AppError::BadRequest(format!(
-                    "{id} uses xng for ADS-B. Keep one 1090 MHz radio{}, or change the feeder source first.",
-                    if split { "" } else { " without UAT or HFDL" }
-                )));
-            }
-            if !sbs && on_xng("SBSHOST") {
-                return Err(AppError::BadRequest(format!(
-                    "{id} uses xng's SBS output, which needs {}. Change the feeder source first.",
-                    if split { "one 1090 MHz radio" } else { "ADS-B to be xng's only mode" }
-                )));
-            }
-            if !planned.uat && [crate::adsb_networks::UAT_HOST_KEY, "UAT_RECEIVER_HOST"].iter().any(|k| on_xng(k)) {
-                return Err(AppError::BadRequest(format!(
-                    "{id} uses xng for UAT. Keep a radio on UAT (978 MHz), or change the feeder's UAT source first."
-                )));
-            }
-        }
-        let relay = crate::handlers::apps::recorded_app_env(config, crate::ais_networks::RELAY_APP);
-        let relay_on_xng = relay
-            .get(crate::ais_networks::HOST_KEY)
-            .is_some_and(|host| crate::app_sources::xng_host(host));
-        if relay_on_xng && !planned_nmea(&sessions) {
-            return Err(AppError::BadRequest(
-                "The AIS Networks Feeder uses xng for AIS. Keep a radio on AIS, or change the feeder's source first.".into(),
-            ));
-        }
+        check_dependents(config, planned, split).map_err(AppError::BadRequest)?;
     }
 
     // Modes newer than the installed xng.
