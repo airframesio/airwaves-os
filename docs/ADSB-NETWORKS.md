@@ -17,7 +17,7 @@ entry with install notes.
 
 **The ADS-B Networks Feeder** (catalog id `adsb-networks`) feeds every network
 that takes plain Beast. It is the Ultrafeeder image with no radio and no map:
-it reads Beast from xng, readsb, Ultrafeeder or a receiver on the network
+it reads Beast from readsb, Ultrafeeder, Airspy ADS-B, xng or a receiver on the network
 (`BEASTHOST`/`BEASTPORT`) and opens one connection per network, with
 mlat-client where the network runs MLAT. The owner picks networks on the
 ADS-B networks tab in Feeds; the manager keeps the choice in three settings and builds
@@ -92,7 +92,7 @@ fields before the container is made (`adsb_networks::prepare`): an FR24 key is
 16 hex digits, a 1090MHz UK key `0x` and 16 hex digits, RadarVirtuel needs an
 email address, and so on. ADSBHub reads SBS, not Beast (`requires` kind `sbs`).
 
-xng serves SBS only while ADS-B is its only mode, because its SBS output
+xng older than 0.48 serves SBS only while ADS-B is its only mode, because its SBS output
 carries every mode's positions (ADS-C over ACARS included), which an ADS-B
 network must not get.
 
@@ -111,23 +111,26 @@ In the United States many light aircraft send ADS-B on 978 MHz (UAT) instead
 of 1090 MHz. [Most networks take both over one connection](https://sdr-enthusiasts.gitbook.io/ads-b/foundations/deploy-dump978-usa-only),
 so UAT is a second, optional source for four feeders:
 
-| App | Settings | Reads from dump978 |
+| App | Settings | Reads |
 |---|---|---|
 | ADS-B Networks Feeder, Airplanes.live | `AIRWAVES_UAT_HOST`, `AIRWAVES_UAT_PORT` | Raw messages, port 30978 |
 | FlightAware | `UAT_RECEIVER_HOST`, `UAT_RECEIVER_PORT` | Raw messages, port 30978 |
 | AirNav Radar | `UAT_RECEIVER_HOST`, `UAT_RECEIVER_PORT` | Decoded JSON, port 30979 |
 
-It is off until the owner picks a source: the dump978 app (its own radio), or
-a dump978 elsewhere on the network. For the first two the manager puts
+It is off until the owner picks a source: the dump978 app (its own radio), xng
+0.48 or newer with a radio on UAT, or a dump978 elsewhere on the network. For the first two the manager puts
 `adsb,<host>,<port>,uat_in` in `ULTRAFEEDER_CONFIG`. readsb then converts each
 UAT message to its 1090 MHz equivalent and sends it to every network it feeds;
 there is no per-network switch, because one readsb serves them all. FIS-B
 weather is not sent. The feeder's SBS output carries the UAT aircraft too.
 
 Leave it blank when the ADS-B source already mixes in UAT (an Ultrafeeder with
-its own `uat_in`), or those aircraft go out twice. xng decodes UAT but has no
-dump978-style output, so it can't be the UAT source yet, and an xng with a
-radio on UAT still can't be the ADS-B source.
+its own `uat_in`), or those aircraft go out twice. xng 0.48
+added `uat-raw`, `uat-json` (dump978's formats and ports) and `mode-s-only`,
+which keeps positions from UAT, HFDL and ACARS off its Beast and SBS outputs, so
+one xng can supply ADS-B and UAT side by side. An older xng can't be the UAT
+source, nor the ADS-B source while it has a radio on UAT or HFDL. Two 1090 MHz
+radios on one xng can't feed ADS-B either way, because their clocks would mix.
 
 The catalog declares it in `optional_inputs`
 ([APP-SDK.md](APP-SDK.md) 3a). `GET /api/v1/adsb-networks` reports the source

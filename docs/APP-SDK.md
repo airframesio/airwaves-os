@@ -166,7 +166,7 @@ Airplanes.live do:
   "description": "Shown in the install flow.",
   "host_key": "BEASTHOST",            // env key that gets airwaves-<id> or a typed host
   "port_key": "BEASTPORT",            // env key that gets the provider's port
-  "providers": ["xng", "readsb", "ultrafeeder"], // best first; the first is recommended
+  "providers": ["readsb", "ultrafeeder", "xng"], // apps known to serve it; order doesn't matter
   "allow_custom": true                // a receiver elsewhere on the network may be typed in
 }]
 
@@ -174,9 +174,11 @@ Airplanes.live do:
 "provides": [{ "kind": "beast", "port": 30005 }] // port inside the app network
 ```
 
-`GET /api/v1/apps/<id>/sources` lists the candidates with `ready`,
-`recommended` and, when one can't be picked yet, a `note` and an `action`
-(`install`, or `configure` with an `action_path`). xng serves Beast only
+`GET /api/v1/apps/<id>/sources` lists the candidates with `ready`
+and, when one can't be picked yet, a `note` and an `action` (`install`, or
+`configure` with an `action_path`). Ready ones come first, then installed ones,
+then the rest, each by name; no decoder is favored (`recommended` is always
+false and stays only for older control apps). xng serves Beast only
 while one of its radios is on ADS-B; the manager turns its Beast output on
 then, and re-applies xng once if its station file predates that. Installs
 and config changes are refused while the chosen source can't serve the
@@ -229,10 +231,10 @@ its dependents. The manager excludes a provider with conflicting ports. Both sid
 catalogs. Update both together because mixed declarations do not match.
 Manual network sources remain subject to `allow_custom` and are unverified.
 
-Kinds so far: `beast` (the ADS-B network feeders need it; xng, readsb and Ultrafeeder
-serve it), `sbs` (BaseStation text on port 30003; ADSBHub needs it; readsb,
-Ultrafeeder, the ADS-B Networks Feeder and xng serve it, xng only while ADS-B
-is its only mode), `uat` and `uat_json` (978 MHz from dump978, raw on port 30978
+Kinds so far: `beast` (the ADS-B network feeders need it; readsb, Ultrafeeder,
+Airspy ADS-B and xng serve it), `sbs` (BaseStation text on port 30003; ADSBHub needs it; readsb,
+Ultrafeeder, the ADS-B Networks Feeder and xng serve it, xng older than 0.48
+only while ADS-B is its only mode), `uat` and `uat_json` (978 MHz from dump978 or xng 0.48+, raw on port 30978
 and decoded on 30979; capability radio `978mhz`, mode `uat`), `nmea` (AIS as AIVDM text over TCP on port 10110, capability
 radio `marine-vhf`, mode `ais`; the AIS Networks Feeder needs it; xng serves it
 while a radio is on AIS, the AIS-catcher app with `-S 10110`) and `sonde_telemetry` (radiosonde_auto_rx's web API on port 5000,

@@ -1349,10 +1349,7 @@ mod tests {
             }
         }
         let pw = catalog.iter().find(|a| a.id == "plane-watch").expect("plane-watch");
-        assert_eq!(pw.requires[0].providers[0], "xng", "xng is the recommended ADS-B source");
         assert!(pw.config_fields.iter().any(|f| f.key == "API_KEY" && f.format.as_deref() == Some("uuid")));
-        let al = catalog.iter().find(|a| a.id == "airplanes-live").expect("airplanes-live");
-        assert_eq!(al.requires[0].providers[0], "xng", "xng is the recommended ADS-B source");
     }
 
     #[test]

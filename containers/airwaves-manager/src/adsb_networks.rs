@@ -40,7 +40,7 @@ pub const PORTS_KEY: &str = "AIRWAVES_FEED_PORTS";
 pub const UAT_HOST_KEY: &str = "AIRWAVES_UAT_HOST";
 pub const UAT_PORT_KEY: &str = "AIRWAVES_UAT_PORT";
 /// dump978's raw output port.
-const UAT_PORT: u16 = 30978;
+pub const UAT_PORT: u16 = 30978;
 
 /// The secret setting that holds a registered station's key
 /// (`AUSSIEADSB_KEY`). Like other networks' keys it is masked in the
