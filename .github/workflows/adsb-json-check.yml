@@ -1,0 +1,36 @@
+name: Local ADS-B uploader checks
+on:
+  pull_request:
+    paths:
+      - 'containers/adsb-json-uploader/**'
+      - '.github/workflows/adsb-json-check.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  uploader:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    defaults:
+      run:
+        working-directory: containers/adsb-json-uploader
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Build the non-root client
+        run: docker build --tag adsb-uploader-test .
+      - name: Run offline fixtures inside the image
+        run: |
+          docker run --rm --network none --read-only --cap-drop ALL --tmpfs /tmp:rw,noexec,nosuid,size=8m \
+            --mount "type=bind,src=$PWD/test_uploader.py,dst=/app/test_uploader.py,readonly" \
+            --entrypoint python3 --workdir /app adsb-uploader-test -B -m unittest -v
+      - name: Ensure a missing key prevents startup
+        run: |
+          for network in flightwatch voydar; do
+            code=0
+            docker run --rm --network none --read-only --cap-drop ALL adsb-uploader-test \
+              --local-sdr-only --share-with "$network" || code=$?
+            test "$code" = 2
+          done
