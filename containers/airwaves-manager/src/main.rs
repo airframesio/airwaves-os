@@ -15,6 +15,7 @@ mod aussieadsb;
 mod ais_networks;
 mod ais_stats;
 mod airplaneslive;
+mod datalink_feed;
 mod datalink_networks;
 mod airspy_probe;
 mod app_sources;
@@ -30,6 +31,7 @@ mod fleet_feed;
 mod device_analytics;
 mod domain;
 mod event_id;
+mod zmq_sub;
 mod feeder_stats;
 mod error;
 mod forwarding;
@@ -152,6 +154,7 @@ fn api_router(state: AppState) -> Router {
         .route("/api/v1/adsb-networks/aussieadsb/lookup", axum::routing::post(aussieadsb::post_lookup))
         .route("/api/v1/ais-networks", axum::routing::get(ais_stats::get_overview))
         .route("/api/v1/datalink-networks", axum::routing::get(datalink_networks::get_overview))
+        .route("/api/v1/datalink-networks/{id}/decoders", axum::routing::put(datalink_networks::put_decoders))
         .route("/api/v1/apps/radiosonde-auto-rx/status", axum::routing::get(autorx::get_status))
         .route("/api/v1/apps/{id}/sources", axum::routing::get(app_sources::get_sources))
         .route("/api/v1/apps/{id}/optional-sources", axum::routing::get(app_sources::get_optional_sources))
@@ -337,6 +340,8 @@ fn spawn_apps_network_join(docker: Arc<adapters::DockerAdapter>) {
     military::spawn(state.clone());
     adsb_stats::spawn_sampler(state.clone());
     ais_stats::spawn_sampler(state.clone());
+    // ACARS, VDL2 and HFDL from decoders other than xng, to the networks picked.
+    datalink_feed::spawn(state.clone());
     // Follow radiosonde_auto_rx when it is installed: its sondes on the Map,
     // its frames on Live messages.
     autorx::spawn(state.clone());

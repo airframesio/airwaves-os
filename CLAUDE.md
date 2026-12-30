@@ -204,7 +204,11 @@ and HFDL (ADSB Italia). `XNG_DATALINK_NETWORKS` on xng makes the manager write
 `[outputs.airframes.<mode>] targets` (Airframes' ingest, then each network);
 with Feed Airframes off only the networks, `transport = "ports"` and
 `XNG_STATION_SYNC=off`. `GET /api/v1/datalink-networks` reads the station
-file back. Control app: Feeds overview.
+file back. acarsdec, dumpvdl2, dumphfdl and ACARS Router supply the same
+networks through the manager (`src/datalink_feed.rs`, ZeroMQ reader
+`src/zmq_sub.rs`): picks in `preferences.datalink_feeds`, set by
+`PUT /api/v1/datalink-networks/{id}/decoders`. No decoder is favored.
+Control app: Feeds overview.
 
 ## App catalog
 

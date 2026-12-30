@@ -1090,7 +1090,9 @@ async fn forget_installed_app(state: &AppState, id: &str) -> Result<(), AppError
     if let serde_json::Value::Array(mut apps) = config.apps.take() {
         apps.retain(|e| e.get("id").and_then(|v| v.as_str()) != Some(id));
         config.apps = serde_json::Value::Array(apps);
-        config.save().await?;
+        // Installed again later, it sends nowhere until it is picked again.
+        crate::datalink_feed::forget(&mut config, id);
+        crate::datalink_feed::apply(&config.save().await?);
     }
     Ok(())
 }

@@ -51,6 +51,10 @@ fn runtime_env_for_app(app: &CatalogApp) -> HashMap<String, String> {
         }
     }
 
+    if app.id == "dumphfdl" {
+        dumphfdl_env(&mut env);
+    }
+
     // airspy_adsb reads the serial as a number, hex only with 0x in front.
     if app.id == "airspy-adsb" {
         if let Some(serial) = env.get_mut("AIRSPY_ADSB_SERIAL") {
@@ -84,6 +88,33 @@ fn runtime_env_for_app(app: &CatalogApp) -> HashMap<String, String> {
     }
 
     env
+}
+
+/// docker-dumphfdl won't start without its own name for the radio, a sample
+/// rate and a feed ID. Fill in what the settings leave out.
+fn dumphfdl_env(env: &mut HashMap<String, String>) {
+    let set = |env: &HashMap<String, String>, k: &str| env.get(k).is_some_and(|v| !v.trim().is_empty());
+    if let Some(soapy) = env.get("SOAPYSDR").cloned() {
+        if !set(env, "SOAPYSDRDRIVER") {
+            env.insert("SOAPYSDRDRIVER".into(), soapy);
+        }
+    }
+    if !set(env, "SOAPYSAMPLERATE") {
+        let driver = env
+            .get("SOAPYSDRDRIVER")
+            .and_then(|v| crate::sdr::driver_from_sdr_value(v))
+            .unwrap_or_default()
+            .to_ascii_lowercase();
+        let rate = match driver.as_str() {
+            "airspyhf" => "768000",
+            "airspy" => "3000000",
+            _ => "2400000",
+        };
+        env.insert("SOAPYSAMPLERATE".into(), rate.into());
+    }
+    if !set(env, "FEED_ID") {
+        env.insert("FEED_ID".into(), "airwaves-dumphfdl".into());
+    }
 }
 
 fn normalize_acarsdec_gain(env: &mut HashMap<String, String>) {
@@ -1044,6 +1075,24 @@ mod tests {
             let env = runtime_env_for_app(&acarsdec_with_gain(alias));
             assert_eq!(env.get("GAIN").map(String::as_str), Some("-10"));
         }
+    }
+
+    #[test]
+    fn dumphfdl_gets_what_its_image_needs_to_start() {
+        let run = |pairs: &[(&str, &str)]| {
+            runtime_env_for_app(&CatalogApp {
+                id: "dumphfdl".into(),
+                env: pairs.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect(),
+                ..Default::default()
+            })
+        };
+        let env = run(&[("SOAPYSDR", "driver=airspyhf,serial=3b52")]);
+        assert_eq!(env["SOAPYSDRDRIVER"], "driver=airspyhf,serial=3b52");
+        assert_eq!(env["SOAPYSAMPLERATE"], "768000");
+        assert_eq!(env["FEED_ID"], "airwaves-dumphfdl");
+        let env = run(&[("SOAPYSDR", "driver=airspy"), ("SOAPYSAMPLERATE", "2500000"), ("FEED_ID", "XX-HFDL")]);
+        assert_eq!(env["SOAPYSAMPLERATE"], "2500000");
+        assert_eq!(env["FEED_ID"], "XX-HFDL");
     }
 
     #[test]

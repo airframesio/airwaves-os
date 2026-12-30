@@ -348,6 +348,7 @@ pub fn spawn_message_ingest(
                 let Some(msg) = parse_ingested_message(line, &hostname, &sender, &session) else {
                     continue;
                 };
+                crate::datalink_feed::offer(&msg.decoder, &msg.message_type, line);
                 crate::message_stats::record(&msg.decoder, &msg.message_type, 1);
                 crate::message_stats::record_signal(&msg.decoder, msg.signal_level);
                 let _ = events_tx.send(Event::MessageReceived {

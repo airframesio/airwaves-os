@@ -1292,7 +1292,8 @@
     "install_notes": [
       "Choose one SDR and confirm its antenna is suitable for VHF airband.",
       "The default frequency set covers common ACARS channels; adjust for your region.",
-      "Standalone installs do not forward to ACARS Hub unless you enable that option or install the decoder through the ACARS Hub wizard."
+      "Standalone installs do not forward to ACARS Hub unless you enable that option or install the decoder through the ACARS Hub wizard.",
+      "Feeds can send what it decodes to datalink networks such as ADSB Italia."
     ],
     "outputs": [
       {
@@ -1398,7 +1399,8 @@
     "install_notes": [
       "Use an SDR and antenna tuned for VHF airband.",
       "The default VDL2 channels are common but regional channel use varies.",
-      "Decoded VDL2 JSON is served over ZMQ on port 5555. ACARS Hub connects to it at zmq://airwaves-dumpvdl2:5555 when it installs this decoder for you."
+      "Decoded VDL2 JSON is served over ZMQ on port 5555. ACARS Hub connects to it at zmq://airwaves-dumpvdl2:5555 when it installs this decoder for you.",
+      "Feeds can send what it decodes to datalink networks such as ADSB Italia."
     ],
     "outputs": [
       {
@@ -1463,6 +1465,8 @@
     ],
     "env": {
       "SOAPYSDR": "driver=rtlsdr",
+      "SOAPYSAMPLERATE": "",
+      "FEED_ID": "airwaves-dumphfdl",
       "TZ": "UTC",
       "DUMP_HFDL_COMMAND_EXTRA": "--output decoded:json:udp:address=airwaves-manager,port=5555"
     },
@@ -1477,6 +1481,22 @@
         "required": true
       },
       {
+        "key": "SOAPYSAMPLERATE",
+        "label": "Sample rate",
+        "kind": "number",
+        "default": "",
+        "required": false,
+        "help": "In samples per second, one your radio supports. Leave blank for 768000 on an Airspy HF+, 3000000 on an Airspy Mini and 2400000 on an RTL-SDR. An Airspy R2 needs 2500000."
+      },
+      {
+        "key": "FEED_ID",
+        "label": "Feed ID",
+        "kind": "text",
+        "default": "airwaves-dumphfdl",
+        "required": true,
+        "help": "Station/feed identifier required by the decoder container and sent with messages."
+      },
+      {
         "key": "TZ",
         "label": "Timezone",
         "kind": "text",
@@ -1487,7 +1507,8 @@
     "long_description": "dumphfdl decodes High Frequency Data Link messages used by aircraft on long-haul oceanic and remote routes. It works best with an HF-capable receiver and antenna.",
     "install_notes": [
       "HF reception requires the right antenna and SDR; Airspy HF+ or similar hardware is recommended.",
-      "Pick the SDR explicitly if multiple radios are connected."
+      "Pick the SDR explicitly if multiple radios are connected.",
+      "Feeds can send what it decodes to datalink networks such as ADSB Italia."
     ],
     "outputs": [
       {
@@ -1551,9 +1572,35 @@
       "AR_SEND_UDP_ACARS": "",
       "AR_SEND_UDP_VDLM2": "",
       "AR_RECV_ZMQ_VDLM2": "",
+      "AR_RECV_ZMQ_ACARS": "",
+      "AR_RECV_ZMQ_HFDL": "",
       "TZ": "UTC"
     },
     "config_fields": [
+      {
+        "key": "AR_RECV_ZMQ_ACARS",
+        "label": "Read ACARS from (ZMQ host:port)",
+        "kind": "text",
+        "default": "",
+        "required": false,
+        "help": "Optional decoder to read ACARS from over ZeroMQ, on this device or elsewhere on your network, e.g. 192.168.1.20:45550. Separate several with a semicolon."
+      },
+      {
+        "key": "AR_RECV_ZMQ_VDLM2",
+        "label": "Read VDLM2 from (ZMQ host:port)",
+        "kind": "text",
+        "default": "",
+        "required": false,
+        "help": "Optional decoder to read VDLM2 from over ZeroMQ, on this device or elsewhere on your network, e.g. 192.168.1.20:45555. Separate several with a semicolon."
+      },
+      {
+        "key": "AR_RECV_ZMQ_HFDL",
+        "label": "Read HFDL from (ZMQ host:port)",
+        "kind": "text",
+        "default": "",
+        "required": false,
+        "help": "Optional decoder to read HFDL from over ZeroMQ, on this device or elsewhere on your network, e.g. 192.168.1.20:45556. Separate several with a semicolon."
+      },
       {
         "key": "AR_SEND_UDP_ACARS",
         "label": "Send ACARS to (UDP host:port)",
@@ -1581,7 +1628,8 @@
     "long_description": "ACARS Router ties multiple aircraft datalink decoders together. Use it to receive ACARS, VDL2, or HFDL data locally and route normalized messages to ACARS Hub or external destinations.",
     "install_notes": [
       "Install this after at least one ACARS, VDL2, or HFDL decoder.",
-      "Use container hostnames like airwaves-acarshub for local Airwaves apps on the shared app network."
+      "Use container hostnames like airwaves-acarshub for local Airwaves apps on the shared app network.",
+      "Feeds can send everything it receives to datalink networks such as ADSB Italia. Use it to bring in vdlm2dec or decoders on other computers."
     ],
     "outputs": [
       {
