@@ -347,6 +347,8 @@ pub fn check(
     for (req, optional) in inputs {
         let host = env_value(&app.env, &req.host_key).to_string();
         if optional && host.is_empty() {
+            // Spaces alone would reach the container and count as a host.
+            env.insert(req.host_key.clone(), String::new());
             continue;
         }
         let normalized = normalized_host(&host);
@@ -802,6 +804,9 @@ mod tests {
             facts.states.insert("readsb".into(), "running".into());
             check(&mut app, &apps, &facts).unwrap();
             assert_eq!(app.env[&req.host_key], "", "{id}: UAT is off by default");
+            app.env.insert(req.host_key.clone(), "  ".into());
+            check(&mut app, &apps, &facts).unwrap();
+            assert_eq!(app.env[&req.host_key], "", "{id}: spaces are no source");
             // dump978 must be installed and running once it is picked.
             app.env.insert(req.host_key.clone(), "airwaves-dump978".into());
             assert!(check(&mut app, &apps, &facts).is_err(), "{id}");
