@@ -20,18 +20,24 @@ pub async fn stats(
     Ok(Json(stats))
 }
 
+/// An app that gave its radio to another app would open it again. Restarting
+/// a stopped container starts it too.
+async fn check_can_start(state: &AppState, id: &str) -> Result<(), AppError> {
+    if let Ok(config) = state.config.read_config().await {
+        let app_id = id.strip_prefix("airwaves-").unwrap_or(id);
+        if let Some(why) = crate::xng_radios::start_blocked(&config, app_id) {
+            return Err(AppError::BadRequest(why));
+        }
+    }
+    Ok(())
+}
+
 pub async fn start(
     State(state): State<AppState>,
     Path(id): Path<String>,
 ) -> Result<Json<serde_json::Value>, AppError> {
     let _route_edit = crate::routes::EDIT.lock().await;
-    // An app that gave its radio to xng would open it again.
-    if let Ok(config) = state.config.read_config().await {
-        let app_id = id.strip_prefix("airwaves-").unwrap_or(&id);
-        if let Some(why) = crate::xng_radios::start_blocked(&config, app_id) {
-            return Err(AppError::BadRequest(why));
-        }
-    }
+    check_can_start(&state, &id).await?;
     state.docker.start_container(&id).await?;
     Ok(Json(serde_json::json!({"status": "started", "id": id})))
 }
@@ -50,6 +56,7 @@ pub async fn restart(
     Path(id): Path<String>,
 ) -> Result<Json<serde_json::Value>, AppError> {
     let _route_edit = crate::routes::EDIT.lock().await;
+    check_can_start(&state, &id).await?;
     state.docker.restart_container(&id).await?;
     Ok(Json(serde_json::json!({"status": "restarted", "id": id})))
 }

@@ -490,7 +490,11 @@ fn owners_to_release(
     // xng keeps running on what is left, so a single radio is turned off in
     // its own settings, which rewrite its station file.
     if let Some(taken) = by_app.get(crate::xng::APP_ID) {
-        if let Some(kept) = radios.iter().find(|r| r.usage.state == "xng" && !taken.contains(&r.id)) {
+        // By owner, not state: a radio with a shared serial is still xng's.
+        let on_xng = |r: &Radio| {
+            r.usage.app_id.as_deref().is_some_and(|ids| ids.split(", ").any(|id| id == crate::xng::APP_ID))
+        };
+        if let Some(kept) = radios.iter().find(|r| on_xng(r) && !taken.contains(&r.id)) {
             return Err(format!(
                 "xng still uses {}. Turn off the radio you want in xng's settings first, then try again.",
                 kept.name
@@ -550,6 +554,10 @@ pub async fn plan_reclaim(
                         "at": chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Secs, true),
                     }));
                 }
+                // Unplugged radios too, or xng could start on its old plan.
+                if app_id == crate::xng::APP_ID {
+                    crate::xng::clear_session_records(&mut env);
+                }
                 rec["env"] = serde_json::to_value(&env).unwrap_or_default();
                 rec["sdr_released"] = serde_json::Value::Array(notes);
                 released.push(app_id.clone());
@@ -562,6 +570,16 @@ pub async fn plan_reclaim(
         ));
     }
     Ok(released)
+}
+
+/// An app can't take its radio from the app it reads from.
+pub fn check_sources_stay(env: &HashMap<String, String>, released: &[String]) -> Result<(), String> {
+    match released.iter().find(|id| env.values().any(|v| crate::app_sources::app_host(v, id))) {
+        Some(id) => Err(format!(
+            "This app reads from {id}, which would stop to give up its radio. Choose another source or another radio."
+        )),
+        None => Ok(()),
+    }
 }
 
 pub async fn commit_reclaim(
@@ -761,6 +779,20 @@ mod tests {
         assert_eq!(taken["xng"].len(), 2);
         // Its own radios are nothing to give up.
         assert!(owners_to_release(&radios, &ids(&["a"]), "xng").unwrap().is_empty());
+        // A radio whose serial another one shares is still xng's.
+        for (state, owner) in [("ambiguous", "xng"), ("conflict", "readsb, xng")] {
+            let radios = [radio("a", "xng", Some("xng")), radio("b", state, Some(owner))];
+            assert!(owners_to_release(&radios, &ids(&["a"]), "readsb").unwrap_err().contains("Radio b"));
+        }
+    }
+
+    #[test]
+    fn an_app_cannot_stop_the_app_it_reads_from() {
+        let env = |host: &str| HashMap::from([("BEASTHOST".to_string(), host.to_string())]);
+        let released = ["xng".to_string()];
+        assert!(check_sources_stay(&env("airwaves-xng"), &released).unwrap_err().contains("xng"));
+        assert!(check_sources_stay(&env("airwaves-readsb"), &released).is_ok());
+        assert!(check_sources_stay(&env("airwaves-xng"), &[]).is_ok());
     }
 
     #[test]

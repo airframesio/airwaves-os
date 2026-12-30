@@ -315,6 +315,11 @@ async fn install(state: AppState, req: InstallRequest) -> Result<Json<ContainerI
         crate::routes::validate(Some(&before), &config)?;
     }
     crate::routes::check_apps(&config, &app, &bundled_apps)?;
+    // Nothing may fail on the settings once another app has been stopped.
+    crate::xng_radios::check_sources_stay(&app.env, &released).map_err(AppError::BadRequest)?;
+    if app.id == crate::autorx::APP_ID {
+        crate::autorx::check(&app, &config)?;
+    }
     crate::xng_radios::commit_reclaim(&state, &before, &config, &released).await?;
     if app.id == crate::xng::APP_ID {
         crate::xng::prepare(&mut app, &config, &devices).await?;
@@ -537,6 +542,11 @@ async fn reapply_with_reclaim(
     let image_changed = recorded_app_image(&config, &app.id).is_some_and(|(image, _)| image != app.image);
     if changed || image_changed || !released.is_empty() {
         crate::routes::check_apps(&config, &app, &bundled_apps)?;
+    }
+    // Nothing may fail on the settings once another app has been stopped.
+    crate::xng_radios::check_sources_stay(&app.env, &released).map_err(AppError::BadRequest)?;
+    if app.id == crate::autorx::APP_ID {
+        crate::autorx::check(&app, &config)?;
     }
     crate::xng_radios::commit_reclaim(state, &before, &config, &released).await?;
     if app.id == crate::xng::APP_ID {
