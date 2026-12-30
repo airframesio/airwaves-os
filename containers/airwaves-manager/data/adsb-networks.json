@@ -878,6 +878,72 @@
       "stats_url": "https://sdrmap.org/?station={user}",
       "data_use": "Shown on the sdrmap map.",
       "client_status": "sdrmap"
+    },
+    {
+      "id": "frlradar",
+      "name": "FRL Radar",
+      "website": "https://frlradar.nl",
+      "summary": "Hobby network in Friesland with MLAT, a retro radar view and research into GPS jamming and spoofing.",
+      "feed": "relay",
+      "beast": {
+        "host": "feed.frlradar.nl",
+        "port": 30004
+      },
+      "mlat": {
+        "host": "feed.frlradar.nl",
+        "port": 30100
+      },
+      "operator": "community",
+      "account": "none",
+      "region": "Netherlands, Friesland",
+      "check_url": "https://frlradar.nl/sync/",
+      "privacy_url": "https://frlradar.nl/privacy/",
+      "data_use": "Shown on the FRL Radar maps and used for MLAT and GPS interference research. Not sold or given to commercial parties; your station is shown at an approximate position."
+    },
+    {
+      "id": "crosswind",
+      "name": "Crosswind",
+      "website": "https://crosswind.one",
+      "summary": "Live flight map with aircraft history and range statistics for each station.",
+      "feed": "relay",
+      "beast": {
+        "host": "feed.crosswind.one",
+        "port": 30004
+      },
+      "mlat": null,
+      "operator": "community",
+      "account": "optional",
+      "region": "Worldwide",
+      "check_url": "https://crosswind.one/feed",
+      "claim_url": "https://crosswind.one/feed",
+      "privacy_url": "https://crosswind.one/privacy",
+      "data_use": "Shown on the public Crosswind map and in its aircraft history. Not sold or passed on to other networks; your station is shown 5 to 20 km from its real position.",
+      "claim_note": "Check your feeder with its ID on the Crosswind site, then claim it to name the station and see its range."
+    },
+    {
+      "id": "sannetwork",
+      "name": "SAN Network",
+      "website": "https://www.sannetwork.net",
+      "summary": "Volunteer-run aviation, maritime and science network. Create an ADS-B connection in your SAN account first and paste the UUID it makes.",
+      "feed": "relay",
+      "beast": {
+        "host": "ingest.sannetwork.net",
+        "port": 30004
+      },
+      "mlat": {
+        "host": "ingest.sannetwork.net",
+        "port": 31093
+      },
+      "mlat_args": "--no-udp",
+      "operator": "community",
+      "account": "required",
+      "feeder_id": "from_site",
+      "feeder_id_format": "uuid",
+      "region": "Worldwide",
+      "check_url": "https://www.sannetwork.net/member?lang=en&service=adsb#stations",
+      "signup_url": "https://www.sannetwork.net/join?lang=en#data-feed",
+      "data_use": "Shown on the SAN Network maps and shared with anyone for non-commercial use. Not sold.",
+      "claim_note": "Sign in to SAN Network, create an ADS-B connection under Feed Data and paste its UUID. Claim the station there once data arrives; MLAT also needs the antenna's position saved there."
     }
   ]
 }

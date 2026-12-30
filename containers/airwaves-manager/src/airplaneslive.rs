@@ -74,7 +74,12 @@ pub fn prepare(app: &mut CatalogApp) {
     });
     app.env.insert("UUID".into(), uuid);
     app.env.insert("MLAT_USER".into(), name);
-    app.env.insert("ULTRAFEEDER_CONFIG".into(), feed_config(mlat));
+    let mut config = feed_config(mlat);
+    // `adsb_networks::prepare` has refused a source that isn't usable.
+    if let Ok(Some(uat)) = crate::adsb_networks::uat_source(&app.env) {
+        config = format!("{};{config}", crate::adsb_networks::uat_record(&uat));
+    }
+    app.env.insert("ULTRAFEEDER_CONFIG".into(), config);
 }
 
 #[derive(Debug, Serialize, Clone, Default, PartialEq)]

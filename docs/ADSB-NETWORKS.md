@@ -1,6 +1,6 @@
 # ADS-B networks
 
-Airwaves OS can share ADS-B with 45 flight tracking networks. Each one is a
+Airwaves OS can share ADS-B with 48 flight tracking networks. Each one is a
 choice the owner makes; nothing is shared until they pick it. Airframes does
 not take ADS-B: it goes to these partner networks.
 
@@ -17,7 +17,7 @@ entry with install notes.
 
 **The ADS-B Networks Feeder** (catalog id `adsb-networks`) feeds every network
 that takes plain Beast. It is the Ultrafeeder image with no radio and no map:
-it reads Beast from xng, readsb, Ultrafeeder or a receiver on the network
+it reads Beast from readsb, Ultrafeeder, Airspy ADS-B, xng or a receiver on the network
 (`BEASTHOST`/`BEASTPORT`) and opens one connection per network, with
 mlat-client where the network runs MLAT. The owner picks networks on the
 ADS-B networks tab in Feeds; the manager keeps the choice in three settings and builds
@@ -34,7 +34,10 @@ it is fed and keeps it, also while the network is turned off, so a network
 sees the same station after a re-apply. Skydex and [Yonder](https://theyonderapp.com/feed/adsb/)
 issue station IDs. [SkyTrack Insights](https://skytrackinsights.com/contribute)
 asks the owner to generate or reuse a UUID, register the receiver and verify
-their email. Paste the registered ID for each of these three networks.
+their email. [SAN Network](https://github.com/Sannetworktr/adsb-feeder-guide)
+makes a UUID for each ADS-B connection in the owner's account. Paste the
+registered ID for each of these four networks. SAN Network's MLAT server takes
+TCP only, so its registry entry adds `--no-udp` (`mlat_args`).
 
 [AeroDataBox](https://aerodatabox.com/feed), [Airport-Frequencies.com](https://www.airport-frequencies.com/feed/)
 and [ArkSignal](https://arksignal.net/feed/adsb) also accept an existing
@@ -89,7 +92,7 @@ fields before the container is made (`adsb_networks::prepare`): an FR24 key is
 16 hex digits, a 1090MHz UK key `0x` and 16 hex digits, RadarVirtuel needs an
 email address, and so on. ADSBHub reads SBS, not Beast (`requires` kind `sbs`).
 
-xng serves SBS only while ADS-B is its only mode, because its SBS output
+xng older than 0.48 serves SBS only while ADS-B is its only mode, because its SBS output
 carries every mode's positions (ADS-C over ACARS included), which an ADS-B
 network must not get.
 
@@ -101,6 +104,37 @@ it twice. A test keeps it that way.
 Some networks take more than ADS-B. ADSB Italia also takes ACARS, VDL2 and
 HFDL (from xng, see [DATALINK-NETWORKS.md](DATALINK-NETWORKS.md)) and AIS
 (the AIS Networks Feeder).
+
+## UAT (978 MHz)
+
+In the United States many light aircraft send ADS-B on 978 MHz (UAT) instead
+of 1090 MHz. [Most networks take both over one connection](https://sdr-enthusiasts.gitbook.io/ads-b/foundations/deploy-dump978-usa-only),
+so UAT is a second, optional source for four feeders:
+
+| App | Settings | Reads |
+|---|---|---|
+| ADS-B Networks Feeder, Airplanes.live | `AIRWAVES_UAT_HOST`, `AIRWAVES_UAT_PORT` | Raw messages, port 30978 |
+| FlightAware | `UAT_RECEIVER_HOST`, `UAT_RECEIVER_PORT` | Raw messages, port 30978 |
+| AirNav Radar | `UAT_RECEIVER_HOST`, `UAT_RECEIVER_PORT` | Decoded JSON, port 30979 |
+
+It is off until the owner picks a source: the dump978 app (its own radio), xng
+0.48 or newer with a radio on UAT, or a dump978 elsewhere on the network. For the first two the manager puts
+`adsb,<host>,<port>,uat_in` in `ULTRAFEEDER_CONFIG`. readsb then converts each
+UAT message to its 1090 MHz equivalent and sends it to every network it feeds;
+there is no per-network switch, because one readsb serves them all. FIS-B
+weather is not sent. The feeder's SBS output carries the UAT aircraft too.
+
+Leave it blank when the ADS-B source already mixes in UAT (an Ultrafeeder with
+its own `uat_in`), or those aircraft go out twice. xng 0.48
+added `uat-raw`, `uat-json` (dump978's formats and ports) and `mode-s-only`,
+which keeps positions from UAT, HFDL and ACARS off its Beast and SBS outputs, so
+one xng can supply ADS-B and UAT side by side. An older xng can't be the UAT
+source, nor the ADS-B source while it has a radio on UAT or HFDL. Two 1090 MHz
+radios on one xng can't feed ADS-B either way, because their clocks would mix.
+
+The catalog declares it in `optional_inputs`
+([APP-SDK.md](APP-SDK.md) 3a). `GET /api/v1/adsb-networks` reports the source
+in `relay.uat_source`.
 
 ## Every network
 
@@ -123,12 +157,14 @@ HFDL (from xng, see [DATALINK-NETWORKS.md](DATALINK-NETWORKS.md)) and AIS
 | [AussieADSB](https://aussieadsb.com) | Feeder (registers the station) | `aussieadsb.com`, port assigned at registration | `aussieadsb.com:30000` | Required | Community | Australia and Oceania |
 | [AvioADSB](https://avioadsb.org) | Feeder | `feed.avioadsb.org:30004` | `feed.avioadsb.org:31004` | Optional | Commercial | Worldwide |
 | [BharatRadar](https://bharatradar.com) | Feeder | `feed.bharatradar.com:30004` | `feed.bharatradar.com:31090` | None | Community | India |
+| [Crosswind](https://crosswind.one) | Feeder | `feed.crosswind.one:30004` | No | Optional | Community | Worldwide |
 | [Dataero](https://dataero.eu) | Feeder | `adsb.dataero.eu:30005` | `adsb.dataero.eu:31090` | None | Community | Europe |
 | [FlightAware](https://flightaware.com) | Own app (`flightaware`) | its client | Optional (`ALLOW_MLAT`) | Required | Commercial | Worldwide |
 | [FlightDeck](https://www.tryflightdeck.com) | Feeder | `feed.tryflightdeck.com:30004` | No | Optional | Commercial | Worldwide |
 | [Flightradar24](https://www.flightradar24.com) | Own app (`flightradar24`) | its client | No | Required | Commercial | Worldwide |
 | [Fly Italy ADSB](https://flyitalyadsb.com) | Feeder | `dati.flyitalyadsb.com:4905` | `dati.flyitalyadsb.com:30100` | None | Community | Worldwide, strongest in Italy |
 | [FlyOverhead](https://flyoverhead.com) | Feeder | `feed.flyoverhead.com:30004` | No | None | Commercial | Worldwide |
+| [FRL Radar](https://frlradar.nl) | Feeder | `feed.frlradar.nl:30004` | `feed.frlradar.nl:30100` | None | Community | Netherlands, Friesland |
 | [HPRadar](https://hpradar.com) | Feeder | `skyfeed.hpradar.com:30004` | `skyfeed.hpradar.com:31090` | None | Community | Worldwide |
 | [map.flights](https://map.flights) | Feeder | `feed.map.flights:30004` | `mlat.map.flights:31090` | None | Community | Worldwide |
 | [Metar Atlas](https://metaratlas.com) | Feeder | `feed.metaratlas.com:30004` | No | None | Commercial | Worldwide |
@@ -143,6 +179,7 @@ HFDL (from xng, see [DATALINK-NETWORKS.md](DATALINK-NETWORKS.md)) and AIS
 | [PlaneTrack](https://planetrack.ai) | Feeder | `feed.planetrack.ai:30004` | `feed.planetrack.ai:31090` | None | Commercial | Worldwide |
 | [RadarVirtuel](https://www.radarvirtuel.com) | Own app (`radarvirtuel`) | its client | Optional (`ENABLE_MLAT`) | Optional | Community | Worldwide, strongest in France |
 | [RealTraffic](https://rtweb.flyrealtraffic.com) | Feeder | `feed.flyrealtraffic.com:30004` | No | Optional | Commercial | Worldwide |
+| [SAN Network](https://www.sannetwork.net) | Feeder | `ingest.sannetwork.net:30004` | `ingest.sannetwork.net:31093` (TCP only) | Required | Community | Worldwide |
 | [sdrmap](https://sdrmap.org) | Own app (`sdrmap`) | its client | Optional (`MLAT`) | Required | Community | Worldwide, strongest in Germany |
 | [Skydex](https://skydex.online) | Feeder | `feed.skydex.online:30004` | `feed.skydex.online:31090` | Required | Community | Worldwide |
 | [SkyTrack Insights](https://skytrackinsights.com) | Feeder | `feed.skytrackinsights.com:32004` | No | Required | Commercial | Australia |

@@ -154,6 +154,7 @@ fn api_router(state: AppState) -> Router {
         .route("/api/v1/datalink-networks", axum::routing::get(datalink_networks::get_overview))
         .route("/api/v1/apps/radiosonde-auto-rx/status", axum::routing::get(autorx::get_status))
         .route("/api/v1/apps/{id}/sources", axum::routing::get(app_sources::get_sources))
+        .route("/api/v1/apps/{id}/optional-sources", axum::routing::get(app_sources::get_optional_sources))
         .route(
             "/api/v1/apps/{id}/config",
             axum::routing::put(handlers::apps::update_app_config),

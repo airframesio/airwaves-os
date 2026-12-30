@@ -51,6 +51,16 @@ fn runtime_env_for_app(app: &CatalogApp) -> HashMap<String, String> {
         }
     }
 
+    // airspy_adsb reads the serial as a number, hex only with 0x in front.
+    if app.id == "airspy-adsb" {
+        if let Some(serial) = env.get_mut("AIRSPY_ADSB_SERIAL") {
+            let hex = crate::sdr::driver_serial(serial);
+            if !hex.is_empty() && !hex.to_ascii_lowercase().starts_with("0x") {
+                *serial = format!("0x{hex}");
+            }
+        }
+    }
+
     if app.id == crate::routes::acars::APP {
         crate::routes::acars::filter_runtime(&mut env);
     }
@@ -1011,6 +1021,21 @@ mod tests {
         };
         app.env.insert("GAIN".to_string(), gain.to_string());
         app
+    }
+
+    #[test]
+    fn airspy_adsb_gets_its_serial_as_hex() {
+        let mut app = acarsdec_with_gain("48");
+        app.id = "airspy-adsb".into();
+        for (saved, want) in [
+            ("AIRSPY SN:26A464DC28874393", "0x26A464DC28874393"),
+            ("26a464dc28874393", "0x26a464dc28874393"),
+            ("0x26a464dc28874393", "0x26a464dc28874393"),
+            ("", ""),
+        ] {
+            app.env.insert("AIRSPY_ADSB_SERIAL".into(), saved.into());
+            assert_eq!(runtime_env_for_app(&app)["AIRSPY_ADSB_SERIAL"], want);
+        }
     }
 
     #[test]
