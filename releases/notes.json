@@ -3,6 +3,50 @@
   "_comment": "Plain-language notes for each Airwaves OS release, shown on the control panel's Updates page. Add an entry before pinning a release (scripts/pin-manifest.py checks). Areas: manager (System manager), control (Control panel), catalog (App catalog: app versions), system (host OS files and scripts).",
   "releases": [
     {
+      "version": "1.0.85",
+      "released": "",
+      "title": "UAT feeding, three more ADS-B networks, and your choice of decoder",
+      "summary": "Feed UAT (978 MHz) aircraft, send to three more ADS-B networks, and pick any decoder in guided setup. xng 0.48.0 is included.",
+      "changes": [
+        {
+          "area": "manager",
+          "text": "UAT (978 MHz) aircraft can be fed too: the ADS-B Networks Feeder, Airplanes.live, FlightAware and AirNav Radar can read them from the dump978 app, from xng 0.48.0, or from a dump978 elsewhere on your network. It's off until you pick a source, and hasn't been tried with a real 978 MHz radio yet."
+        },
+        {
+          "area": "manager",
+          "text": "Any decoder can take over a radio that xng or an idle app is holding, not just xng. If an app download fails after xng was stopped for it, xng stays stopped until you retry or set it up again."
+        },
+        {
+          "area": "control",
+          "text": "Guided setup lets you choose the decoder for each kind of signal: readsb, Ultrafeeder, dump978, acarsdec, dumpvdl2, dumphfdl, AIS-catcher, radiosonde_auto_rx and others that suit your radio, or xng. ATC audio is xng only for now. This hasn't been tried on a real device yet."
+        },
+        {
+          "area": "control",
+          "text": "Datalink networks on the Feeds page lets you choose which decoders send ACARS, VDL2 and HFDL to ADSB Italia: acarsdec, dumpvdl2, dumphfdl, ACARS Router or xng, alone or together. Before, only xng could. Nothing is sent until you turn a decoder on. This hasn't been tried with real radios or ADSB Italia itself yet."
+        },
+        {
+          "area": "control",
+          "text": "When a feeder asks where to get its data, every decoder is listed on equal terms. None is marked as recommended."
+        },
+        {
+          "area": "catalog",
+          "text": "The ADS-B Networks Feeder adds FRL Radar, Crosswind and SAN Network, so Airwaves OS now feeds 48 ADS-B networks."
+        },
+        {
+          "area": "catalog",
+          "text": "The new Airspy ADS-B app decodes aircraft with an Airspy R2 or Mini and can supply every ADS-B feeder. It hasn't been tried on a real Airspy yet."
+        },
+        {
+          "area": "catalog",
+          "text": "dumphfdl now gets the sample rate, radio and feed ID settings it needs to start. If you already have it installed, save its settings once to apply them."
+        },
+        {
+          "area": "catalog",
+          "text": "xng 0.48.0 serves UAT to feeders, can feed ADS-B networks while it also decodes UAT or HFDL, and no longer uses more and more memory while decoding FLEX or NAVTEX."
+        }
+      ]
+    },
+    {
       "version": "1.0.84",
       "released": "2026-12-30",
       "title": "RTL-SDR Blog V4 support, with xng 0.46.1",
