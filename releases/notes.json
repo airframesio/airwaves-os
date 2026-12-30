@@ -5,8 +5,8 @@
     {
       "version": "1.0.85",
       "released": "",
-      "title": "UAT feeding, three more ADS-B networks, and your choice of decoder",
-      "summary": "Feed UAT (978 MHz) aircraft, send to three more ADS-B networks, and pick any decoder in guided setup. xng 0.48.0 is included.",
+      "title": "UAT feeding, four more ADS-B networks, and your choice of decoder",
+      "summary": "Feed UAT (978 MHz) aircraft, send to four more ADS-B networks including ADSB.co, and pick any decoder in guided setup. xng 0.48.0 is included.",
       "changes": [
         {
           "area": "manager",
@@ -30,7 +30,7 @@
         },
         {
           "area": "catalog",
-          "text": "The ADS-B Networks Feeder adds FRL Radar, Crosswind and SAN Network, so Airwaves OS now feeds 48 ADS-B networks."
+          "text": "The ADS-B Networks Feeder adds FRL Radar, Crosswind, SAN Network and ADSB.co, so Airwaves OS now feeds 49 ADS-B networks. ADSB.co takes Beast and MLAT and needs no account. It hasn't been tried against ADSB.co itself yet."
         },
         {
           "area": "catalog",
